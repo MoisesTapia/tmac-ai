@@ -738,6 +738,29 @@ _ENTRYPOINT_PATH = str(
     Path(__file__).parent.parent.parent / "ci" / "github" / "entrypoint.sh"
 )
 
+
+def _bash_executable() -> str:
+    """A POSIX bash for running ci/github/entrypoint.sh.
+
+    On Windows a bare "bash" resolves to System32\\bash.exe (WSL), which fails when no
+    distro is installed (e.g. GitHub's Windows runners); use the Git Bash shipped with git.
+    """
+    import shutil
+    import sys
+
+    import pytest
+
+    if sys.platform != "win32":
+        return "bash"
+    git = shutil.which("git")
+    if git:
+        from pathlib import Path as _Path
+        for parent in _Path(git).resolve().parents:
+            candidate = parent / "bin" / "bash.exe"
+            if candidate.exists():
+                return str(candidate)
+    pytest.skip("Git Bash not found; entrypoint.sh tests need a POSIX bash")
+
 # Strategy: printable ASCII strings (1–20 chars) whose lowercase form is NOT in the valid set.
 # We restrict to printable ASCII (0x20–0x7e) to avoid shell/subprocess env-var encoding
 # issues with control characters (e.g. \r gets normalised to \n by bash echo, making the
@@ -781,7 +804,7 @@ def _run_entrypoint(env_overrides: dict) -> "_subprocess.CompletedProcess[str]":
     base_env.update(env_overrides)
 
     return _subprocess.run(
-        ["bash", _ENTRYPOINT_PATH],
+        [_bash_executable(), _ENTRYPOINT_PATH],
         env=base_env,
         capture_output=True,
         text=True,
@@ -1138,7 +1161,7 @@ def test_property_18c_entrypoint_propagates_exit_code_unchanged(
         env.pop("GITHUB_WORKSPACE", None)
 
         proc = subprocess.run(
-            ["bash", str(_ENTRYPOINT_SH)],
+            [_bash_executable(), str(_ENTRYPOINT_SH)],
             env=env,
             capture_output=True,
             timeout=15,
