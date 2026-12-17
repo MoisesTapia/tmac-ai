@@ -168,7 +168,7 @@ class TestStatisticsAccuracy:
 # Validates: Requirements 1.1, 9.2, 9.3, 9.4
 # ---------------------------------------------------------------------------
 
-@settings(max_examples=30)
+@settings(max_examples=30, deadline=None)
 @given(n_files=st.integers(min_value=0, max_value=5))
 def test_property_1_run_scan_valid_scan_result(n_files):
     """

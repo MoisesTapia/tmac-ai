@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **`python-hcl2` upgraded to `>=8.1.4,<9`** — 4.x rejected valid modern HCL (e.g. a conditional
+  expression inside an object followed by more keys), causing `tmac scan` to exit 3 on real-world
+  modules like `terraform-aws-eks`. 8.x parses them correctly.
+- **`SerializationOptions` applied to `hcl2.load()`** in `TerraformParser` — 8.x changed the
+  default serialization: strings were returned with extra quoting (`'"web"'` instead of `'web'`)
+  and blocks got `__is_block__` markers.  `strip_string_quotes=True, explicit_blocks=False`
+  restores the pre-5 value shape so all existing STRIDE rules keep matching without modification.
+- **`ParseError` and `parse_strict()`** added to the parser layer — surfaces parse failures
+  explicitly in contexts where silent `[]` is not acceptable (tests, CI strict mode).
+- **`regex` added as an explicit dependency** — required by `python-hcl2 >= 8.x`.
+
+---
+
 ## [1.6.0] — "Ixtla" — 2026-07-09
 
 ### Added

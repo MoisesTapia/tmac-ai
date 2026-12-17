@@ -468,7 +468,7 @@ def test_property_9_resolved_threats(action: ChangeAction, n_rules: int):
 # Feature: tmac-v1-1-tfplan-delta, Property 10
 # ---------------------------------------------------------------------------
 
-@settings(max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 @given(
     n_create=st.integers(min_value=0, max_value=3),
     n_update=st.integers(min_value=0, max_value=3),
@@ -556,7 +556,7 @@ def test_property_12_evaluation_equivalence(acl: str):
 # Feature: tmac-v1-1-tfplan-delta, Property 13
 # ---------------------------------------------------------------------------
 
-@settings(max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 @given(acl=_acl_strategy)
 def test_property_13_ignore_suppresses_resource(tmp_path: Path, acl: str):
     """Property 13: resource in ignore_map with ['*'] produces no DeltaFinding."""

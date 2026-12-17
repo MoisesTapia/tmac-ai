@@ -343,3 +343,50 @@ resource "aws_s3_bucket" "clean" {
     parser = TerraformParser()
     _, ignore_map = parser._prescan(content)
     assert "clean" not in ignore_map
+
+
+# ---------------------------------------------------------------------------
+# python-hcl2 8.x — attribute value serialization (strip_string_quotes=True)
+# ---------------------------------------------------------------------------
+
+
+def test_attribute_values_are_unquoted(tmp_path):
+    """hcl2 8.x with _HCL_OPTIONS must return plain strings, no extra quotes."""
+    content = """\
+resource "aws_security_group" "web" {
+  name    = "web"
+  count   = 2
+  tags    = { Name = "web", Env = var.env }
+  ingress {
+    from_port   = 22
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  heredoc = <<EOT
+line "quoted"
+EOT
+}
+"""
+    [res] = TerraformParser().parse_strict(_make_tf(tmp_path, content))
+    attrs = res.attributes
+    assert (res.resource_type, res.name) == ("aws_security_group", "web")
+    assert attrs["name"] == "web", f"Expected plain 'web', got {attrs['name']!r}"
+    assert attrs["count"] == 2
+    assert attrs["ingress"] == [{"from_port": 22, "cidr_blocks": ["0.0.0.0/0"]}]
+    assert "__is_block__" not in attrs, "__is_block__ marker leaked into attributes"
+
+
+def test_modern_hcl_expressions_parse(tmp_path):
+    """Conditional inside an object followed by more keys — was broken in hcl2 4.x."""
+    content = """\
+resource "aws_s3_bucket" "b" {
+  bucket = "b"
+  tags = {
+    cidr = var.ip_family == "ipv6" ? try(local.cfg.v6, "") : try(local.cfg.v4, "")
+
+    name = "b"
+  }
+}
+"""
+    [res] = TerraformParser().parse_strict(_make_tf(tmp_path, content))
+    assert res.attributes["tags"]["name"] == "b"
+    assert "cidr" in res.attributes["tags"]

@@ -3,13 +3,26 @@ import logging
 import re
 from io import StringIO
 from typing import Dict, List, Optional, Tuple
-from tmac.parsers.base import BaseParser
+
+from hcl2.utils import SerializationOptions
+
+from tmac.parsers.base import BaseParser, ParseError
 from tmac.models.resource import ResourceModel
 
 logger = logging.getLogger(__name__)
 
 # IgnoreMap: resource_name → ["*"] (global ignore) or ["RULE-ID-1", ...] (per-rule)
 IgnoreMap = Dict[str, List[str]]
+
+# python-hcl2 >= 5 changed the default serialization: strings keep HCL quoting ('"web"'
+# instead of 'web') and blocks get an __is_block__ marker.  These options restore the
+# pre-5 shape so existing rules keep matching against plain values.
+_HCL_OPTIONS = SerializationOptions(
+    with_comments=False,
+    explicit_blocks=False,
+    preserve_heredocs=False,
+    strip_string_quotes=True,
+)
 
 
 class TerraformParser(BaseParser):
@@ -23,7 +36,7 @@ class TerraformParser(BaseParser):
 
             line_map, ignore_map = self._prescan(content)
 
-            parsed = hcl2.load(StringIO(content))  # type: ignore
+            parsed = hcl2.load(StringIO(content), serialization_options=_HCL_OPTIONS)  # type: ignore
 
             if "resource" in parsed:
                 for block in parsed["resource"]:
@@ -54,6 +67,32 @@ class TerraformParser(BaseParser):
         except Exception as e:
             logger.warning("Failed to read ignore map from %s: %s", file_path, e)
             return {}
+
+    def parse_strict(self, file_path: str) -> List[ResourceModel]:
+        """Like parse() but raises ParseError on failure instead of returning []."""
+        resources: List[ResourceModel] = []
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            line_map, ignore_map = self._prescan(content)
+            parsed = hcl2.load(StringIO(content), serialization_options=_HCL_OPTIONS)  # type: ignore
+            if "resource" in parsed:
+                for block in parsed["resource"]:
+                    for res_type, res_dict in block.items():
+                        for res_name, res_attrs in res_dict.items():
+                            line_number = line_map.get((res_type, res_name), 0)
+                            resources.append(
+                                ResourceModel(
+                                    resource_type=res_type,
+                                    name=res_name,
+                                    attributes=res_attrs,
+                                    source_file=file_path,
+                                    line_number=line_number,
+                                )
+                            )
+            return resources
+        except Exception as exc:
+            raise ParseError(f"Failed to parse {file_path}: {exc}") from exc
 
     def _prescan(self, content: str) -> Tuple[Dict[Tuple[str, str], int], IgnoreMap]:
         """
