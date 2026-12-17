@@ -10,11 +10,13 @@ Validates: Requirements 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9,
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, List, Tuple
+from pathlib import PurePath
+from urllib.parse import quote
 
-from tmac.cli import SEVERITY_LEVELS
-from tmac.delta.models import ChangeAction, DeltaFinding, DeltaScanResult
+from tmac.delta.models import ChangeAction, DeltaFinding
+from tmac.engine.severity import SEVERITY_LEVELS
 from tmac.models.finding import Finding, ScanResult
 
 # ---------------------------------------------------------------------------
@@ -29,18 +31,18 @@ MARKER = "<!-- tmac:pr-comment:v1 -->"
 
 _SEVERITY_EMOJI = {
     "critical": "🔴",
-    "high":     "🟠",
-    "medium":   "🟡",
-    "low":      "🟢",
-    "info":     "🔵",
+    "high": "🟠",
+    "medium": "🟡",
+    "low": "🟢",
+    "info": "🔵",
 }
 
 _SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
 
 _STATUS_EMOJI = {
     "APPROVED": "✅",
-    "WARNING":  "⚠️",
-    "BLOCKED":  "🚫",
+    "WARNING": "⚠️",
+    "BLOCKED": "🚫",
 }
 
 
@@ -48,20 +50,48 @@ _STATUS_EMOJI = {
 # Public data model
 # ---------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class CommentContext:
     """Inputs the formatter needs that are not on the scan result."""
-    fail_on: str         # Fail_On_Threshold (e.g. "high")
-    artifact_ref: str    # URL / path of the full Report_Artifact (R2.12)
-    max_length: int      # Platform maximum comment length (R2.13)
-    introduced: int      # Newly introduced threat count (R2.1)
-    resolved: int        # Resolved threat count (R2.1)
-    repo_url: str = ""   # Base GitHub repo URL for generating file links (optional)
+
+    fail_on: str  # Fail_On_Threshold (e.g. "high")
+    artifact_ref: str  # URL / path of the full Report_Artifact (R2.12)
+    max_length: int  # Platform maximum comment length (R2.13)
+    introduced: int  # Newly introduced threat count (R2.1)
+    resolved: int  # Resolved threat count (R2.1)
+    repo_url: str = ""  # Base GitHub repo URL for generating file links (optional)
+    ref: str = "HEAD"  # Git ref the file links point at (the PR head, not the default branch)
+    source_root: str = ""  # Scanned directory; finding paths are made relative to it
+
+
+def _md_cell(text: str) -> str:
+    """Make text safe inside a Markdown table cell / code span of the PR comment.
+
+    Resource names and file paths come from the code under review, so they must not be
+    able to break the table or inject Markdown/HTML into the comment.
+    """
+    return str(text).replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "'")
+
+
+def _repo_relative(file_path: str, source_root: str) -> str:
+    """POSIX path relative to the scanned directory (or as given, minus a leading ./)."""
+    if not file_path:
+        return ""
+    path = file_path
+    if source_root and os.path.isabs(path):
+        try:
+            path = os.path.relpath(path, source_root)
+        except ValueError:  # different drive on Windows
+            pass
+    posix = PurePath(path).as_posix()
+    return posix.removeprefix("./")
 
 
 # ---------------------------------------------------------------------------
 # Formatter
 # ---------------------------------------------------------------------------
+
 
 class CommentFormatter:
     """Renders a deterministic Markdown PR/MR comment from a scan result."""
@@ -75,7 +105,7 @@ class CommentFormatter:
 
         Deterministic: identical (result, ctx) input → identical string.
         """
-        findings: List[Finding] = list(result.findings)
+        findings: list[Finding] = list(result.findings)
 
         badge = self._status_badge(findings, ctx.fail_on)
         badge_emoji = _STATUS_EMOJI[badge]
@@ -83,7 +113,7 @@ class CommentFormatter:
         ordered = self._ordered_rows(findings)
         ordered, omitted = self._truncate(ordered, ctx)
 
-        lines: List[str] = [MARKER, ""]
+        lines: list[str] = [MARKER, ""]
         lines.append("## 🛡️ TMAC Threat Model Analysis")
         lines.append("")
         lines.append(f"**Status:** {badge_emoji} {badge}")
@@ -124,15 +154,17 @@ class CommentFormatter:
 
         return "\n".join(lines)
 
-    def _render_collapsible_groups(self, rows: List[Finding], ctx: "CommentContext | None" = None) -> List[str]:
+    def _render_collapsible_groups(
+        self, rows: list[Finding], ctx: CommentContext | None = None
+    ) -> list[str]:
         """Render findings grouped by severity, each group in a <details> block."""
-        groups: dict = {sev: [] for sev in _SEVERITY_ORDER}
+        groups: dict[str, list[Finding]] = {sev: [] for sev in _SEVERITY_ORDER}
         for f in rows:
             key = f.severity.lower()
             if key in groups:
                 groups[key].append(f)
 
-        lines: List[str] = []
+        lines: list[str] = []
         for sev in _SEVERITY_ORDER:
             group = groups[sev]
             if not group:
@@ -144,44 +176,60 @@ class CommentFormatter:
             lines.append("<details>")
             lines.append(f"<summary>{label}</summary>")
             lines.append("")
-            lines.append("| Resource | Rule | File | STRIDE | Mitigation |")
-            lines.append("|----------|------|------|--------|------------|")
+            # Plan (delta) findings keep the NEW / MODIFIED / REMOVED action column.
+            with_action = any(isinstance(f, DeltaFinding) for f in group)
+            if with_action:
+                lines.append("| Resource | Rule | Action | File | STRIDE | Mitigation |")
+                lines.append("|----------|------|--------|------|--------|------------|")
+            else:
+                lines.append("| Resource | Rule | File | STRIDE | Mitigation |")
+                lines.append("|----------|------|------|--------|------------|")
             for f in group:
-                resource = f"`{f.resource_type}.{f.resource_name}`"
-                rule = f"`{f.rule_id}`"
-                stride = f.stride if isinstance(f.stride, str) else ", ".join(f.stride)
-                mitigation = f.mitigation.replace("\n", " ").replace("|", "\\|")[:120]
+                # Resource names and paths come from the scanned (possibly untrusted) code.
+                resource = f"`{_md_cell(f.resource_type)}.{_md_cell(f.resource_name)}`"
+                rule = f"`{_md_cell(f.rule_id)}`"
+                stride = _md_cell(f.stride if isinstance(f.stride, str) else ", ".join(f.stride))
+                mitigation = _md_cell(f.mitigation)[:120]
                 # File + line: link to GitHub if repo_url available, otherwise plain text
                 file_ref = self._file_ref(f, ctx)
-                lines.append(
-                    f"| {resource} | {rule} | {file_ref} | {stride} | {mitigation} |"
-                )
+                if with_action:
+                    action = self._action_label(f)
+                    lines.append(
+                        f"| {resource} | {rule} | {action} | {file_ref} | {stride} | {mitigation} |"
+                    )
+                else:
+                    lines.append(f"| {resource} | {rule} | {file_ref} | {stride} | {mitigation} |")
             lines.append("")
             lines.append("</details>")
 
         return lines
 
-    def _file_ref(self, finding: Finding, ctx: "CommentContext | None") -> str:
+    def _file_ref(self, finding: Finding, ctx: CommentContext | None) -> str:
         """Return a file:line reference, linked to GitHub when repo_url is set."""
-        file_path = finding.file_path or ""
+        if isinstance(finding, DeltaFinding):
+            # Plan findings carry the resource address, not a source file.
+            return f"`{_md_cell(finding.file_path)}`" if finding.file_path else ""
+
+        rel_path = _repo_relative(finding.file_path or "", ctx.source_root if ctx else "")
+        if not rel_path:
+            return ""
         line = finding.line_number
-
-        # Normalize path: strip leading ./ or /
-        clean_path = file_path.lstrip("./")
-
+        label = f"{rel_path}:{line}" if line > 0 else rel_path
         if ctx and ctx.repo_url:
-            # e.g. https://github.com/owner/repo/blob/v1.6.0/examples/file.tf#L31
-            url = f"{ctx.repo_url.rstrip('/')}/blob/HEAD/{clean_path}#L{line}"
-            return f"[`{clean_path}:{line}`]({url})"
-        elif clean_path:
-            return f"`{clean_path}:{line}`"
-        return ""
+            # e.g. https://github.com/owner/repo/blob/<pr-head>/examples/file.tf#L31
+            anchor = f"#L{line}" if line > 0 else ""
+            url = (
+                f"{ctx.repo_url.rstrip('/')}/blob/{quote(ctx.ref or 'HEAD', safe='')}/"
+                f"{quote(rel_path)}{anchor}"
+            )
+            return f"[`{_md_cell(label)}`]({url})"
+        return f"`{_md_cell(label)}`"
 
     # ------------------------------------------------------------------
     # Internal helpers (unit-tested directly)
     # ------------------------------------------------------------------
 
-    def _status_badge(self, findings: List[Finding], fail_on: str) -> str:
+    def _status_badge(self, findings: list[Finding], fail_on: str) -> str:
         """Return one of BLOCKED, WARNING, APPROVED.
 
         - empty findings → APPROVED  (R2.7)
@@ -198,18 +246,19 @@ class CommentFormatter:
 
         return "WARNING"
 
-    def _severity_breakdown(self, findings: List[Finding]) -> dict:
+    def _severity_breakdown(self, findings: list[Finding]) -> dict[str, int]:
         """Return all five severity levels, zero-filled. (R2.2)"""
-        breakdown: dict = {sev: 0 for sev in _SEVERITY_ORDER}
+        breakdown: dict[str, int] = {sev: 0 for sev in _SEVERITY_ORDER}
         for f in findings:
             key = f.severity.lower()
             if key in breakdown:
                 breakdown[key] += 1
         return breakdown
 
-    def _ordered_rows(self, findings: List[Finding]) -> List[Finding]:
+    def _ordered_rows(self, findings: list[Finding]) -> list[Finding]:
         """Sort by severity desc, then resource address asc. (R2.4, R7.3)"""
-        def sort_key(f: Finding) -> Tuple[int, str]:
+
+        def sort_key(f: Finding) -> tuple[int, str]:
             sev_val = SEVERITY_LEVELS.get(f.severity.lower(), -1)
             address = f"{f.resource_type}.{f.resource_name}"
             return (-sev_val, address)
@@ -234,9 +283,9 @@ class CommentFormatter:
 
     def _truncate(
         self,
-        rows: List[Finding],
+        rows: list[Finding],
         ctx: CommentContext,
-    ) -> Tuple[List[Finding], int]:
+    ) -> tuple[list[Finding], int]:
         """Drop rows from the END of ordered list until rendered body fits max_length. (R2.13, R7.4)
 
         Returns (kept_rows, omitted_count).  The caller prepends the truncation
@@ -266,7 +315,7 @@ class CommentFormatter:
 
     def _render_body(
         self,
-        rows: List[Finding],
+        rows: list[Finding],
         ctx: CommentContext,
         omitted: int,
     ) -> str:
@@ -278,7 +327,7 @@ class CommentFormatter:
         badge_emoji = _STATUS_EMOJI[badge]
         breakdown = self._severity_breakdown(rows)
 
-        lines: List[str] = [MARKER, ""]
+        lines: list[str] = [MARKER, ""]
         lines.append("## 🛡️ TMAC Threat Model Analysis")
         lines.append("")
         lines.append(f"**Status:** {badge_emoji} {badge}")

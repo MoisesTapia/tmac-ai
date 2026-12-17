@@ -2451,7 +2451,8 @@ rules:
   - id: TMAC-AWS-CB-003
     name: "CodeBuild with sensitive variables in plaintext"
     resource_type: "aws_codebuild_project"
-    check: { attribute: "environment.environment_variable.type", condition: "not_contains", values: ["PARAMETER_STORE"] }
+    # Fires on variables explicitly typed PLAINTEXT (not_contains also flagged SECRETS_MANAGER).
+    check: { attribute: "environment.environment_variable.type", condition: "equals", values: ["PLAINTEXT"] }
     severity: "Medium"
     stride: "Information Disclosure"
     description: "The environment variables use PLAINTEXT type; secrets should come from Parameter Store or Secrets Manager."
@@ -10700,16 +10701,11 @@ rules:
     references: ["https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-controls-auto-enable.html"]
     tags: ["security-hub", "controls", "organizations"]
 
-  - id: TMAC-AWS-SECHUB-008
-    name: "Security Hub product subscription not including GuardDuty"
-    resource_type: "aws_securityhub_product_subscription"
-    check: { attribute: "product_arn", condition: "not_regex", values: ["guardduty|inspector|macie"] }
-    severity: "Medium"
-    stride: "Repudiation"
-    description: "Key AWS security services (GuardDuty, Inspector, Macie) are not subscribed as Security Hub products; their findings are not correlated."
-    mitigation: "Subscribe GuardDuty, Inspector, and Macie as Security Hub product sources."
-    references: ["https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-findings-providers.html"]
-    tags: ["security-hub", "integration", "guardduty"]
+  # TMAC-AWS-SECHUB-008 removed: it needs cross-resource correlation (absence of a coverage
+  # across the account), which the per-resource engine cannot express; as written
+  # (one aws_securityhub_product_subscription per product: any non-GuardDuty/Inspector/Macie subscription would be flagged).
+  # Revisit with the dependency graph (v2.2). It never fired before (unknown
+  # 'not_regex' operator).
 
   # ------------------------------------------------------------------
   # AWS Shield
@@ -10747,16 +10743,11 @@ rules:
     references: ["https://docs.aws.amazon.com/waf/latest/developerguide/ddos-manage-attack-statistics.html"]
     tags: ["shield", "protection-group", "aggregation"]
 
-  - id: TMAC-AWS-SHIELD-004
-    name: "Shield not covering Route53 Hosted Zones"
-    resource_type: "aws_shield_protection"
-    check: { attribute: "resource_arn", condition: "not_regex", values: ["arn:aws:route53:::hostedzone/"] }
-    severity: "High"
-    stride: "Denial of Service"
-    description: "Route53 hosted zones are not protected by Shield Advanced; DNS amplification attacks can knock out name resolution."
-    mitigation: "Add Shield Advanced protections for all public Route53 hosted zones."
-    references: ["https://docs.aws.amazon.com/waf/latest/developerguide/ddos-choosing-protection.html"]
-    tags: ["shield", "route53", "dns-ddos"]
+  # TMAC-AWS-SHIELD-004 removed: it needs cross-resource correlation (absence of a coverage
+  # across the account), which the per-resource engine cannot express; as written
+  # (one aws_shield_protection per protected resource: every non-Route53 protection would be flagged).
+  # Revisit with the dependency graph (v2.2). It never fired before (unknown
+  # 'not_regex' operator).
 
   - id: TMAC-AWS-SHIELD-005
     name: "Shield Protection Group without tags"
@@ -10769,16 +10760,11 @@ rules:
     references: ["https://docs.aws.amazon.com/waf/latest/developerguide/ddos-protection-groups.html"]
     tags: ["shield", "tagging"]
 
-  - id: TMAC-AWS-SHIELD-006
-    name: "Shield Protection not covering CloudFront"
-    resource_type: "aws_shield_protection"
-    check: { attribute: "resource_arn", condition: "not_regex", values: ["arn:aws:cloudfront::"] }
-    severity: "High"
-    stride: "Denial of Service"
-    description: "CloudFront distributions are not covered by Shield Advanced; layer 7 DDoS attacks against CDN origins are not mitigated."
-    mitigation: "Add Shield Advanced protections for all CloudFront distributions serving public traffic."
-    references: ["https://docs.aws.amazon.com/waf/latest/developerguide/ddos-choosing-protection.html"]
-    tags: ["shield", "cloudfront", "ddos"]
+  # TMAC-AWS-SHIELD-006 removed: it needs cross-resource correlation (absence of a coverage
+  # across the account), which the per-resource engine cannot express; as written
+  # (one aws_shield_protection per protected resource: every non-CloudFront protection would be flagged).
+  # Revisit with the dependency graph (v2.2). It never fired before (unknown
+  # 'not_regex' operator).
 
   - id: TMAC-AWS-SHIELD-007
     name: "Shield without proactive engagement enabled"

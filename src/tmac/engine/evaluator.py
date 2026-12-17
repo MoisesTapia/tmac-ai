@@ -2,9 +2,25 @@ import logging
 import re
 from typing import Any, Dict, List
 
+from tmac.models.resource import is_unresolved_reference
 from tmac.models.rule import CheckCondition
 
 logger = logging.getLogger(__name__)
+
+
+def _collect(node: Any, parts: list) -> list:
+    """Values at ``parts`` below ``node``, descending through nested lists of blocks.
+
+    e.g. environment[*].environment_variable[*].type in HCL, where every block level is a
+    list. Lists at the end of the path (e.g. cidr_blocks) are returned as-is, not flattened.
+    """
+    if not parts:
+        return [node]
+    if isinstance(node, dict):
+        return _collect(node[parts[0]], parts[1:]) if parts[0] in node else []
+    if isinstance(node, list):
+        return [v for item in node if isinstance(item, dict) for v in _collect(item, parts)]
+    return []
 
 
 class Evaluator:
@@ -57,6 +73,10 @@ class Evaluator:
 
         return matched
 
+    def resolve_attribute(self, attribute_path: str, attributes: Dict[str, Any]) -> Any:
+        """Resolve a dotted attribute path; values from repeated blocks come back as a list."""
+        return self._get_attribute_value(attribute_path, attributes)
+
     def _get_attribute_value(self, attribute_path: str, attributes: Dict[str, Any]) -> Any:
         parts = attribute_path.split(".")
         current: Any = attributes
@@ -67,20 +87,7 @@ class Evaluator:
                 # We have a list of blocks (e.g. multiple ingress rules).
                 # Collect the value of `part` from every element and return the list
                 # so the caller can apply `any` semantics across all blocks.
-                remaining_parts = parts[i + 1 :]
-                result = []
-                for item in current:
-                    if isinstance(item, dict):
-                        sub: Any = item.get(part, None)
-                        # Descend into remaining path parts within this element
-                        for rpart in remaining_parts:
-                            if isinstance(sub, dict):
-                                sub = sub.get(rpart, None)
-                            else:
-                                sub = None
-                                break
-                        if sub is not None:
-                            result.append(sub)
+                result = [v for v in _collect(current, parts[i:]) if v is not None]
                 return result if result else None
             else:
                 return None
@@ -95,6 +102,11 @@ class Evaluator:
         # Convert list of single element to single element for comparison
         if isinstance(actual_value, list) and len(actual_value) == 1:
             actual_value = actual_value[0]
+
+        # Deploy-time value (CloudFormation !Ref, !Sub, ...): it exists, but cannot be
+        # compared statically — no comparison condition should produce a finding from it.
+        if is_unresolved_reference(actual_value):
+            return False
 
         if condition == "equals":
             return actual_value in expected_values if expected_values else False
@@ -121,5 +133,10 @@ class Evaluator:
                 return False
             pattern = re.compile(str(expected_values[0]))
             return bool(pattern.search(str(actual_value)))
-
+        if condition == "not_regex":
+            # Like regex, an absent/empty value never matches (use not_exists for absence).
+            if not actual_value or not expected_values:
+                return False
+            pattern = re.compile(str(expected_values[0]))
+            return not pattern.search(str(actual_value))
         return False

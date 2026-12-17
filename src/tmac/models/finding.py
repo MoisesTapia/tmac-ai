@@ -1,6 +1,14 @@
-from typing import List
+from typing import Any, List
 from pydantic import BaseModel, Field
 from datetime import datetime
+
+
+class ScanIssue(BaseModel):
+    """A non-fatal problem encountered during a scan (parse error, invalid rule, etc.)."""
+
+    kind: str  # e.g. "parse_error", "rule_error"
+    message: str
+
 
 class Finding(BaseModel):
     rule_id: str
@@ -39,4 +47,5 @@ class ScanResult(BaseModel):
     findings: List[Finding]
     files_scanned: int = 0
     rules_loaded: int = 0
-    files_failed: int = 0  # count of .tf files that could not be parsed (returned [] for non-empty content)
+    files_failed: int = 0  # count of .tf files that could not be parsed
+    issues: List[ScanIssue] = Field(default_factory=list)  # non-fatal scan problems

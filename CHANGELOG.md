@@ -21,6 +21,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ParseError` and `parse_strict()`** added to the parser layer — surfaces parse failures
   explicitly in contexts where silent `[]` is not acceptable (tests, CI strict mode).
 - **`regex` added as an explicit dependency** — required by `python-hcl2 >= 8.x`.
+- **Engine: resolve paths through nested block lists** — attribute paths like
+  `rule.apply_server_side_encryption_by_default.sse_algorithm` now correctly descend through any
+  number of nested HCL block-list levels. Previously the path resolved to `None`, causing
+  `not_exists` rules to fire on correctly-configured resources (6 false positives removed).
+- **`not_regex` condition added to the engine** — four rules in the catalog used it while the
+  engine returned `False` for all inputs; they now fire correctly.
+- **PR/MR comments: collapsible findings + file:line GitHub links** — findings are grouped by
+  severity in `<details>` blocks; each finding links directly to its file and line in the PR head
+  (not the default branch). Table cells escape untrusted resource names and file paths.
+- **Report artifact always written locally** even when no CI token is present (previously
+  skipped), so the report is always available for local inspection.
+
+### Added
+
+- **+552 STRIDE rules** (`threats_extended.yaml` + `security_attrs.yaml`) — 174 new Terraform
+  resource types covered: Bedrock, IoT, SageMaker, WAFv2, and more. Total: **1,072 Terraform +
+  43 CloudFormation rules**.
+- **`is_unresolved_reference()`** in `tmac.models.resource` — guards the evaluator against
+  CloudFormation deploy-time values (`{"Ref": "..."}`, `{"Fn::*": ...}`) that cannot be compared
+  statically.
+- **`tmac.engine.severity` module** — extracts `SEVERITY_LEVELS` from `cli.py` to break the
+  `cli → ci/runner → cli` circular import.
+- **`scripts/generate_rules_doc.py`** — generates `DOCS/RULES.md` from the rule YAML; a new
+  test (`test_rules_doc.py`) fails the build when the doc is stale.
+- **`DOCS/RULES.md`** regenerated for 1,072 Terraform rules.
+- **`DOCS/WRITING_RULES.md`** documents the new `not_regex` condition.
 
 ---
 

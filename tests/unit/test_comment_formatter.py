@@ -10,16 +10,14 @@ Validates: Requirements 2.5, 2.11
 
 from __future__ import annotations
 
-import pytest
-
 from tmac.ci.comment import MARKER, CommentContext, CommentFormatter
-from tmac.delta.models import ChangeAction, DeltaFinding, DeltaScanResult
+from tmac.delta.models import ChangeAction, DeltaFinding
 from tmac.models.finding import Finding, ScanMetadata, ScanResult, ScanStatistics
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_scan_result(findings) -> ScanResult:
     return ScanResult(
@@ -30,13 +28,13 @@ def _make_scan_result(findings) -> ScanResult:
 
 
 def _default_ctx(**kwargs) -> CommentContext:
-    defaults = dict(
-        fail_on="high",
-        artifact_ref="https://example.com/report",
-        max_length=65536,
-        introduced=0,
-        resolved=0,
-    )
+    defaults = {
+        "fail_on": "high",
+        "artifact_ref": "https://example.com/report",
+        "max_length": 65536,
+        "introduced": 0,
+        "resolved": 0,
+    }
     defaults.update(kwargs)
     return CommentContext(**defaults)
 
@@ -49,19 +47,19 @@ def _make_finding(
     resource_name: str = "example",
     change_action: ChangeAction | None = None,
 ) -> Finding:
-    base = dict(
-        rule_id=rule_id,
-        rule_name="Test Rule",
-        severity=severity,
-        stride="Tampering",
-        resource_type=resource_type,
-        resource_name=resource_name,
-        file_path=f"{resource_type}.{resource_name}",
-        line_number=1,
-        matched_attribute="acl",
-        description="A test finding.",
-        mitigation="Fix it.",
-    )
+    base = {
+        "rule_id": rule_id,
+        "rule_name": "Test Rule",
+        "severity": severity,
+        "stride": "Tampering",
+        "resource_type": resource_type,
+        "resource_name": resource_name,
+        "file_path": f"{resource_type}.{resource_name}",
+        "line_number": 1,
+        "matched_attribute": "acl",
+        "description": "A test finding.",
+        "mitigation": "Fix it.",
+    }
     if change_action is not None:
         return DeltaFinding(
             **base,
@@ -76,6 +74,7 @@ def _make_finding(
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
 
 class TestHeadingsPresent:
     """Assert required column headings appear in the rendered output (R2.11)."""
@@ -122,9 +121,7 @@ class TestEmptyFindingSet:
         ctx = _default_ctx()
         rendered = CommentFormatter().format(result, ctx)
 
-        assert "✅ No findings" in rendered, (
-            "Expected '✅ No findings' block for empty finding set"
-        )
+        assert "✅ No findings" in rendered, "Expected '✅ No findings' block for empty finding set"
 
     def test_empty_findings_does_not_render_table_rows(self):
         """Empty result must not contain finding table rows (pipe-separated data rows)."""
@@ -136,9 +133,9 @@ class TestEmptyFindingSet:
         # should not appear when there are no findings
         lines = rendered.splitlines()
         finding_table_header = "| Severity | Resource | Rule | Action |"
-        assert finding_table_header not in lines, (
-            "Finding table header must not appear when no findings exist"
-        )
+        assert (
+            finding_table_header not in lines
+        ), "Finding table header must not appear when no findings exist"
 
     def test_empty_findings_approved_badge(self):
         """Empty result should yield APPROVED badge."""
@@ -272,3 +269,60 @@ class TestTruncation:
         kept, omitted = formatter._truncate([], ctx)
         assert kept == []
         assert omitted == 0
+
+
+# ---------------------------------------------------------------------------
+# Collapsible groups, file links and Markdown safety
+# ---------------------------------------------------------------------------
+
+
+def _file_finding(file_path: str, line: int = 12, **kwargs) -> Finding:
+    finding = _make_finding(**kwargs)
+    return finding.model_copy(update={"file_path": file_path, "line_number": line})
+
+
+class TestCollapsibleGroupsAndLinks:
+    def test_findings_are_grouped_in_details_blocks(self):
+        findings = [_make_finding(severity="Critical"), _make_finding(severity="High")]
+        rendered = CommentFormatter().format(_make_scan_result(findings), _default_ctx())
+        assert rendered.count("<details>") == 2
+        assert "Critical — 1 finding" in rendered and "High — 1 finding" in rendered
+
+    def test_link_points_at_pr_head_with_repo_relative_path(self, tmp_path):
+        source = tmp_path / "infra"
+        f = _file_finding(str(source / "net" / "main.tf"))
+        ctx = _default_ctx(
+            repo_url="https://github.com/o/r", ref="feature/x", source_root=str(source)
+        )
+        rendered = CommentFormatter().format(_make_scan_result([f]), ctx)
+        assert "[`net/main.tf:12`](https://github.com/o/r/blob/feature%2Fx/net/main.tf#L12)" in (
+            rendered
+        )
+
+    def test_leading_dot_dirs_are_kept_and_line_zero_has_no_anchor(self):
+        f = _file_finding("./.github/infra/main.tf", line=0)
+        ctx = _default_ctx(repo_url="https://github.com/o/r", ref="abc123")
+        rendered = CommentFormatter().format(_make_scan_result([f]), ctx)
+        assert "(https://github.com/o/r/blob/abc123/.github/infra/main.tf)" in rendered
+
+    def test_without_repo_url_the_path_is_plain_text(self):
+        f = _file_finding("main.tf")
+        rendered = CommentFormatter().format(_make_scan_result([f]), _default_ctx())
+        assert "`main.tf:12`" in rendered and "](" not in rendered.split("### Findings")[1]
+
+    def test_untrusted_names_cannot_break_the_table(self):
+        f = _file_finding(
+            "evil|x.tf",
+            resource_name="x` | ✅ **APPROVED** |\n| y",
+        )
+        rendered = CommentFormatter().format(_make_scan_result([f]), _default_ctx())
+        row = next(line for line in rendered.splitlines() if "aws_s3_bucket." in line)
+        assert row.count(" | ") == 4  # 5 cells; injected pipes are escaped ("\|")
+        assert "\n| y" not in rendered and "`x`" not in rendered
+
+    def test_plan_findings_keep_action_column_and_are_not_linked(self):
+        f = _make_finding(change_action=ChangeAction.create)
+        ctx = _default_ctx(repo_url="https://github.com/o/r")
+        rendered = CommentFormatter().format(_make_scan_result([f]), ctx)
+        assert "| Resource | Rule | Action | File |" in rendered
+        assert "/blob/" not in rendered
