@@ -7,12 +7,18 @@ from typing import Dict, List, Optional, Tuple
 from hcl2.utils import SerializationOptions
 
 from tmac.parsers.base import BaseParser, ParseError
-from tmac.models.resource import ResourceModel
+from tmac.models.resource import IgnoreMap, ResourceModel
 
 logger = logging.getLogger(__name__)
 
-# IgnoreMap: resource_name → ["*"] (global ignore) or ["RULE-ID-1", ...] (per-rule)
-IgnoreMap = Dict[str, List[str]]
+
+def merge_ignores(existing: List[str], new: List[str]) -> List[str]:
+    """Merge rule-ID lists without duplicates; any '*' collapses the result to global."""
+    merged = list(existing)
+    for rid in new:
+        if rid not in merged:
+            merged.append(rid)
+    return ["*"] if "*" in merged else merged
 
 # python-hcl2 >= 5 changed the default serialization: strings keep HCL quoting ('"web"'
 # instead of 'web') and blocks get an __is_block__ marker.  These options restore the
@@ -26,7 +32,13 @@ _HCL_OPTIONS = SerializationOptions(
 
 
 class TerraformParser(BaseParser):
-    """Parser for Terraform HCL format (.tf files)."""
+    """Parser for Terraform HCL format (.tf files) and OpenTofu (.tofu files)."""
+
+    file_patterns: tuple = ("*.tf", "*.tofu")
+
+    def can_parse(self, file_path: str) -> bool:
+        """Accept .tf and .tofu files."""
+        return file_path.endswith(".tf") or file_path.endswith(".tofu")
 
     def parse(self, file_path: str) -> List[ResourceModel]:
         resources: List[ResourceModel] = []

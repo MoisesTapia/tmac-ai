@@ -1,4 +1,4 @@
-from typing import Any, List
+from typing import Any, List, Optional
 from pydantic import BaseModel, Field
 from datetime import datetime
 
@@ -6,7 +6,8 @@ from datetime import datetime
 class ScanIssue(BaseModel):
     """A non-fatal problem encountered during a scan (parse error, invalid rule, etc.)."""
 
-    kind: str  # e.g. "parse_error", "rule_error"
+    kind: str  # e.g. "parse", "rule"
+    file_path: Optional[str] = None
     message: str
 
 
@@ -40,6 +41,19 @@ class ScanStatistics(BaseModel):
     medium: int = 0
     low: int = 0
     info: int = 0
+
+    @classmethod
+    def from_findings(cls, findings: List, total_resources: int = 0) -> "ScanStatistics":
+        """Build statistics from a list of Finding objects."""
+        return cls(
+            total_resources=total_resources,
+            total_findings=len(findings),
+            critical=sum(1 for f in findings if f.severity.lower() == "critical"),
+            high=sum(1 for f in findings if f.severity.lower() == "high"),
+            medium=sum(1 for f in findings if f.severity.lower() == "medium"),
+            low=sum(1 for f in findings if f.severity.lower() == "low"),
+            info=sum(1 for f in findings if f.severity.lower() == "info"),
+        )
 
 class ScanResult(BaseModel):
     metadata: ScanMetadata

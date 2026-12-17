@@ -1,5 +1,9 @@
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
+
+
+# IgnoreMap: resource_name → ["*"] (global ignore) or ["RULE-ID-1", ...] (per-rule)
+IgnoreMap = Dict[str, List[str]]
 
 
 def is_unresolved_reference(value: Any) -> bool:

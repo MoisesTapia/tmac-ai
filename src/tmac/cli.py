@@ -8,12 +8,14 @@ from tmac.reporters.base import BaseReporter
 from tmac.reporters.html import HTMLReporter
 from tmac.reporters.json_report import JSONReporter
 from tmac.reporters.markdown import MarkdownReporter
+from tmac.reporters import get_reporter
 from tmac.delta.scanner import DeltaScanError, DeltaScanner
 from tmac.graph.service import DiagramError, DiagramService
 from tmac.graph.diagrams import IMAGE_FORMATS, render_graph, render_image
 from tmac.graph.grouping import group_by_name
 from tmac.graph.metadata import render_metadata
 from tmac.scanner import ScanError, Scanner
+from tmac.parsers.cloudformation import CloudFormationParser
 
 SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
@@ -103,7 +105,66 @@ def scan(
 
 
 @cli.command()
-@click.option("--plan-file", "-p", required=True, type=click.Path(), help="Path to the tfplan.json.")
+@click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="Directory containing CloudFormation templates.")
+@click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), help="Output format.")
+@click.option("--output", "-o", type=click.Path(), help="Output file path.")
+@click.option("--rules-dir", type=click.Path(exists=True), help="Additional rules directory.")
+@click.option("--config", type=click.Path(), default=".tmac.yaml", help="Configuration file path.")
+@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), help="Severity threshold for exit 1.")
+@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]), help="Minimum severity to show.")
+@click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
+@click.option("--exclude", "-e", "exclude", multiple=True, type=click.STRING, help="Glob patterns to exclude (repeatable).")
+@click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
+@click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+def cfn(
+    directory: str,
+    report: str,
+    output: str,
+    rules_dir: str,
+    config: str,
+    fail_on: str,
+    severity: str,
+    quiet: bool,
+    exclude: tuple,
+    no_color: bool,
+    verbose: bool,
+) -> None:
+    """Scan AWS CloudFormation templates (YAML/JSON) for security threats."""
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
+    if no_color:
+        os.environ["NO_COLOR"] = "1"
+
+    fmt = report or "html"
+    out_file = output or f"tmac-cfn-report.{fmt}"
+    threshold = (fail_on or "critical").lower()
+    min_sev = severity or "all"
+
+    try:
+        result = Scanner(parser=CloudFormationParser()).run_scan(
+            directory=directory,
+            rules_dir=rules_dir,
+            exclude_patterns=list(exclude),
+            min_severity=min_sev,
+            verbose=verbose,
+        )
+    except ScanError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(3)
+
+    reporter: BaseReporter = get_reporter(fmt)
+    report_content = reporter.generate(result)
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(report_content)
+
+    if not quiet:
+        click.echo(f"CFN scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
+
+    _exit_with_code(result.findings, threshold)
+
+
+@cli.command()
+@click.option("--plan-file", "-p", required=True, type=click.Path(), help="Path to the tfplan.json or tofu show -json output.")
 @click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), help="Output format.")
 @click.option("--output", "-o", type=click.Path(), help="Output file path.")
 @click.option("--rules-dir", type=click.Path(exists=True), help="Additional rules directory.")

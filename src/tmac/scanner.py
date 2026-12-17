@@ -1,16 +1,26 @@
 import fnmatch
 import logging
+import os
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from tmac.config import ConfigError, load_config
 from tmac.engine.matcher import Matcher
 from tmac.engine.rule_loader import RuleLoader
-from tmac.models.finding import ScanMetadata, ScanResult, ScanStatistics
+from tmac.engine.severity import filter_by_min_severity
+from tmac.models.finding import ScanIssue, ScanMetadata, ScanResult, ScanStatistics
+from tmac.parsers.base import BaseParser, ParseError
 from tmac.parsers.terraform import TerraformParser
 
 logger = logging.getLogger(__name__)
+
+# Directories that never contain user infrastructure code — skip them on every scan.
+DEFAULT_EXCLUDED_DIRS = frozenset({
+    ".git", ".hg", ".svn", ".terraform", ".terragrunt-cache", "node_modules",
+    ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache",
+    ".ruff_cache", ".aws-sam",
+})
 
 
 class ScanError(Exception):
@@ -18,8 +28,38 @@ class ScanError(Exception):
     pass
 
 
+def discover_files(
+    scan_path: Path,
+    parser: BaseParser,
+    excludes: List[str],
+    include_set: Optional[Set[str]] = None,
+) -> List[Path]:
+    """Files under scan_path that ``parser`` handles, minus excludes, sorted.
+
+    Shared by Scanner and the diagram service so both see the same files.
+    """
+    found: List[Path] = []
+    for root, dirs, files in os.walk(str(scan_path)):
+        # Prune directories that never contain IaC so os.walk doesn't descend into them.
+        dirs[:] = [d for d in dirs if d not in DEFAULT_EXCLUDED_DIRS]
+        for name in files:
+            if not any(fnmatch.fnmatch(name, p) for p in parser.file_patterns):
+                continue
+            path = Path(root) / name
+            if include_set is not None and str(path.resolve()) not in include_set:
+                continue
+            if not _is_excluded(path, excludes) and parser.can_parse(str(path)):
+                found.append(path)
+    return sorted(found)
+
+
 class Scanner:
     """Orchestrates the full TMAC scan pipeline (SRP: no presentation logic)."""
+
+    def __init__(self, parser: Optional[BaseParser] = None) -> None:
+        self.parser = parser or TerraformParser()
+        if not self.parser.file_patterns:
+            raise ValueError(f"{type(self.parser).__name__} declares no file_patterns")
 
     def run_scan(
         self,
@@ -29,6 +69,7 @@ class Scanner:
         min_severity: str = "all",
         verbose: bool = False,
         include_paths: Optional[List[str]] = None,
+        config: Optional[Dict[str, Any]] = None,
     ) -> ScanResult:
         start = time.time()
         exclude_patterns = exclude_patterns or []
@@ -38,52 +79,47 @@ class Scanner:
         if not scan_path.exists() or not scan_path.is_dir():
             raise ScanError(f"Directory not accessible: {directory}")
 
-        # Load config (may raise ConfigError → caller converts to ScanError)
-        try:
-            cfg = load_config()
-        except ConfigError as e:
-            raise ScanError(str(e)) from e
+        # Load config — accept a pre-loaded dict (from CLI or tests) to avoid re-reading disk.
+        if config is not None:
+            cfg = config
+        else:
+            try:
+                cfg = load_config()
+            except ConfigError as e:
+                raise ScanError(str(e)) from e
 
         cfg_exclude = cfg.get("scan", {}).get("exclude", [])
         all_excludes = list(exclude_patterns) + cfg_exclude
 
         # Build the include set (resolved absolute paths) when include_paths is provided
-        include_set = {str(Path(p).resolve()) for p in include_paths} if include_paths is not None else None
+        include_set: Optional[Set[str]] = (
+            {str(Path(p).resolve()) for p in include_paths}
+            if include_paths is not None
+            else None
+        )
 
-        # Discover .tf files, applying include restriction and exclude patterns
-        tf_files = [
-            f for f in scan_path.rglob("*.tf")
-            if (include_set is None or str(f.resolve()) in include_set)
-            and not _is_excluded(f, all_excludes)
-        ]
-        logger.debug("Discovered %d .tf files in %s", len(tf_files), directory)
+        # Discover files via the parser's file_patterns, pruning excluded dirs.
+        files = discover_files(scan_path, self.parser, all_excludes, include_set)
+        logger.debug("Discovered %d files in %s", len(files), directory)
 
-        # Parse resources
-        parser = TerraformParser()
+        # Parse resources — fail-closed: a ParseError creates a ScanIssue.
         all_resources = []
+        issues: List[ScanIssue] = []
         combined_ignore_map: dict = {}
-        files_failed = 0
 
-        for tf_file in tf_files:
-            resources = parser.parse(str(tf_file))
-            # Detect parse failure: non-empty file that returned no resources
-            # (parser.parse returns [] on error per its implementation)
-            if not resources:
-                try:
-                    file_size = tf_file.stat().st_size
-                except OSError:
-                    file_size = 0
-                if file_size > 0:
-                    # Non-empty file that yielded nothing — treat as parse failure
-                    files_failed += 1
+        for file in files:
+            try:
+                resources = self.parser.parse_strict(str(file))
+            except ParseError as e:
+                logger.warning("%s", e)
+                issues.append(ScanIssue(kind="parse", file_path=str(file), message=str(e)))
+                continue
             all_resources.extend(resources)
-            for res_name, rules_list in parser.get_ignore_map(str(tf_file)).items():
+            # Merge per-file ignore maps
+            for res_name, rules_list in self.parser.get_ignore_map(str(file)).items():
                 existing = combined_ignore_map.get(res_name, [])
-                merged = list(existing)
-                for rid in rules_list:
-                    if rid not in merged:
-                        merged.append(rid)
-                combined_ignore_map[res_name] = ["*"] if "*" in merged else merged
+                from tmac.parsers.terraform import merge_ignores
+                combined_ignore_map[res_name] = merge_ignores(existing, rules_list)
 
         # Load rules
         extra_dir = rules_dir or cfg.get("scan", {}).get("rules_dir")
@@ -91,36 +127,22 @@ class Scanner:
         rules = loader.load_rules(extra_dir)
         logger.debug("Loaded %d rules", len(rules))
 
-        # Match
+        # Match + filter by severity
         matcher = Matcher()
         findings = matcher.match(all_resources, rules, ignore_map=combined_ignore_map)
-
-        # Filter by min_severity
-        severity_levels = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
-        if min_severity != "all":
-            min_level = severity_levels.get(min_severity.lower(), 0)
-            findings = [f for f in findings if severity_levels.get(f.severity.lower(), 0) >= min_level]
-
-        stats = ScanStatistics(
-            total_resources=len(all_resources),
-            total_findings=len(findings),
-            critical=sum(1 for f in findings if f.severity.lower() == "critical"),
-            high=sum(1 for f in findings if f.severity.lower() == "high"),
-            medium=sum(1 for f in findings if f.severity.lower() == "medium"),
-            low=sum(1 for f in findings if f.severity.lower() == "low"),
-            info=sum(1 for f in findings if f.severity.lower() == "info"),
-        )
+        findings = filter_by_min_severity(findings, min_severity)
 
         return ScanResult(
             metadata=ScanMetadata(
                 scanned_directory=str(directory),
                 execution_time_seconds=time.time() - start,
             ),
-            statistics=stats,
+            statistics=ScanStatistics.from_findings(findings, total_resources=len(all_resources)),
             findings=findings,
-            files_scanned=len(tf_files),
+            files_scanned=len(files),
             rules_loaded=len(rules),
-            files_failed=files_failed,
+            files_failed=sum(1 for i in issues if i.kind == "parse"),
+            issues=issues,
         )
 
 

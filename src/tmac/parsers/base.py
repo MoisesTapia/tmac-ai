@@ -10,6 +10,17 @@ class ParseError(Exception):
 class BaseParser(ABC):
     """Abstract base class for Infrastructure as Code parsers."""
 
+    # Glob patterns for files this parser handles (e.g. ("*.tf",) or ("*.yaml", "*.yml")).
+    file_patterns: tuple = ("*",)
+
+    def can_parse(self, file_path: str) -> bool:
+        """Return True if this parser should handle the given file.
+
+        Subclasses may override to add content-based detection (e.g. CloudFormation).
+        The default implementation returns True for any file — relies solely on file_patterns.
+        """
+        return True
+
     @abstractmethod
     def parse(self, file_path: str) -> List[ResourceModel]:
         """

@@ -2,6 +2,9 @@ import logging
 import yaml  # type: ignore
 from pathlib import Path
 from typing import List, Dict, Optional
+
+from pydantic import ValidationError
+
 from tmac.models.rule import ThreatRule
 
 logger = logging.getLogger(__name__)
@@ -20,6 +23,12 @@ class RuleLoader:
         base_dir = Path(__file__).parent.parent / "rules" / "aws"
         for threats_file in sorted(base_dir.glob("threats*.yaml")):
             self._load_file(threats_file, rules)
+
+        # Load built-in CloudFormation rules
+        cfn_dir = Path(__file__).parent.parent / "rules" / "cfn"
+        if cfn_dir.exists():
+            for threats_file in sorted(cfn_dir.glob("threats*.yaml")):
+                self._load_file(threats_file, rules)
 
         # Optional custom rules
         if extra_rules_dir:
@@ -64,7 +73,16 @@ class RuleLoader:
             for rule_data in data["rules"]:
                 if not self._validate_rule(rule_data, file_path):
                     continue
-                rule = ThreatRule(**rule_data)
+                try:
+                    rule = ThreatRule(**rule_data)
+                except ValidationError as e:
+                    logger.warning(
+                        "Rule %s in %s is invalid — skipping: %s",
+                        rule_data.get("id", "<unknown>"),
+                        file_path,
+                        "; ".join(err["msg"] for err in e.errors()),
+                    )
+                    continue
                 # Overwrite if rule ID already exists
                 rules_dict[rule.id] = rule
         except Exception as e:

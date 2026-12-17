@@ -8,6 +8,7 @@ Only stdlib dependencies: subprocess, fnmatch.
 
 import fnmatch
 import subprocess
+from collections.abc import Sequence
 from os import fspath
 from pathlib import Path
 
@@ -34,7 +35,7 @@ def changed_tf_files(
     base_ref: str,
     head_ref: str,
     repo_dir: str = ".",
-    pattern: str = "*.tf",
+    pattern: "str | Sequence[str]" = ("*.tf", "*.tofu"),
 ) -> list[str]:
     """Return the Changed_File_Set for a git range.
 
@@ -103,7 +104,8 @@ def changed_tf_files(
             file_path = parts[1]
 
         basename = Path(file_path).name
-        if fnmatch.fnmatch(basename, pattern):
+        patterns = (pattern,) if isinstance(pattern, str) else tuple(pattern)
+        if any(fnmatch.fnmatch(basename, p) for p in patterns):
             paths.add(file_path)
 
     # --- Step 5: return sorted, de-duplicated list ---
