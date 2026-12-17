@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "tmac"
+name = "tmac-stride"
 version = "1.6.0"
 description = "Threat Modeling as Code - Automated static analysis for infrastructure as code"
 authors = ["TMAC Security Team"]

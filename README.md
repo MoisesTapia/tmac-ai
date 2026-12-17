@@ -45,7 +45,7 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 
 ```bash
 # From PyPI (recommended)
-pip install tmac
+pip install tmac-stride
 
 # From source
 git clone https://github.com/MoisesTapia/tmac-ai.git && cd tmac-ai
@@ -67,7 +67,7 @@ The TMAC VSCode Plugin brings threat analysis directly into your editor. It shel
 
 ```bash
 # 1. Clone the repo and install the CLI first
-pip install tmac
+pip install tmac-stride
 
 # 2. Package the extension
 cd tmac-ai

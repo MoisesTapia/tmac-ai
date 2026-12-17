@@ -10,7 +10,7 @@
 ## Option 1 — PyPI (recommended)
 
 ```bash
-pip install tmac
+pip install tmac-stride
 tmac --version
 ```
 

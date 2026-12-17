@@ -24,7 +24,7 @@ The TMAC VSCode Plugin brings threat analysis directly into your editor. It shel
 - **TMAC CLI installed** in your environment:
 
 ```bash
-pip install tmac
+pip install tmac-stride
 tmac --version   # should print: TMAC, version 1.6.0
 ```
 
@@ -38,7 +38,7 @@ The extension does **not** bundle the Python engine. You must have `tmac` access
 
 ```bash
 # 1. Install the CLI
-pip install tmac
+pip install tmac-stride
 
 # 2. Clone the repo and build the extension
 git clone https://github.com/MoisesTapia/tmac-ai.git
@@ -214,7 +214,7 @@ After adding an ignore comment, save the file to trigger a re-scan. The suppress
 
 The extension cannot find the `tmac` binary. Fix options:
 
-1. **Install the CLI**: `pip install tmac`
+1. **Install the CLI**: `pip install tmac-stride`
 2. **Set the executable path** if tmac is installed in a virtual environment or non-standard location:
    - `Cmd+Shift+P` → **TMAC: Open Settings**
    - Set `tmac.executablePath` to the full path, e.g. `/opt/anaconda3/bin/tmac`

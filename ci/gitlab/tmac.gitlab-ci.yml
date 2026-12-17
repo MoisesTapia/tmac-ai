@@ -37,9 +37,9 @@ variables:
 tmac:
   image: python:3.11-slim
 
-  # Install TMAC from PyPI (R8.1 / R8.2 guarantee `pip install tmac` works)
+  # Install TMAC from PyPI (R8.1 / R8.2 guarantee `pip install tmac-stride` works)
   before_script:
-    - pip install --quiet tmac
+    - pip install --quiet tmac-stride
 
   script:
     # Build the delta-only flag

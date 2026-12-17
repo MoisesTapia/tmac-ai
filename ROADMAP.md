@@ -166,7 +166,7 @@ Review the [full report](artifacts/tmac-report.html) for more details.
 ```
 
 **Publishing and distribution:**
-- Publishing on PyPI (`pip install tmac`)
+- Publishing on PyPI (`pip install tmac-stride`)
 - Homebrew formula for macOS/Linux
 - Official Docker image (`docker run tmac-security/tmac scan`)
 - GitHub Action on the Marketplace
@@ -270,7 +270,7 @@ and is invoked from any pipeline. It does not require complex configuration.
 
 **Installation:**
 ```bash
-pip install tmac[scanner]
+pip install tmac-stride[scanner]
 # o
 docker pull tmac-security/tmac-scanner:latest
 ```
@@ -465,7 +465,7 @@ New capabilities:
   - `generate_report(format, output_path)` → report file
   - `get_dashboard_summary(repo)` → dashboard summary for the repo
 - Compatible with Claude Desktop, Kiro, Cursor, and any MCP client
-- Installable via `uvx tmac-mcp` or `pip install tmac[mcp]`
+- Installable via `uvx tmac-mcp` or `pip install tmac-stride[mcp]`
 
 Usage flow:
 ```
