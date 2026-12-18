@@ -3,19 +3,23 @@ metadata:
   cloud: azure
   framework: STRIDE
   iac: bicep
-  description: "STRIDE threat rules for Azure Bicep/ARM templates — TMAC v1.4.0 Ixtla"
+  description: "STRIDE threat rules for Azure Bicep/ARM templates — TMAC v1.4.1 Ixtla"
   maintainer: "TMAC Security Team"
   last_updated: "2026-12-17"
 
 # Design notes:
-# - 'attributes' for ARM resources = resource.properties merged with sku, kind at top level.
-# - 'attributes' for Bicep = parsed body, with properties sub-object hoisted.
-# - ARM expressions ([variables('x')]) cannot be compared statically; rules only
-#   fire on literal values (the evaluator's is_unresolved_reference guard).
+# - attributes for ARM resources = resource.properties merged with sku/kind at top level.
+# - attributes for Bicep = parsed body, with properties sub-object hoisted.
+# - ARM expressions ([variables('x')]) are stored as strings and cannot be compared;
+#   the evaluator's is_unresolved_reference guard prevents false positives.
 # - Rule IDs: TMAC-AZ-{SERVICE}-{NUMBER}
 #   Services: STG (Storage), NSG (Network Security Group), VM (Compute),
 #   KV (Key Vault), SQL (SQL Server/Database), APP (App Service/Function),
-#   ACR (Container Registry), NET (Networking), MON (Monitoring), IAM (Identity)
+#   ACR (Container Registry), AKS (Kubernetes Service), REDIS (Cache),
+#   AGW (Application Gateway), APIM (API Management), SB (Service Bus),
+#   EH (Event Hub), COG (Cognitive Services), SRCH (Search), PG (PostgreSQL),
+#   MYSQL (MySQL), COSMOS (Cosmos DB), DISK (Managed Disk), MON (Monitoring),
+#   DEF (Defender for Cloud), VNET (Virtual Network), IAM (Identity)
 
 rules:
   # ==============================================================
@@ -33,12 +37,11 @@ rules:
     stride: "Information Disclosure"
     description: >
       supportsHttpsTrafficOnly is false. Data in transit is not encrypted —
-      storage access over plain HTTP exposes credentials and data to network
-      eavesdroppers.
-    mitigation: "Set supportsHttpsTrafficOnly: true (default in new accounts since 2019)."
+      storage access over plain HTTP exposes credentials and data to network eavesdroppers.
+    mitigation: "Set supportsHttpsTrafficOnly: true."
     references:
       - "https://learn.microsoft.com/azure/storage/common/storage-require-secure-transfer"
-    tags: ["storage", "tls", "information-disclosure"]
+    tags: ["storage", "tls"]
 
   - id: TMAC-AZ-STG-002
     name: "Storage account minimum TLS version below 1.2"
@@ -49,9 +52,7 @@ rules:
       values: ["TLS1_0", "TLS1_1"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      minimumTlsVersion is set to TLS 1.0 or 1.1. These versions have known
-      vulnerabilities (POODLE, BEAST, SWEET32). Azure will retire TLS <1.2 support.
+    description: "minimumTlsVersion is TLS 1.0 or 1.1. These versions have known vulnerabilities."
     mitigation: "Set minimumTlsVersion: 'TLS1_2'."
     references:
       - "https://learn.microsoft.com/azure/storage/common/transport-layer-security-configure-minimum-version"
@@ -67,13 +68,12 @@ rules:
     severity: "High"
     stride: "Information Disclosure"
     description: >
-      allowBlobPublicAccess is true. Any container in this account can be made
-      publicly accessible (anonymous read). A misconfigured container exposes
-      all blobs without authentication.
+      allowBlobPublicAccess is true. Any container can be made publicly accessible,
+      exposing all blobs without authentication if misconfigured.
     mitigation: "Set allowBlobPublicAccess: false. Grant access via SAS tokens or RBAC."
     references:
       - "https://learn.microsoft.com/azure/storage/blobs/anonymous-read-access-prevent"
-    tags: ["storage", "public-access", "information-disclosure"]
+    tags: ["storage", "public-access"]
 
   - id: TMAC-AZ-STG-004
     name: "Storage account network default action is Allow"
@@ -84,16 +84,11 @@ rules:
       values: ["Allow"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      networkAcls.defaultAction is 'Allow', meaning the storage account is
-      accessible from any network. Only specific IP ranges or VNets should
-      be allowed.
-    mitigation: >
-      Set networkAcls.defaultAction: 'Deny' and add explicit IP or VNet rules.
-      Use Private Endpoints for internal access.
+    description: "networkAcls.defaultAction is 'Allow' — the storage account is accessible from any network."
+    mitigation: "Set networkAcls.defaultAction: 'Deny' and add explicit IP or VNet rules."
     references:
       - "https://learn.microsoft.com/azure/storage/common/storage-network-security"
-    tags: ["storage", "network", "information-disclosure"]
+    tags: ["storage", "network"]
 
   - id: TMAC-AZ-STG-005
     name: "Storage account allows shared key authorization"
@@ -105,15 +100,46 @@ rules:
     severity: "Medium"
     stride: "Spoofing"
     description: >
-      allowSharedKeyAccess is not disabled. Access keys bypass Azure AD
-      authorization and cannot be scoped — a leaked key grants full access
-      to all blobs, tables, and queues in the account.
-    mitigation: >
-      Set allowSharedKeyAccess: false and use Azure AD + RBAC for all access.
-      Rotate keys immediately if previously exposed.
+      allowSharedKeyAccess is not disabled. Access keys bypass Azure AD authorization
+      and cannot be scoped — a leaked key grants full access to all storage resources.
+    mitigation: "Set allowSharedKeyAccess: false and use Azure AD + RBAC for all access."
     references:
       - "https://learn.microsoft.com/azure/storage/common/shared-key-authorization-prevent"
-    tags: ["storage", "authentication", "spoofing"]
+    tags: ["storage", "authentication"]
+
+  - id: TMAC-AZ-STG-006
+    name: "Storage account blob soft delete not enabled"
+    resource_type: "Microsoft.Storage/storageAccounts"
+    check:
+      attribute: "blobServiceProperties.deleteRetentionPolicy.enabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      Blob soft delete is not enabled. Deleted blobs cannot be recovered after accidental
+      deletion or a ransomware attack that deletes storage objects.
+    mitigation: "Enable blobServiceProperties.deleteRetentionPolicy.enabled: true with retentionDays >= 7."
+    references:
+      - "https://learn.microsoft.com/azure/storage/blobs/soft-delete-blob-overview"
+    tags: ["storage", "data-protection"]
+
+  - id: TMAC-AZ-STG-007
+    name: "Storage account infrastructure encryption not enabled"
+    resource_type: "Microsoft.Storage/storageAccounts"
+    check:
+      attribute: "requireInfrastructureEncryption"
+      condition: "not_equals"
+      values: [true]
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: >
+      Infrastructure (double) encryption is not enabled. With two layers of encryption,
+      even if one algorithm is compromised the data remains protected.
+    mitigation: "Set requireInfrastructureEncryption: true (requires creation-time setting)."
+    references:
+      - "https://learn.microsoft.com/azure/storage/common/infrastructure-encryption-enable"
+    tags: ["storage", "encryption"]
 
   # ==============================================================
   # NETWORK SECURITY GROUP (Microsoft.Network/networkSecurityGroups)
@@ -129,15 +155,12 @@ rules:
     severity: "Critical"
     stride: "Tampering"
     description: >
-      A Network Security Group rule allows inbound traffic from the entire
-      internet ('*', 'Internet', or '0.0.0.0/0'). Any source can connect to
-      resources protected by this NSG.
-    mitigation: >
-      Replace the '*' source with specific IP ranges or Application Security Groups.
-      Use Azure Firewall or Azure DDoS Protection for perimeter security.
+      A Network Security Group rule allows inbound traffic from the entire internet.
+      Any source can connect to resources protected by this NSG.
+    mitigation: "Replace '*' source with specific IP ranges or Application Security Groups."
     references:
       - "https://learn.microsoft.com/azure/virtual-network/network-security-groups-overview"
-    tags: ["nsg", "network", "tampering"]
+    tags: ["nsg", "network"]
 
   - id: TMAC-AZ-NSG-002
     name: "NSG security rule allows all inbound on all ports"
@@ -148,13 +171,11 @@ rules:
       values: ["*"]
     severity: "High"
     stride: "Tampering"
-    description: >
-      A Network Security Group rule uses destinationPortRange: '*', allowing
-      inbound traffic on every port. This defeats the purpose of the NSG.
+    description: "A Network Security Group rule uses destinationPortRange: '*', allowing inbound traffic on every port."
     mitigation: "Enumerate only the required ports. Never use '*' for destination port ranges."
     references:
       - "https://learn.microsoft.com/azure/virtual-network/network-security-groups-overview"
-    tags: ["nsg", "network", "tampering"]
+    tags: ["nsg", "network"]
 
   - id: TMAC-AZ-NSG-003
     name: "NSG rule allows SSH from internet"
@@ -165,16 +186,11 @@ rules:
       values: ["22"]
     severity: "Critical"
     stride: "Tampering"
-    description: >
-      A Network Security Group rule allows port 22 (SSH) with an internet source.
-      SSH exposed to the internet is subject to brute-force and credential
-      stuffing attacks.
-    mitigation: >
-      Restrict SSH to specific management IP ranges.
-      Use Azure Bastion for secure remote access instead of direct SSH.
+    description: "Port 22 (SSH) is exposed to the internet. SSH is subject to brute-force attacks."
+    mitigation: "Restrict SSH to specific IPs. Use Azure Bastion for secure remote access."
     references:
       - "https://learn.microsoft.com/azure/bastion/bastion-overview"
-    tags: ["nsg", "ssh", "tampering"]
+    tags: ["nsg", "ssh"]
 
   - id: TMAC-AZ-NSG-004
     name: "NSG rule allows RDP from internet"
@@ -185,14 +201,41 @@ rules:
       values: ["3389"]
     severity: "Critical"
     stride: "Tampering"
-    description: >
-      Port 3389 (RDP) is exposed to the internet. RDP is a frequent target for
-      brute-force attacks and exploitation (BlueKeep, DejaBlue, etc.).
-    mitigation: >
-      Remove public RDP access. Use Azure Bastion or VPN for remote desktop access.
+    description: "Port 3389 (RDP) is exposed to the internet. RDP is frequently exploited."
+    mitigation: "Remove public RDP. Use Azure Bastion or VPN for remote desktop access."
     references:
       - "https://learn.microsoft.com/azure/bastion/bastion-overview"
-    tags: ["nsg", "rdp", "tampering"]
+    tags: ["nsg", "rdp"]
+
+  - id: TMAC-AZ-NSG-005
+    name: "NSG rule allows WinRM from internet"
+    resource_type: "Microsoft.Network/networkSecurityGroups"
+    check:
+      attribute: "securityRules.properties.destinationPortRange"
+      condition: "in"
+      values: ["5985", "5986"]
+    severity: "High"
+    stride: "Tampering"
+    description: "WinRM ports 5985/5986 are exposed. WinRM provides remote management access to Windows VMs."
+    mitigation: "Restrict WinRM to management subnets. Use Azure Bastion instead."
+    references:
+      - "https://learn.microsoft.com/azure/virtual-machines/windows/winrm"
+    tags: ["nsg", "winrm"]
+
+  - id: TMAC-AZ-NSG-006
+    name: "NSG rule allows SMB/CIFS from internet"
+    resource_type: "Microsoft.Network/networkSecurityGroups"
+    check:
+      attribute: "securityRules.properties.destinationPortRange"
+      condition: "in"
+      values: ["445", "139"]
+    severity: "Critical"
+    stride: "Tampering"
+    description: "SMB ports 445/139 exposed to the internet enable EternalBlue-class exploits and lateral movement."
+    mitigation: "Block ports 445 and 139 from all external sources in the NSG."
+    references:
+      - "https://learn.microsoft.com/azure/security/fundamentals/network-best-practices"
+    tags: ["nsg", "smb"]
 
   # ==============================================================
   # VIRTUAL MACHINE (Microsoft.Compute/virtualMachines)
@@ -207,18 +250,14 @@ rules:
       values: [true]
     severity: "High"
     stride: "Spoofing"
-    description: >
-      Linux VMs with password authentication enabled are vulnerable to brute-force
-      attacks. SSH key-based authentication is significantly more secure.
-    mitigation: >
-      Set osProfile.linuxConfiguration.disablePasswordAuthentication: true and
-      provide an SSH public key in osProfile.linuxConfiguration.ssh.publicKeys.
+    description: "Linux VMs with password authentication enabled are vulnerable to brute-force attacks."
+    mitigation: "Set osProfile.linuxConfiguration.disablePasswordAuthentication: true and use SSH keys."
     references:
       - "https://learn.microsoft.com/azure/virtual-machines/linux/create-ssh-keys-detailed"
-    tags: ["vm", "authentication", "spoofing"]
+    tags: ["vm", "authentication"]
 
   - id: TMAC-AZ-VM-002
-    name: "VM disk encryption not configured"
+    name: "VM OS disk encryption not configured"
     resource_type: "Microsoft.Compute/virtualMachines"
     check:
       attribute: "storageProfile.osDisk.encryptionSettings.enabled"
@@ -226,15 +265,11 @@ rules:
       values: [true]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      The OS disk of this VM does not have Azure Disk Encryption enabled.
-      A stolen or repurposed disk can expose all data stored on it.
-    mitigation: >
-      Enable Azure Disk Encryption (ADE) with a Key Vault key, or use
-      platform-managed encryption with customer-managed keys (CMK).
+    description: "The OS disk does not have Azure Disk Encryption enabled. A stolen disk exposes all data."
+    mitigation: "Enable Azure Disk Encryption with a Key Vault key."
     references:
       - "https://learn.microsoft.com/azure/virtual-machines/disk-encryption-overview"
-    tags: ["vm", "encryption", "information-disclosure"]
+    tags: ["vm", "encryption"]
 
   - id: TMAC-AZ-VM-003
     name: "VM boot diagnostics not enabled"
@@ -245,13 +280,28 @@ rules:
       values: [true]
     severity: "Low"
     stride: "Repudiation"
-    description: >
-      Boot diagnostics are not enabled. Without boot logs it is difficult to
-      investigate incidents and audit VM startup behavior.
+    description: "Boot diagnostics are not enabled, making incident investigation difficult."
     mitigation: "Enable diagnosticsProfile.bootDiagnostics.enabled: true."
     references:
       - "https://learn.microsoft.com/azure/virtual-machines/boot-diagnostics"
-    tags: ["vm", "monitoring", "repudiation"]
+    tags: ["vm", "monitoring"]
+
+  - id: TMAC-AZ-VM-004
+    name: "VM system-assigned managed identity not enabled"
+    resource_type: "Microsoft.Compute/virtualMachines"
+    check:
+      attribute: "identity.type"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Spoofing"
+    description: >
+      No managed identity is assigned to this VM. Applications on the VM must use
+      static credentials (passwords, keys) to authenticate to Azure services,
+      increasing the risk of credential leakage.
+    mitigation: "Assign a system- or user-assigned managed identity; use it to authenticate to Azure services."
+    references:
+      - "https://learn.microsoft.com/azure/active-directory/managed-identities-azure-resources/overview"
+    tags: ["vm", "identity"]
 
   # ==============================================================
   # KEY VAULT (Microsoft.KeyVault/vaults)
@@ -266,14 +316,11 @@ rules:
       values: [true]
     severity: "High"
     stride: "Tampering"
-    description: >
-      Soft delete is not enabled on the Key Vault. Keys, secrets, and certificates
-      deleted accidentally or maliciously cannot be recovered.
-      Note: soft delete is now mandatory for new vaults (enforced by Azure since 2021).
+    description: "Soft delete is not enabled. Keys/secrets deleted accidentally cannot be recovered."
     mitigation: "Set enableSoftDelete: true and enablePurgeProtection: true."
     references:
       - "https://learn.microsoft.com/azure/key-vault/general/soft-delete-overview"
-    tags: ["keyvault", "data-protection", "tampering"]
+    tags: ["keyvault", "data-protection"]
 
   - id: TMAC-AZ-KV-002
     name: "Key Vault purge protection disabled"
@@ -284,14 +331,11 @@ rules:
       values: [true]
     severity: "High"
     stride: "Tampering"
-    description: >
-      Purge protection is not enabled. Even with soft delete, an attacker or
-      insider with the Key Vault Contributor role can permanently delete secrets
-      by purging them, bypassing the retention period.
+    description: "Purge protection disabled. Attackers with Contributor role can permanently delete secrets."
     mitigation: "Set enablePurgeProtection: true (requires enableSoftDelete: true)."
     references:
       - "https://learn.microsoft.com/azure/key-vault/general/key-vault-recovery"
-    tags: ["keyvault", "data-protection", "tampering"]
+    tags: ["keyvault", "data-protection"]
 
   - id: TMAC-AZ-KV-003
     name: "Key Vault network access unrestricted"
@@ -302,15 +346,11 @@ rules:
       values: ["Allow"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      The Key Vault network ACL default action is Allow. Any Azure service or
-      internet host can reach the vault endpoint, expanding the attack surface.
-    mitigation: >
-      Set networkAcls.defaultAction: 'Deny' and allow only required subnets or IPs.
-      Use Private Endpoints for access from Azure VNets.
+    description: "Key Vault network ACL default action is Allow. Any Azure service or internet host can reach the vault."
+    mitigation: "Set networkAcls.defaultAction: 'Deny' and allow only required subnets or IPs."
     references:
       - "https://learn.microsoft.com/azure/key-vault/general/network-security"
-    tags: ["keyvault", "network", "information-disclosure"]
+    tags: ["keyvault", "network"]
 
   - id: TMAC-AZ-KV-004
     name: "Key Vault allows public network access"
@@ -321,21 +361,36 @@ rules:
       values: ["Enabled"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      publicNetworkAccess is Enabled. The Key Vault is reachable from the
-      public internet, not just from private networks.
-    mitigation: >
-      Set publicNetworkAccess: 'Disabled' and configure Private Endpoint access.
+    description: "publicNetworkAccess is Enabled. The Key Vault is reachable from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and configure Private Endpoint access."
     references:
       - "https://learn.microsoft.com/azure/key-vault/general/network-security"
-    tags: ["keyvault", "network", "information-disclosure"]
+    tags: ["keyvault", "network"]
+
+  - id: TMAC-AZ-KV-005
+    name: "Key Vault RBAC authorization not enabled"
+    resource_type: "Microsoft.KeyVault/vaults"
+    check:
+      attribute: "enableRbacAuthorization"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      enableRbacAuthorization is not set to true. The vault uses Access Policies instead of
+      Azure RBAC. Access Policies are vault-scoped and cannot be audited with Azure Policy;
+      RBAC provides finer-grained, auditable control.
+    mitigation: "Set enableRbacAuthorization: true and migrate to Azure RBAC roles."
+    references:
+      - "https://learn.microsoft.com/azure/key-vault/general/rbac-guide"
+    tags: ["keyvault", "iam"]
 
   # ==============================================================
   # SQL SERVER (Microsoft.Sql/servers)
   # ==============================================================
 
   - id: TMAC-AZ-SQL-001
-    name: "SQL Server allows all Azure services inbound"
+    name: "SQL Server minimum TLS version below 1.2"
     resource_type: "Microsoft.Sql/servers"
     check:
       attribute: "minimalTlsVersion"
@@ -343,30 +398,26 @@ rules:
       values: ["1.0", "1.1", "None"]
     severity: "High"
     stride: "Information Disclosure"
-    description: >
-      The SQL Server is configured to accept TLS 1.0, 1.1, or no TLS at all.
-      These configurations allow cleartext or weakly-encrypted database connections.
+    description: "SQL Server accepts TLS 1.0, 1.1, or no TLS — connections may be unencrypted or weakly encrypted."
     mitigation: "Set minimalTlsVersion: '1.2'."
     references:
       - "https://learn.microsoft.com/azure/azure-sql/database/connectivity-settings#minimum-tls-version"
-    tags: ["sql", "tls", "information-disclosure"]
+    tags: ["sql", "tls"]
 
   - id: TMAC-AZ-SQL-002
-    name: "SQL Server admin login uses 'sa' or 'admin'"
+    name: "SQL Server admin login uses well-known name"
     resource_type: "Microsoft.Sql/servers"
     check:
       attribute: "administratorLogin"
       condition: "in"
-      values: ["sa", "admin", "administrator", "root", "dbo"]
+      values: ["sa", "admin", "administrator", "root", "dbo", "sysadmin"]
     severity: "High"
     stride: "Spoofing"
-    description: >
-      The SQL Server administrator login uses a well-known default name ('sa',
-      'admin', etc.). Default admin names are targeted first in brute-force attacks.
+    description: "SQL Server uses a well-known admin name. These are targeted first in brute-force attacks."
     mitigation: "Use a unique, non-obvious administrator login name."
     references:
       - "https://learn.microsoft.com/azure/azure-sql/database/logins-create-manage"
-    tags: ["sql", "authentication", "spoofing"]
+    tags: ["sql", "authentication"]
 
   - id: TMAC-AZ-SQL-003
     name: "SQL Server public network access enabled"
@@ -377,15 +428,58 @@ rules:
       values: ["Enabled"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      publicNetworkAccess is Enabled on the SQL Server. The database endpoint
-      is reachable from the public internet.
-    mitigation: >
-      Set publicNetworkAccess: 'Disabled' and use Private Endpoints or
-      VNet service endpoints for internal connectivity.
+    description: "SQL Server endpoint is reachable from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints."
     references:
       - "https://learn.microsoft.com/azure/azure-sql/database/private-endpoint-overview"
-    tags: ["sql", "network", "information-disclosure"]
+    tags: ["sql", "network"]
+
+  - id: TMAC-AZ-SQL-004
+    name: "SQL Server Azure AD-only authentication not enforced"
+    resource_type: "Microsoft.Sql/servers"
+    check:
+      attribute: "azureADOnlyAuthentication"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      Azure AD-only authentication is not enforced. Local SQL logins (passwords)
+      are still accepted, increasing the attack surface.
+    mitigation: "Set azureADOnlyAuthentication: true and use Azure AD logins exclusively."
+    references:
+      - "https://learn.microsoft.com/azure/azure-sql/database/authentication-azure-ad-only-authentication"
+    tags: ["sql", "authentication"]
+
+  - id: TMAC-AZ-SQL-005
+    name: "SQL Server auditing not enabled"
+    resource_type: "Microsoft.Sql/servers/auditingSettings"
+    check:
+      attribute: "state"
+      condition: "equals"
+      values: ["Disabled"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: "SQL Server auditing is disabled. Database access and query activity is not logged."
+    mitigation: "Enable SQL Auditing with state: 'Enabled' and configure a storage/log destination."
+    references:
+      - "https://learn.microsoft.com/azure/azure-sql/database/auditing-overview"
+    tags: ["sql", "auditing"]
+
+  - id: TMAC-AZ-SQL-006
+    name: "SQL Database Transparent Data Encryption disabled"
+    resource_type: "Microsoft.Sql/servers/databases"
+    check:
+      attribute: "transparentDataEncryption.state"
+      condition: "equals"
+      values: ["Disabled"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: "Transparent Data Encryption (TDE) is disabled. Data at rest in the database is not encrypted."
+    mitigation: "Enable TDE by setting transparentDataEncryption.state: 'Enabled'."
+    references:
+      - "https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview"
+    tags: ["sql", "encryption"]
 
   # ==============================================================
   # APP SERVICE / FUNCTION (Microsoft.Web/sites)
@@ -400,13 +494,11 @@ rules:
       values: ["1.0", "1.1"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      The App Service or Function App accepts TLS 1.0 or 1.1 connections.
-      These versions are deprecated and have known vulnerabilities.
+    description: "App Service accepts TLS 1.0 or 1.1 connections — deprecated with known vulnerabilities."
     mitigation: "Set siteConfig.minTlsVersion: '1.2'."
     references:
       - "https://learn.microsoft.com/azure/app-service/configure-ssl-bindings"
-    tags: ["appservice", "tls", "information-disclosure"]
+    tags: ["appservice", "tls"]
 
   - id: TMAC-AZ-APP-002
     name: "App Service HTTP not redirected to HTTPS"
@@ -417,13 +509,11 @@ rules:
       values: [true]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      httpsOnly is not enabled. The App Service accepts plain HTTP requests,
-      allowing credentials and sensitive data to be transmitted unencrypted.
+    description: "httpsOnly is not enabled. The App Service accepts plain HTTP requests."
     mitigation: "Set httpsOnly: true in the site resource."
     references:
       - "https://learn.microsoft.com/azure/app-service/configure-ssl-bindings#enforce-https"
-    tags: ["appservice", "tls", "information-disclosure"]
+    tags: ["appservice", "tls"]
 
   - id: TMAC-AZ-APP-003
     name: "App Service authentication not enabled"
@@ -434,15 +524,11 @@ rules:
       values: [true]
     severity: "Medium"
     stride: "Spoofing"
-    description: >
-      Azure App Service Easy Auth (built-in authentication) is not enabled.
-      The application is responsible for all authentication and authorization.
-    mitigation: >
-      Enable Azure AD authentication via App Service Authentication.
-      Ensure the application implements its own auth if Easy Auth is intentionally disabled.
+    description: "Azure App Service Easy Auth is not enabled. The application handles all authentication."
+    mitigation: "Enable Azure AD authentication via App Service Authentication, or document the app's own auth."
     references:
       - "https://learn.microsoft.com/azure/app-service/overview-authentication-authorization"
-    tags: ["appservice", "authentication", "spoofing"]
+    tags: ["appservice", "authentication"]
 
   - id: TMAC-AZ-APP-004
     name: "App Service remote debugging enabled"
@@ -453,14 +539,61 @@ rules:
       values: [true]
     severity: "High"
     stride: "Elevation of Privilege"
-    description: >
-      Remote debugging is enabled on the App Service. The debugging endpoint
-      provides unauthenticated or weakly authenticated access to the application
-      process, allowing code execution.
+    description: "Remote debugging is enabled. The debug endpoint provides access to the application process."
     mitigation: "Set siteConfig.remoteDebuggingEnabled: false in production."
     references:
       - "https://learn.microsoft.com/azure/app-service/troubleshoot-dotnet-visual-studio"
-    tags: ["appservice", "debugging", "elevation-of-privilege"]
+    tags: ["appservice", "debugging"]
+
+  - id: TMAC-AZ-APP-005
+    name: "App Service FTP state not disabled"
+    resource_type: "Microsoft.Web/sites"
+    check:
+      attribute: "siteConfig.ftpsState"
+      condition: "in"
+      values: ["AllAllowed", "FtpsOnly"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      FTP or FTPS is enabled on the App Service. FTP transmits credentials in plaintext;
+      even FTPS is weaker than SFTP and should be disabled when not required.
+    mitigation: "Set siteConfig.ftpsState: 'Disabled'."
+    references:
+      - "https://learn.microsoft.com/azure/app-service/deploy-ftp"
+    tags: ["appservice", "ftp"]
+
+  - id: TMAC-AZ-APP-006
+    name: "App Service client certificates not required"
+    resource_type: "Microsoft.Web/sites"
+    check:
+      attribute: "clientCertEnabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "Low"
+    stride: "Spoofing"
+    description: >
+      Client certificate authentication is not required. Any client can connect without
+      presenting a certificate, reducing mutual authentication strength.
+    mitigation: "Set clientCertEnabled: true for APIs requiring strong mutual TLS authentication."
+    references:
+      - "https://learn.microsoft.com/azure/app-service/app-service-web-configure-tls-mutual-auth"
+    tags: ["appservice", "authentication", "tls"]
+
+  - id: TMAC-AZ-APP-007
+    name: "App Service managed identity not configured"
+    resource_type: "Microsoft.Web/sites"
+    check:
+      attribute: "identity.type"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      No managed identity is configured for this App Service. The application must use
+      static credentials to access Azure resources, increasing credential leakage risk.
+    mitigation: "Configure a system- or user-assigned managed identity."
+    references:
+      - "https://learn.microsoft.com/azure/app-service/overview-managed-identity"
+    tags: ["appservice", "identity"]
 
   # ==============================================================
   # CONTAINER REGISTRY (Microsoft.ContainerRegistry/registries)
@@ -475,14 +608,11 @@ rules:
       values: [true]
     severity: "Medium"
     stride: "Spoofing"
-    description: >
-      The admin user is enabled on the Container Registry. The admin account
-      uses a username/password that cannot be rotated without a brief access gap,
-      and credentials are shared across all users.
+    description: "Admin user enabled on Container Registry — credentials are shared and cannot be rotated atomically."
     mitigation: "Set adminUserEnabled: false and use Azure AD service principals or managed identities."
     references:
       - "https://learn.microsoft.com/azure/container-registry/container-registry-authentication"
-    tags: ["acr", "authentication", "spoofing"]
+    tags: ["acr", "authentication"]
 
   - id: TMAC-AZ-ACR-002
     name: "Container Registry public network access enabled"
@@ -493,63 +623,646 @@ rules:
       values: ["Enabled"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      The Container Registry is accessible from the public internet.
-      Container images may expose application code and configuration.
-    mitigation: >
-      Set publicNetworkAccess: 'Disabled' and configure Private Endpoints
-      for internal access from AKS or other Azure services.
+    description: "Container Registry is accessible from the public internet, exposing container images."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and configure Private Endpoints."
     references:
       - "https://learn.microsoft.com/azure/container-registry/container-registry-private-link"
-    tags: ["acr", "network", "information-disclosure"]
+    tags: ["acr", "network"]
 
-  # ==============================================================
-  # MONITORING / DIAGNOSTICS
-  # ==============================================================
-
-  - id: TMAC-AZ-MON-001
-    name: "Activity log retention below 90 days"
-    resource_type: "Microsoft.Insights/diagnosticSettings"
+  - id: TMAC-AZ-ACR-003
+    name: "Container Registry geo-replication not configured"
+    resource_type: "Microsoft.ContainerRegistry/registries"
     check:
-      attribute: "retentionPolicy.days"
-      condition: "equals"
-      values: [0]
+      attribute: "sku.name"
+      condition: "in"
+      values: ["Basic", "Classic"]
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      Registry uses Basic or Classic SKU which does not support geo-replication
+      or private endpoints. A regional outage will make the registry unavailable.
+    mitigation: "Upgrade to Premium SKU for geo-replication and Private Endpoint support."
+    references:
+      - "https://learn.microsoft.com/azure/container-registry/container-registry-skus"
+    tags: ["acr", "availability"]
+
+  # ==============================================================
+  # AKS (Microsoft.ContainerService/managedClusters)
+  # ==============================================================
+
+  - id: TMAC-AZ-AKS-001
+    name: "AKS RBAC disabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "enableRBAC"
+      condition: "not_equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      Kubernetes RBAC is disabled on the AKS cluster. Any authenticated user has
+      unrestricted access to all cluster resources.
+    mitigation: "Set enableRBAC: true. This is the default for new clusters."
+    references:
+      - "https://learn.microsoft.com/azure/aks/manage-azure-rbac"
+    tags: ["aks", "rbac"]
+
+  - id: TMAC-AZ-AKS-002
+    name: "AKS local accounts not disabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "disableLocalAccounts"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Spoofing"
+    description: >
+      Local Kubernetes accounts (kubeconfig credentials) are not disabled. These accounts
+      bypass Azure AD MFA and conditional access policies.
+    mitigation: "Set disableLocalAccounts: true and use Azure AD-integrated authentication."
+    references:
+      - "https://learn.microsoft.com/azure/aks/managed-aad#disable-local-accounts"
+    tags: ["aks", "authentication"]
+
+  - id: TMAC-AZ-AKS-003
+    name: "AKS Azure AD integration not enabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "aadProfile.managed"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Spoofing"
+    description: >
+      Azure AD managed integration is not enabled. The cluster cannot leverage
+      Azure AD MFA, conditional access, or Azure RBAC for Kubernetes authorization.
+    mitigation: "Set aadProfile.managed: true and configure tenantID."
+    references:
+      - "https://learn.microsoft.com/azure/aks/managed-aad"
+    tags: ["aks", "authentication"]
+
+  - id: TMAC-AZ-AKS-004
+    name: "AKS private cluster not enabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "apiServerAccessProfile.enablePrivateCluster"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The AKS API server is publicly accessible. The Kubernetes API endpoint is
+      exposed on the internet, expanding the attack surface.
+    mitigation: >
+      Set apiServerAccessProfile.enablePrivateCluster: true for production clusters.
+      Use authorized IP ranges if full private cluster is not feasible.
+    references:
+      - "https://learn.microsoft.com/azure/aks/private-cluster"
+    tags: ["aks", "network"]
+
+  - id: TMAC-AZ-AKS-005
+    name: "AKS network policy not configured"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "networkProfile.networkPolicy"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      No network policy engine is configured (Azure or Calico). Without network policies,
+      all pods can communicate with each other — a compromised pod can reach any service.
+    mitigation: "Set networkProfile.networkPolicy: 'azure' or 'calico'."
+    references:
+      - "https://learn.microsoft.com/azure/aks/use-network-policies"
+    tags: ["aks", "network"]
+
+  - id: TMAC-AZ-AKS-006
+    name: "AKS authorized IP ranges not configured for public API server"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "apiServerAccessProfile.authorizedIPRanges"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      No authorized IP ranges are configured for the AKS API server. The API server
+      accepts connections from any IP address on the internet.
+    mitigation: "Set apiServerAccessProfile.authorizedIPRanges to management CIDRs, or use a private cluster."
+    references:
+      - "https://learn.microsoft.com/azure/aks/api-server-authorized-ip-ranges"
+    tags: ["aks", "network"]
+
+  - id: TMAC-AZ-AKS-007
+    name: "AKS node auto-upgrade not enabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "autoUpgradeProfile.upgradeChannel"
+      condition: "in"
+      values: ["none", null]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      Auto-upgrade is disabled. Node OS and Kubernetes version security patches
+      will not be applied automatically, leaving known vulnerabilities unpatched.
+    mitigation: "Set autoUpgradeProfile.upgradeChannel: 'patch' or 'stable'."
+    references:
+      - "https://learn.microsoft.com/azure/aks/auto-upgrade-cluster"
+    tags: ["aks", "patching"]
+
+  - id: TMAC-AZ-AKS-008
+    name: "AKS Microsoft Defender for Containers not enabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "securityProfile.defender.securityMonitoring.enabled"
+      condition: "not_equals"
+      values: [true]
     severity: "Medium"
     stride: "Repudiation"
     description: >
-      The diagnostic setting retention policy is set to 0 days (indefinite
-      retention is fine) or may need explicit review. Azure activity logs should
-      be retained for at least 90 days for security investigations.
-    mitigation: >
-      Set retentionPolicy.days to at least 90, or forward logs to a Log Analytics
-      Workspace with a 90+ day retention policy.
+      Microsoft Defender for Containers is not enabled on this AKS cluster.
+      Threat detection, runtime protection, and security recommendations are unavailable.
+    mitigation: "Set securityProfile.defender.securityMonitoring.enabled: true."
     references:
-      - "https://learn.microsoft.com/azure/azure-monitor/essentials/activity-log"
-    tags: ["monitoring", "audit", "repudiation"]
+      - "https://learn.microsoft.com/azure/defender-for-cloud/defender-for-containers-introduction"
+    tags: ["aks", "monitoring"]
 
-  # ==============================================================
-  # MANAGED DISK (Microsoft.Compute/disks)
-  # ==============================================================
-
-  - id: TMAC-AZ-DISK-001
-    name: "Managed disk encryption type uses platform-managed key only"
-    resource_type: "Microsoft.Compute/disks"
+  - id: TMAC-AZ-AKS-009
+    name: "AKS Workload Identity not enabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
     check:
-      attribute: "encryptionSettingsCollection.enabled"
+      attribute: "securityProfile.workloadIdentity.enabled"
       condition: "not_equals"
       values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      Workload Identity (pod-level managed identity) is not enabled. Pods must use
+      shared service principal credentials or node-level identity, which is over-privileged.
+    mitigation: "Enable securityProfile.workloadIdentity.enabled: true with OIDC issuer."
+    references:
+      - "https://learn.microsoft.com/azure/aks/workload-identity-overview"
+    tags: ["aks", "identity"]
+
+  - id: TMAC-AZ-AKS-010
+    name: "AKS HTTP application routing addon enabled"
+    resource_type: "Microsoft.ContainerService/managedClusters"
+    check:
+      attribute: "addonProfiles.httpApplicationRouting.enabled"
+      condition: "equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The HTTP Application Routing addon is enabled. This creates a public DNS zone and
+      ingress controller without TLS, exposing services over plain HTTP. It is not
+      recommended for production use.
+    mitigation: >
+      Disable httpApplicationRouting for production clusters.
+      Use a managed ingress with TLS (AGIC or nginx with cert-manager).
+    references:
+      - "https://learn.microsoft.com/azure/aks/http-application-routing"
+    tags: ["aks", "network", "tls"]
+
+  # ==============================================================
+  # REDIS CACHE (Microsoft.Cache/Redis)
+  # ==============================================================
+
+  - id: TMAC-AZ-REDIS-001
+    name: "Redis Cache non-SSL port enabled"
+    resource_type: "Microsoft.Cache/Redis"
+    check:
+      attribute: "enableNonSslPort"
+      condition: "equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The non-SSL port (6379) is enabled on Redis Cache. All traffic including
+      authentication tokens and cache data is transmitted in plaintext.
+    mitigation: "Set enableNonSslPort: false."
+    references:
+      - "https://learn.microsoft.com/azure/azure-cache-for-redis/cache-configure#access-ports"
+    tags: ["redis", "tls"]
+
+  - id: TMAC-AZ-REDIS-002
+    name: "Redis Cache minimum TLS version below 1.2"
+    resource_type: "Microsoft.Cache/Redis"
+    check:
+      attribute: "minimumTlsVersion"
+      condition: "in"
+      values: ["1.0", "1.1"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Redis Cache accepts TLS 1.0 or 1.1 connections."
+    mitigation: "Set minimumTlsVersion: '1.2'."
+    references:
+      - "https://learn.microsoft.com/azure/azure-cache-for-redis/cache-remove-tls-10-11"
+    tags: ["redis", "tls"]
+
+  - id: TMAC-AZ-REDIS-003
+    name: "Redis Cache public network access enabled"
+    resource_type: "Microsoft.Cache/Redis"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Redis Cache is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints."
+    references:
+      - "https://learn.microsoft.com/azure/azure-cache-for-redis/cache-private-link"
+    tags: ["redis", "network"]
+
+  # ==============================================================
+  # APPLICATION GATEWAY (Microsoft.Network/applicationGateways)
+  # ==============================================================
+
+  - id: TMAC-AZ-AGW-001
+    name: "Application Gateway WAF not enabled"
+    resource_type: "Microsoft.Network/applicationGateways"
+    check:
+      attribute: "webApplicationFirewallConfiguration.enabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      The Web Application Firewall (WAF) is not enabled on the Application Gateway.
+      OWASP Top 10 attacks (SQL injection, XSS, etc.) are not filtered at the gateway.
+    mitigation: "Enable WAF (requires WAF_v2 SKU) and set webApplicationFirewallConfiguration.enabled: true."
+    references:
+      - "https://learn.microsoft.com/azure/web-application-firewall/ag/ag-overview"
+    tags: ["agw", "waf"]
+
+  - id: TMAC-AZ-AGW-002
+    name: "Application Gateway WAF in Detection mode"
+    resource_type: "Microsoft.Network/applicationGateways"
+    check:
+      attribute: "webApplicationFirewallConfiguration.firewallMode"
+      condition: "equals"
+      values: ["Detection"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      WAF is in Detection mode — malicious requests are only logged, not blocked.
+      Attacks against the application are not prevented.
+    mitigation: "Change webApplicationFirewallConfiguration.firewallMode to 'Prevention'."
+    references:
+      - "https://learn.microsoft.com/azure/web-application-firewall/ag/ag-overview"
+    tags: ["agw", "waf"]
+
+  - id: TMAC-AZ-AGW-003
+    name: "Application Gateway SSL policy allows weak ciphers"
+    resource_type: "Microsoft.Network/applicationGateways"
+    check:
+      attribute: "sslPolicy.policyType"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      No explicit SSL policy is configured. The Application Gateway uses default
+      ciphers which may include weak cipher suites.
+    mitigation: "Set sslPolicy.policyType to 'Predefined' with AppGwSslPolicy20220101S or a Custom policy."
+    references:
+      - "https://learn.microsoft.com/azure/application-gateway/application-gateway-ssl-policy-overview"
+    tags: ["agw", "tls"]
+
+  # ==============================================================
+  # API MANAGEMENT (Microsoft.ApiManagement/service)
+  # ==============================================================
+
+  - id: TMAC-AZ-APIM-001
+    name: "API Management triple DES cipher not disabled"
+    resource_type: "Microsoft.ApiManagement/service"
+    check:
+      attribute: "customProperties.Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Ciphers.TripleDes168"
+      condition: "equals"
+      values: ["true"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      Triple DES cipher suite is not disabled in API Management. This weak cipher
+      is vulnerable to the Sweet32 birthday attack.
+    mitigation: >
+      Set customProperties Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Ciphers.TripleDes168
+      to 'false'.
+    references:
+      - "https://learn.microsoft.com/azure/api-management/api-management-howto-manage-protocols-ciphers"
+    tags: ["apim", "tls"]
+
+  - id: TMAC-AZ-APIM-002
+    name: "API Management public network access enabled"
+    resource_type: "Microsoft.ApiManagement/service"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "API Management gateway is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use a VNet-integrated deployment."
+    references:
+      - "https://learn.microsoft.com/azure/api-management/virtual-network-reference"
+    tags: ["apim", "network"]
+
+  - id: TMAC-AZ-APIM-003
+    name: "API Management managed identity not configured"
+    resource_type: "Microsoft.ApiManagement/service"
+    check:
+      attribute: "identity.type"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Spoofing"
+    description: "No managed identity configured. APIM must use static credentials to access backends."
+    mitigation: "Assign a system-assigned or user-assigned managed identity."
+    references:
+      - "https://learn.microsoft.com/azure/api-management/api-management-howto-use-managed-service-identity"
+    tags: ["apim", "identity"]
+
+  # ==============================================================
+  # SERVICE BUS (Microsoft.ServiceBus/namespaces)
+  # ==============================================================
+
+  - id: TMAC-AZ-SB-001
+    name: "Service Bus minimum TLS version below 1.2"
+    resource_type: "Microsoft.ServiceBus/namespaces"
+    check:
+      attribute: "minimumTlsVersion"
+      condition: "in"
+      values: ["1.0", "1.1"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Service Bus namespace accepts TLS 1.0 or 1.1 connections."
+    mitigation: "Set minimumTlsVersion: '1.2'."
+    references:
+      - "https://learn.microsoft.com/azure/service-bus-messaging/transport-layer-security-configure-minimum-version"
+    tags: ["servicebus", "tls"]
+
+  - id: TMAC-AZ-SB-002
+    name: "Service Bus local authentication not disabled"
+    resource_type: "Microsoft.ServiceBus/namespaces"
+    check:
+      attribute: "disableLocalAuth"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      Local authentication (SAS keys) is not disabled on the Service Bus namespace.
+      Shared Access Signatures bypass Azure AD authorization and cannot be centrally revoked.
+    mitigation: "Set disableLocalAuth: true and use Azure AD + managed identities."
+    references:
+      - "https://learn.microsoft.com/azure/service-bus-messaging/disable-local-authentication"
+    tags: ["servicebus", "authentication"]
+
+  - id: TMAC-AZ-SB-003
+    name: "Service Bus public network access enabled"
+    resource_type: "Microsoft.ServiceBus/namespaces"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Service Bus namespace is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints."
+    references:
+      - "https://learn.microsoft.com/azure/service-bus-messaging/private-link-service"
+    tags: ["servicebus", "network"]
+
+  # ==============================================================
+  # EVENT HUB (Microsoft.EventHub/namespaces)
+  # ==============================================================
+
+  - id: TMAC-AZ-EH-001
+    name: "Event Hub local authentication not disabled"
+    resource_type: "Microsoft.EventHub/namespaces"
+    check:
+      attribute: "disableLocalAuth"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: "Local SAS key authentication is not disabled on the Event Hub namespace."
+    mitigation: "Set disableLocalAuth: true and use Azure AD + managed identities."
+    references:
+      - "https://learn.microsoft.com/azure/event-hubs/disable-local-authentication"
+    tags: ["eventhub", "authentication"]
+
+  - id: TMAC-AZ-EH-002
+    name: "Event Hub public network access enabled"
+    resource_type: "Microsoft.EventHub/namespaces"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Event Hub namespace is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints."
+    references:
+      - "https://learn.microsoft.com/azure/event-hubs/private-link-service"
+    tags: ["eventhub", "network"]
+
+  - id: TMAC-AZ-EH-003
+    name: "Event Hub minimum TLS version below 1.2"
+    resource_type: "Microsoft.EventHub/namespaces"
+    check:
+      attribute: "minimumTlsVersion"
+      condition: "in"
+      values: ["1.0", "1.1"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Event Hub namespace accepts TLS 1.0 or 1.1 connections."
+    mitigation: "Set minimumTlsVersion: '1.2'."
+    references:
+      - "https://learn.microsoft.com/azure/event-hubs/transport-layer-security-configure"
+    tags: ["eventhub", "tls"]
+
+  # ==============================================================
+  # COGNITIVE SERVICES (Microsoft.CognitiveServices/accounts)
+  # ==============================================================
+
+  - id: TMAC-AZ-COG-001
+    name: "Cognitive Services public network access enabled"
+    resource_type: "Microsoft.CognitiveServices/accounts"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Cognitive Services account is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints."
+    references:
+      - "https://learn.microsoft.com/azure/cognitive-services/cognitive-services-virtual-networks"
+    tags: ["cognitive", "network"]
+
+  - id: TMAC-AZ-COG-002
+    name: "Cognitive Services local authentication not disabled"
+    resource_type: "Microsoft.CognitiveServices/accounts"
+    check:
+      attribute: "disableLocalAuth"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      Local authentication keys are not disabled on the Cognitive Services account.
+      API keys provide unrestricted access and cannot be scoped to specific operations.
+    mitigation: "Set disableLocalAuth: true and use Azure AD + managed identities."
+    references:
+      - "https://learn.microsoft.com/azure/cognitive-services/disable-local-auth"
+    tags: ["cognitive", "authentication"]
+
+  - id: TMAC-AZ-COG-003
+    name: "Cognitive Services customer-managed key not configured"
+    resource_type: "Microsoft.CognitiveServices/accounts"
+    check:
+      attribute: "encryption.keySource"
+      condition: "not_exists"
     severity: "Low"
     stride: "Information Disclosure"
     description: >
-      The managed disk does not explicitly enable customer-managed key (CMK)
-      encryption. While Azure encrypts all disks at rest with platform-managed
-      keys by default, CMK provides stronger compliance posture and key control.
-    mitigation: >
-      Use encryptionSettingsCollection.enabled: true with a Key Vault key for
-      CMK encryption, or document the decision to rely on platform-managed keys.
+      No customer-managed encryption key (CMK) is configured. Training data, models,
+      and results are encrypted with Microsoft-managed keys only.
+    mitigation: "Configure encryption.keySource: 'Microsoft.KeyVault' with a Key Vault key."
     references:
-      - "https://learn.microsoft.com/azure/virtual-machines/disk-encryption"
-    tags: ["disk", "encryption", "information-disclosure"]
+      - "https://learn.microsoft.com/azure/cognitive-services/encryption/cognitive-services-encryption-keys-portal"
+    tags: ["cognitive", "encryption"]
+
+  # ==============================================================
+  # SEARCH SERVICES (Microsoft.Search/searchServices)
+  # ==============================================================
+
+  - id: TMAC-AZ-SRCH-001
+    name: "Azure Search public network access enabled"
+    resource_type: "Microsoft.Search/searchServices"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Azure AI Search service is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and configure Private Endpoints."
+    references:
+      - "https://learn.microsoft.com/azure/search/service-create-private-endpoint"
+    tags: ["search", "network"]
+
+  - id: TMAC-AZ-SRCH-002
+    name: "Azure Search local authentication not disabled"
+    resource_type: "Microsoft.Search/searchServices"
+    check:
+      attribute: "authOptions.localSasEnabled"
+      condition: "equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: "Local SAS/API key authentication is enabled on the Search service."
+    mitigation: "Disable local auth and use Azure AD role-based access instead."
+    references:
+      - "https://learn.microsoft.com/azure/search/search-security-overview"
+    tags: ["search", "authentication"]
+
+  # ==============================================================
+  # POSTGRESQL (Microsoft.DBforPostgreSQL/servers)
+  # ==============================================================
+
+  - id: TMAC-AZ-PG-001
+    name: "PostgreSQL SSL enforcement disabled"
+    resource_type: "Microsoft.DBforPostgreSQL/servers"
+    check:
+      attribute: "sslEnforcement"
+      condition: "equals"
+      values: ["Disabled"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: "SSL enforcement is disabled on PostgreSQL server. Database connections can be unencrypted."
+    mitigation: "Set sslEnforcement: 'Enabled'."
+    references:
+      - "https://learn.microsoft.com/azure/postgresql/concepts-ssl-connection-security"
+    tags: ["postgresql", "tls"]
+
+  - id: TMAC-AZ-PG-002
+    name: "PostgreSQL public network access enabled"
+    resource_type: "Microsoft.DBforPostgreSQL/servers"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "PostgreSQL server is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints or VNet service endpoints."
+    references:
+      - "https://learn.microsoft.com/azure/postgresql/concepts-data-access-and-security-private-link"
+    tags: ["postgresql", "network"]
+
+  - id: TMAC-AZ-PG-003
+    name: "PostgreSQL minimum TLS version below 1.2"
+    resource_type: "Microsoft.DBforPostgreSQL/servers"
+    check:
+      attribute: "minimalTlsVersion"
+      condition: "in"
+      values: ["TLS1_0", "TLS1_1"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "PostgreSQL server accepts TLS 1.0 or 1.1 connections."
+    mitigation: "Set minimalTlsVersion: 'TLS1_2'."
+    references:
+      - "https://learn.microsoft.com/azure/postgresql/concepts-ssl-connection-security"
+    tags: ["postgresql", "tls"]
+
+  # ==============================================================
+  # MYSQL (Microsoft.DBforMySQL/servers)
+  # ==============================================================
+
+  - id: TMAC-AZ-MYSQL-001
+    name: "MySQL SSL enforcement disabled"
+    resource_type: "Microsoft.DBforMySQL/servers"
+    check:
+      attribute: "sslEnforcement"
+      condition: "equals"
+      values: ["Disabled"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: "SSL enforcement is disabled on MySQL server. Database connections can be unencrypted."
+    mitigation: "Set sslEnforcement: 'Enabled'."
+    references:
+      - "https://learn.microsoft.com/azure/mysql/concepts-ssl-connection-security"
+    tags: ["mysql", "tls"]
+
+  - id: TMAC-AZ-MYSQL-002
+    name: "MySQL public network access enabled"
+    resource_type: "Microsoft.DBforMySQL/servers"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "MySQL server is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints or VNet service endpoints."
+    references:
+      - "https://learn.microsoft.com/azure/mysql/concepts-data-access-security-private-link"
+    tags: ["mysql", "network"]
+
+  - id: TMAC-AZ-MYSQL-003
+    name: "MySQL minimum TLS version below 1.2"
+    resource_type: "Microsoft.DBforMySQL/servers"
+    check:
+      attribute: "minimalTlsVersion"
+      condition: "in"
+      values: ["TLS1_0", "TLS1_1"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "MySQL server accepts TLS 1.0 or 1.1 connections."
+    mitigation: "Set minimalTlsVersion: 'TLS1_2'."
+    references:
+      - "https://learn.microsoft.com/azure/mysql/concepts-ssl-connection-security"
+    tags: ["mysql", "tls"]
 
   # ==============================================================
   # COSMOS DB (Microsoft.DocumentDB/databaseAccounts)
@@ -564,13 +1277,11 @@ rules:
       values: ["Enabled"]
     severity: "Medium"
     stride: "Information Disclosure"
-    description: >
-      The Cosmos DB account is accessible from the public internet.
-      Misconfigured firewall rules can expose the database to unauthorized access.
+    description: "Cosmos DB account is accessible from the public internet."
     mitigation: "Set publicNetworkAccess: 'Disabled' and use Private Endpoints."
     references:
       - "https://learn.microsoft.com/azure/cosmos-db/how-to-configure-private-endpoints"
-    tags: ["cosmosdb", "network", "information-disclosure"]
+    tags: ["cosmosdb", "network"]
 
   - id: TMAC-AZ-COSMOS-002
     name: "Cosmos DB automatic failover disabled"
@@ -581,10 +1292,225 @@ rules:
       values: [true]
     severity: "Medium"
     stride: "Denial of Service"
-    description: >
-      Automatic failover is not enabled. A regional outage will cause downtime
-      until manual failover is triggered.
+    description: "Automatic failover is not enabled. A regional outage causes downtime until manual failover."
     mitigation: "Set enableAutomaticFailover: true for production workloads."
     references:
       - "https://learn.microsoft.com/azure/cosmos-db/high-availability"
-    tags: ["cosmosdb", "availability", "denial-of-service"]
+    tags: ["cosmosdb", "availability"]
+
+  - id: TMAC-AZ-COSMOS-003
+    name: "Cosmos DB local authentication not disabled"
+    resource_type: "Microsoft.DocumentDB/databaseAccounts"
+    check:
+      attribute: "disableLocalAuth"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: "Local primary/secondary keys are not disabled on Cosmos DB. Keys grant full data-plane access."
+    mitigation: "Set disableLocalAuth: true and use Azure AD RBAC."
+    references:
+      - "https://learn.microsoft.com/azure/cosmos-db/how-to-setup-rbac"
+    tags: ["cosmosdb", "authentication"]
+
+  - id: TMAC-AZ-COSMOS-004
+    name: "Cosmos DB multiple write regions not enabled"
+    resource_type: "Microsoft.DocumentDB/databaseAccounts"
+    check:
+      attribute: "enableMultipleWriteLocations"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      Multiple write regions (multi-master) is not enabled. With a single write region,
+      a regional failure of the primary region causes write unavailability.
+    mitigation: "Enable enableMultipleWriteLocations: true for globally distributed write workloads."
+    references:
+      - "https://learn.microsoft.com/azure/cosmos-db/multi-region-writes"
+    tags: ["cosmosdb", "availability"]
+
+  # ==============================================================
+  # MANAGED DISK (Microsoft.Compute/disks)
+  # ==============================================================
+
+  - id: TMAC-AZ-DISK-001
+    name: "Managed disk encryption not explicitly configured"
+    resource_type: "Microsoft.Compute/disks"
+    check:
+      attribute: "encryptionSettingsCollection.enabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: >
+      The managed disk does not explicitly configure customer-managed key (CMK) encryption.
+      Platform-managed keys are used by default; CMK provides stronger compliance posture.
+    mitigation: "Use customer-managed keys via a Key Vault DiskEncryptionSet."
+    references:
+      - "https://learn.microsoft.com/azure/virtual-machines/disk-encryption"
+    tags: ["disk", "encryption"]
+
+  - id: TMAC-AZ-DISK-002
+    name: "Managed disk network access allows all"
+    resource_type: "Microsoft.Compute/disks"
+    check:
+      attribute: "networkAccessPolicy"
+      condition: "equals"
+      values: ["AllowAll"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      networkAccessPolicy is AllowAll. The disk can be exported to any storage account
+      without restriction, enabling data exfiltration via disk exports.
+    mitigation: "Set networkAccessPolicy: 'DenyAll' or 'AllowPrivate' with a DiskAccess resource."
+    references:
+      - "https://learn.microsoft.com/azure/virtual-machines/disks-enable-private-links-for-import-export-portal"
+    tags: ["disk", "network"]
+
+  # ==============================================================
+  # MONITORING (Microsoft.Insights/diagnosticSettings)
+  # ==============================================================
+
+  - id: TMAC-AZ-MON-001
+    name: "Diagnostic setting retention policy is 0 days"
+    resource_type: "Microsoft.Insights/diagnosticSettings"
+    check:
+      attribute: "retentionPolicy.days"
+      condition: "equals"
+      values: [0]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      The diagnostic setting uses retentionPolicy.days: 0 (Azure interprets 0 as indefinite
+      or immediate deletion depending on destination). Confirm logs are retained for at least 90 days.
+    mitigation: "Set retentionPolicy.days to at least 90, or forward logs to a Log Analytics Workspace."
+    references:
+      - "https://learn.microsoft.com/azure/azure-monitor/essentials/activity-log"
+    tags: ["monitoring", "audit"]
+
+  - id: TMAC-AZ-MON-002
+    name: "Diagnostic setting logs not capturing all categories"
+    resource_type: "Microsoft.Insights/diagnosticSettings"
+    check:
+      attribute: "logs"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: "No log categories are configured in the diagnostic setting. Activity and audit logs may not be captured."
+    mitigation: "Configure at least audit and administrative log categories in the diagnosticSettings."
+    references:
+      - "https://learn.microsoft.com/azure/azure-monitor/essentials/diagnostic-settings"
+    tags: ["monitoring", "audit"]
+
+  # ==============================================================
+  # DEFENDER FOR CLOUD (Microsoft.Security/pricings)
+  # ==============================================================
+
+  - id: TMAC-AZ-DEF-001
+    name: "Microsoft Defender for Cloud plan is Free"
+    resource_type: "Microsoft.Security/pricings"
+    check:
+      attribute: "pricingTier"
+      condition: "equals"
+      values: ["Free"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Microsoft Defender for Cloud is set to Free tier. The Free tier provides
+      basic security posture assessment but does not include threat detection,
+      vulnerability assessment, or just-in-time VM access.
+    mitigation: "Upgrade to Standard tier (Defender for Cloud) for the services that handle sensitive data."
+    references:
+      - "https://learn.microsoft.com/azure/defender-for-cloud/enhanced-security-features-overview"
+    tags: ["security-center", "monitoring"]
+
+  # ==============================================================
+  # VIRTUAL NETWORK (Microsoft.Network/virtualNetworks)
+  # ==============================================================
+
+  - id: TMAC-AZ-VNET-001
+    name: "Virtual network DDoS protection standard not enabled"
+    resource_type: "Microsoft.Network/virtualNetworks"
+    check:
+      attribute: "ddosProtectionPlan"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      Azure DDoS Protection Standard is not associated with this VNet.
+      Without it, DDoS attacks against public IP addresses in this VNet
+      rely on Azure's shared platform-level basic DDoS mitigation only.
+    mitigation: >
+      Associate a ddosProtectionPlan resource and set
+      enableDdosProtection: true in the VNet properties.
+    references:
+      - "https://learn.microsoft.com/azure/ddos-protection/ddos-protection-overview"
+    tags: ["vnet", "ddos"]
+
+  - id: TMAC-AZ-VNET-002
+    name: "Virtual network flow logs not configured"
+    resource_type: "Microsoft.Network/virtualNetworks"
+    check:
+      attribute: "flowLogs"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Repudiation"
+    description: "VNet flow logs are not configured. Network traffic patterns cannot be audited or investigated."
+    mitigation: "Enable NSG flow logs on associated Network Security Groups with a retention of at least 90 days."
+    references:
+      - "https://learn.microsoft.com/azure/network-watcher/flow-logs-overview"
+    tags: ["vnet", "monitoring"]
+
+  # ==============================================================
+  # AUTOMATION (Microsoft.Automation/automationAccounts)
+  # ==============================================================
+
+  - id: TMAC-AZ-AUTO-001
+    name: "Automation account public network access enabled"
+    resource_type: "Microsoft.Automation/automationAccounts"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      Automation account is accessible from the public internet. Runbooks and
+      automation jobs may be triggered or inspected by unauthorized parties.
+    mitigation: "Set publicNetworkAccess: false and use Hybrid Runbook Workers in a private VNet."
+    references:
+      - "https://learn.microsoft.com/azure/automation/automation-create-standalone-account"
+    tags: ["automation", "network"]
+
+  # ==============================================================
+  # DATA FACTORY (Microsoft.DataFactory/factories)
+  # ==============================================================
+
+  - id: TMAC-AZ-ADF-001
+    name: "Data Factory public network access enabled"
+    resource_type: "Microsoft.DataFactory/factories"
+    check:
+      attribute: "publicNetworkAccess"
+      condition: "equals"
+      values: ["Enabled"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Azure Data Factory is accessible from the public internet."
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use a managed private endpoint."
+    references:
+      - "https://learn.microsoft.com/azure/data-factory/managed-virtual-network-private-endpoint"
+    tags: ["datafactory", "network"]
+
+  - id: TMAC-AZ-ADF-002
+    name: "Data Factory customer-managed key not configured"
+    resource_type: "Microsoft.DataFactory/factories"
+    check:
+      attribute: "encryption.keyName"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: "Data Factory credentials and pipeline data are encrypted with Microsoft-managed keys only."
+    mitigation: "Configure customer-managed key encryption via a Key Vault key."
+    references:
+      - "https://learn.microsoft.com/azure/data-factory/enable-customer-managed-key"
+    tags: ["datafactory", "encryption"]

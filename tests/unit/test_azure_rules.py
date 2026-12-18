@@ -25,7 +25,7 @@ def _ids(findings) -> set:
 
 
 def test_azure_rules_loaded():
-    assert len(_rules) >= 20, f"Expected ≥20 Azure rules, got {len(_rules)}"
+    assert len(_rules) >= 80, f"Expected ≥80 Azure rules, got {len(_rules)}"
     assert all(r.id.startswith("TMAC-AZ-") for r in _rules)
 
 
