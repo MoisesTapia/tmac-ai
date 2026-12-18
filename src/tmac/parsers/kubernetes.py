@@ -62,6 +62,8 @@ _KIND_MAP: dict[str, str] = {
     "PodSecurityPolicy":        "k8s_pod_security_policy",
     "PodDisruptionBudget":      "k8s_pod_disruption_budget",
     "HorizontalPodAutoscaler":  "k8s_horizontal_pod_autoscaler",
+    "ValidatingWebhookConfiguration": "k8s_validating_webhook_configuration",
+    "MutatingWebhookConfiguration":   "k8s_mutating_webhook_configuration",
 }
 
 
@@ -197,6 +199,9 @@ class KubernetesParser(BaseParser):
                 "roleRef": doc.get("roleRef") or {},
                 "subjects": doc.get("subjects") or [],
             }
+        # Admission webhook configurations store webhooks at the doc root.
+        elif kind in ("ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"):
+            attrs = {"webhooks": doc.get("webhooks") or []}
         elif kind == "CronJob":
             # CronJob: spec.jobTemplate.spec.template.spec.containers
             job_spec = (spec.get("jobTemplate") or {}).get("spec") or {}
@@ -224,6 +229,20 @@ class KubernetesParser(BaseParser):
         attrs["_metadata"] = metadata
         attrs["_kind"] = kind
         attrs["_labels"] = metadata.get("labels") or {}
+        attrs["_annotations"] = metadata.get("annotations") or {}
+
+        # Normalize Kubernetes labels/annotations with dots in keys
+        # (dots are path separators in TMAC rules, so we can't use the raw label key).
+        # Store synthesized booleans for commonly-checked labels.
+        raw_labels: dict = metadata.get("labels") or {}
+        attrs["_psa_enforce"] = raw_labels.get("pod-security.kubernetes.io/enforce", "")
+        attrs["_psa_audit"] = raw_labels.get("pod-security.kubernetes.io/audit", "")
+        attrs["_psa_warn"] = raw_labels.get("pod-security.kubernetes.io/warn", "")
+
+        raw_annotations: dict = metadata.get("annotations") or {}
+        # Cloud IRSA / Workload Identity annotations
+        attrs["_aws_role_arn"] = raw_annotations.get("eks.amazonaws.com/role-arn", "")
+        attrs["_azure_client_id"] = raw_annotations.get("azure.workload.identity/client-id", "")
 
         return attrs
 

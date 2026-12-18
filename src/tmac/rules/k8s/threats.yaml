@@ -764,3 +764,797 @@ rules:
     references:
       - "https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-environment-variables"
     tags: ["secrets", "environment-variables"]
+
+  # ==============================================================
+  # POD SECURITY — seccomp and AppArmor (K01 / CNCF Compromised Container)
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-080
+    name: "No seccomp profile configured (Pod)"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "securityContext.seccompProfile"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      No seccomp profile is configured for the pod. Without seccomp, containers
+      can make any Linux system call, increasing the surface for container escape
+      via kernel vulnerabilities (e.g. Dirty COW, runc CVEs).
+    mitigation: >
+      Set securityContext.seccompProfile.type: RuntimeDefault or Localhost.
+      RuntimeDefault is a reasonable baseline for most workloads.
+    references:
+      - "https://kubernetes.io/docs/tutorials/security/seccomp/"
+    tags: ["pod-security", "seccomp", "k01"]
+
+  - id: TMAC-K8S-POD-081
+    name: "No seccomp profile configured (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "securityContext.seccompProfile"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: "Deployment pod template has no seccomp profile, leaving the full syscall table available."
+    mitigation: "Set securityContext.seccompProfile.type: RuntimeDefault in the pod template spec."
+    references:
+      - "https://kubernetes.io/docs/tutorials/security/seccomp/"
+    tags: ["pod-security", "seccomp", "k01"]
+
+  - id: TMAC-K8S-POD-082
+    name: "seccomp profile type Unconfined (Pod)"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "securityContext.seccompProfile.type"
+      condition: "equals"
+      values: ["Unconfined"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      seccompProfile.type is explicitly set to Unconfined, disabling all seccomp filtering.
+      This is equivalent to no seccomp profile and allows every system call.
+    mitigation: "Change seccompProfile.type to RuntimeDefault or Localhost with a custom profile."
+    references:
+      - "https://kubernetes.io/docs/tutorials/security/seccomp/"
+    tags: ["pod-security", "seccomp"]
+
+  - id: TMAC-K8S-POD-083
+    name: "Container capabilities not dropped"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.capabilities.drop"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      No Linux capabilities are dropped. Containers inherit a default set of capabilities
+      (CHOWN, DAC_OVERRIDE, FSETID, FOWNER, MKNOD, NET_RAW, SETGID, SETUID, SETFCAP,
+      SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE). These should be dropped
+      unless explicitly required (CNCF attack tree: container compromise → privilege escalation).
+    mitigation: "Add securityContext.capabilities.drop: ['ALL'] and add back only needed capabilities."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "linux-capabilities", "k01"]
+
+  - id: TMAC-K8S-POD-084
+    name: "Container capabilities not dropped (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.securityContext.capabilities.drop"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: "Deployment containers do not drop any Linux capabilities."
+    mitigation: "Add securityContext.capabilities.drop: ['ALL'] and add back only needed capabilities."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "linux-capabilities"]
+
+  # ==============================================================
+  # POD SECURITY — host paths and sensitive volume mounts
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-090
+    name: "Docker socket mounted into container"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "volumes.hostPath.path"
+      condition: "in"
+      values: ["/var/run/docker.sock", "/run/docker.sock"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      The Docker socket is mounted into a container. Any process inside the container
+      can communicate with the Docker daemon on the host, spawn privileged containers,
+      and gain full root access to the node — a well-known container escape vector.
+    mitigation: >
+      Remove the Docker socket volume mount. Use the Kubernetes API or a sidecar pattern instead.
+      If Docker-in-Docker is required, use a rootless DinD approach.
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K01-insecure-workload-configurations"
+    tags: ["pod-security", "host-path", "container-escape", "k01"]
+
+  - id: TMAC-K8S-POD-091
+    name: "Docker socket mounted (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "volumes.hostPath.path"
+      condition: "in"
+      values: ["/var/run/docker.sock", "/run/docker.sock"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "Docker socket mounted in Deployment — any compromised pod gains full Docker daemon access."
+    mitigation: "Remove the Docker socket mount. Never mount the Docker socket in production workloads."
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K01-insecure-workload-configurations"
+    tags: ["pod-security", "host-path", "container-escape"]
+
+  - id: TMAC-K8S-POD-092
+    name: "Host /etc/kubernetes mounted"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "volumes.hostPath.path"
+      condition: "regex"
+      values: ["^/etc/kubernetes"]
+    severity: "Critical"
+    stride: "Information Disclosure"
+    description: >
+      The host's /etc/kubernetes directory is mounted. This path contains kubelet credentials,
+      TLS certificates, and cluster configuration that enable full cluster compromise.
+    mitigation: "Remove the hostPath mount. Use Secrets or ConfigMaps for configuration."
+    references:
+      - "https://cloudsecdocs.com/containers/offensive/attacks/techniques/compromised_container/"
+    tags: ["pod-security", "host-path", "container-escape"]
+
+  - id: TMAC-K8S-POD-093
+    name: "Host /proc or /sys mounted"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "volumes.hostPath.path"
+      condition: "in"
+      values: ["/proc", "/sys", "/sys/fs/cgroup"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      The host's /proc or /sys filesystem is mounted. These pseudo-filesystems expose
+      kernel state and can be used for container escape (e.g., writing to
+      /proc/sysrq-trigger or modifying cgroup namespaces).
+    mitigation: "Remove the /proc and /sys hostPath volume mounts."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "host-path"]
+
+  # ==============================================================
+  # SUPPLY CHAIN (K02 — OWASP Kubernetes Top 10)
+  # ==============================================================
+
+  - id: TMAC-K8S-SC-001
+    name: "Container image uses :latest tag (StatefulSet)"
+    resource_type: "k8s_statefulset"
+    check:
+      attribute: "containers.image"
+      condition: "regex"
+      values: [":latest$|^[^:/]+$"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: "StatefulSet container uses an unpinned or :latest image tag — not reproducible."
+    mitigation: "Pin the image to a specific digest or immutable tag."
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K02-supply-chain-vulnerabilities"
+    tags: ["supply-chain", "image", "k02"]
+
+  - id: TMAC-K8S-SC-002
+    name: "Container image uses :latest tag (DaemonSet)"
+    resource_type: "k8s_daemonset"
+    check:
+      attribute: "containers.image"
+      condition: "regex"
+      values: [":latest$|^[^:/]+$"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: "DaemonSet container uses an unpinned or :latest image tag."
+    mitigation: "Pin the image to a specific digest or immutable tag."
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K02-supply-chain-vulnerabilities"
+    tags: ["supply-chain", "image", "k02"]
+
+  - id: TMAC-K8S-SC-003
+    name: "imagePullPolicy is not Always for unpinned image"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.imagePullPolicy"
+      condition: "equals"
+      values: ["Never"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      imagePullPolicy is Never. The container will always use a locally cached image,
+      bypassing image pull secrets and preventing updates to patched image versions.
+    mitigation: "Use imagePullPolicy: Always with a specific digest to ensure the latest secure image is used."
+    references:
+      - "https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy"
+    tags: ["supply-chain", "image", "k02"]
+
+  # ==============================================================
+  # NETWORK POLICIES — egress and default-deny (K07 / NCC controls)
+  # ==============================================================
+
+  - id: TMAC-K8S-NET-010
+    name: "NetworkPolicy allows unrestricted egress"
+    resource_type: "k8s_network_policy"
+    check:
+      attribute: "spec.egress"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The NetworkPolicy does not define any egress rules. Unless a default-deny egress
+      policy is applied to the namespace, pods can initiate outbound connections to any
+      destination — including the cloud metadata API and external C2 servers.
+    mitigation: >
+      Add explicit egress rules to the NetworkPolicy, and apply a default-deny egress
+      policy to each namespace (podSelector: {}, policyTypes: [Egress]).
+    references:
+      - "https://kubernetes.io/docs/concepts/services-networking/network-policies/"
+    tags: ["network", "egress", "k07"]
+
+  - id: TMAC-K8S-NET-011
+    name: "NetworkPolicy applies to all pods (empty podSelector)"
+    resource_type: "k8s_network_policy"
+    check:
+      attribute: "spec.podSelector"
+      condition: "equals"
+      values: [{}]
+    severity: "Info"
+    stride: "Information Disclosure"
+    description: >
+      The NetworkPolicy uses an empty podSelector ({}), applying to ALL pods in the namespace.
+      This may be intentional for a default-deny policy, but it can silently block traffic
+      if the intent was to target a specific workload.
+    mitigation: >
+      Verify this is intentional. For default-deny policies, document the intent explicitly.
+      Use a specific podSelector for workload-targeted policies.
+    references:
+      - "https://kubernetes.io/docs/concepts/services-networking/network-policies/"
+    tags: ["network", "policy"]
+
+  # ==============================================================
+  # SERVICE EXPOSURE (K07 — Overly Exposed Kubernetes Components)
+  # ==============================================================
+
+  - id: TMAC-K8S-SVC-001
+    name: "Service of type LoadBalancer"
+    resource_type: "k8s_service"
+    check:
+      attribute: "type"
+      condition: "equals"
+      values: ["LoadBalancer"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      A Service of type LoadBalancer provisions a cloud load balancer with a public IP.
+      If the target pods handle sensitive data, direct internet exposure increases the
+      attack surface without TLS termination or WAF protection at the Kubernetes level.
+    mitigation: >
+      Use an Ingress controller with TLS and WAF instead of raw LoadBalancer services.
+      If LoadBalancer is required, restrict source IP ranges using loadBalancerSourceRanges.
+    references:
+      - "https://kubernetes.io/docs/concepts/services-networking/service/#loadbalancer"
+    tags: ["network", "service", "exposure"]
+
+  - id: TMAC-K8S-SVC-002
+    name: "Service of type NodePort"
+    resource_type: "k8s_service"
+    check:
+      attribute: "type"
+      condition: "equals"
+      values: ["NodePort"]
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: >
+      A Service of type NodePort exposes the service on every node's IP at a static port
+      (30000–32767). Any traffic that can reach any node on that port can access the service,
+      bypassing Ingress-level WAF and TLS termination.
+    mitigation: >
+      Use ClusterIP + Ingress for internal services or externally-accessible HTTP/S workloads.
+      Reserve NodePort for non-HTTP protocols where Ingress is not applicable.
+    references:
+      - "https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport"
+    tags: ["network", "service", "exposure"]
+
+  - id: TMAC-K8S-SVC-003
+    name: "Service exposes Kubernetes Dashboard"
+    resource_type: "k8s_service"
+    check:
+      attribute: "_labels.app"
+      condition: "in"
+      values: ["kubernetes-dashboard", "dashboard"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      A Service is labelled as the Kubernetes Dashboard. The Dashboard, if exposed externally
+      or without authentication, provides full cluster control from a browser UI.
+      CNCF attack tree: Dashboard/API direct access → cluster takeover.
+    mitigation: >
+      Ensure the Dashboard is accessible only via kubectl proxy or through a VPN/Bastion.
+      Enable authentication; never expose the Dashboard via NodePort or LoadBalancer.
+    references:
+      - "https://cloudsecdocs.com/containers/offensive/attacks/techniques/compromised_container/"
+    tags: ["network", "dashboard", "exposure"]
+
+  # ==============================================================
+  # RBAC — additional dangerous permissions (K03 / OWASP)
+  # ==============================================================
+
+  - id: TMAC-K8S-RBAC-010
+    name: "ClusterRole can create/update ClusterRoles or ClusterRoleBindings"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["clusterroles"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      This ClusterRole can modify ClusterRoles or ClusterRoleBindings.
+      Combined with write verbs (create, update, patch, bind), a subject can grant
+      themselves or others elevated permissions — a privilege escalation path
+      even without direct cluster-admin access.
+    mitigation: >
+      Remove clusterroles/clusterrolebindings from this role.
+      Use Kubernetes admission policies to prevent privilege escalation via RBAC.
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K03-overly-permissive-rbac"
+    tags: ["rbac", "privilege-escalation", "k03"]
+
+  - id: TMAC-K8S-RBAC-011
+    name: "ClusterRole can impersonate users or service accounts"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["users"]
+    severity: "Critical"
+    stride: "Spoofing"
+    description: >
+      This ClusterRole includes 'users' in its resources with potential impersonate verbs.
+      Impersonation allows a subject to act as any user or service account, completely
+      bypassing their own permission set — a critical privilege escalation vector.
+    mitigation: "Remove impersonation rights from all non-administrative roles."
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K03-overly-permissive-rbac"
+    tags: ["rbac", "impersonation", "spoofing", "k03"]
+
+  - id: TMAC-K8S-RBAC-012
+    name: "ClusterRole can access token sub-resources"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["serviceaccounts/token"]
+    severity: "High"
+    stride: "Spoofing"
+    description: >
+      This ClusterRole can create service account tokens (serviceaccounts/token).
+      An attacker who binds this role can generate long-lived tokens for any service account
+      in the cluster, including privileged ones.
+    mitigation: "Remove serviceaccounts/token from all non-administrative roles."
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K03-overly-permissive-rbac"
+    tags: ["rbac", "token", "spoofing"]
+
+  - id: TMAC-K8S-RBAC-013
+    name: "Role with access to Secrets"
+    resource_type: "k8s_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["secrets"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Namespaced Role allows access to Kubernetes Secrets in this namespace."
+    mitigation: >
+      Restrict secret access to only the specific secrets needed using resourceNames.
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "secrets"]
+
+  - id: TMAC-K8S-RBAC-014
+    name: "ClusterRole can patch/update deployments and daemonsets"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["deployments"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      This ClusterRole can modify Deployments cluster-wide. Combined with patch/update verbs,
+      an attacker can inject malicious images or environment variables into running workloads.
+    mitigation: "Restrict to specific namespaces using a namespaced Role and narrow the resource scope."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "workload-tampering"]
+
+  # ==============================================================
+  # NAMESPACE SECURITY (K01 / K04)
+  # ==============================================================
+
+  - id: TMAC-K8S-NS-001
+    name: "Workload deployed in default namespace"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "_metadata.namespace"
+      condition: "in"
+      values: ["default", null]
+    severity: "Low"
+    stride: "Elevation of Privilege"
+    description: >
+      The Deployment is in the default namespace. The default namespace typically has
+      no NetworkPolicies, ResourceQuotas, or Pod Security Admission labels, providing
+      a weaker security boundary than dedicated application namespaces.
+    mitigation: "Create a dedicated namespace per application/team with appropriate security controls."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/multi-tenancy/"
+    tags: ["namespace", "k01"]
+
+  - id: TMAC-K8S-NS-002
+    name: "Namespace missing Pod Security Admission labels"
+    resource_type: "k8s_namespace"
+    check:
+      attribute: "_psa_enforce"
+      condition: "equals"
+      values: [""]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      The namespace does not have a Pod Security Admission (PSA) enforcement label
+      (pod-security.kubernetes.io/enforce). Without PSA, any workload deployer
+      can create privileged pods in this namespace (K01 — Insecure Workload Configurations).
+    mitigation: >
+      Add label pod-security.kubernetes.io/enforce: restricted (or baseline for legacy workloads).
+      PSA replaced PodSecurityPolicy (deprecated in K8s 1.21, removed in 1.25).
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-admission/"
+    tags: ["namespace", "pod-security", "k01", "k04"]
+
+  - id: TMAC-K8S-NS-003
+    name: "Namespace missing ResourceQuota"
+    resource_type: "k8s_namespace"
+    check:
+      attribute: "spec"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No ResourceQuota is defined in this namespace. Without quotas, a single namespace
+      can consume all cluster CPU and memory, starving other workloads (DoS).
+      Note: ResourceQuota is a separate resource — this rule fires on bare namespace specs.
+    mitigation: "Create a ResourceQuota resource in this namespace with CPU, memory, and pod limits."
+    references:
+      - "https://kubernetes.io/docs/concepts/policy/resource-quotas/"
+    tags: ["namespace", "resources", "denial-of-service"]
+
+  # ==============================================================
+  # POD SECURITY — additional workload types
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-100
+    name: "Privileged container (Job)"
+    resource_type: "k8s_job"
+    check:
+      attribute: "containers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "A Job container runs with securityContext.privileged: true."
+    mitigation: "Set securityContext.privileged: false."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  - id: TMAC-K8S-POD-101
+    name: "Privileged container (CronJob)"
+    resource_type: "k8s_cronjob"
+    check:
+      attribute: "containers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "A CronJob container runs with securityContext.privileged: true."
+    mitigation: "Set securityContext.privileged: false."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  - id: TMAC-K8S-POD-102
+    name: "No resource limits defined (DaemonSet)"
+    resource_type: "k8s_daemonset"
+    check:
+      attribute: "containers.resources.limits"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: "DaemonSet containers do not define resources.limits — node resource exhaustion risk."
+    mitigation: "Set resources.limits.cpu and resources.limits.memory on each DaemonSet container."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"
+    tags: ["pod-security", "dos", "resource-limits"]
+
+  - id: TMAC-K8S-POD-103
+    name: "No resource limits defined (StatefulSet)"
+    resource_type: "k8s_statefulset"
+    check:
+      attribute: "containers.resources.limits"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: "StatefulSet containers do not define resources.limits."
+    mitigation: "Set resources.limits.cpu and resources.limits.memory."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"
+    tags: ["pod-security", "dos", "resource-limits"]
+
+  - id: TMAC-K8S-POD-104
+    name: "Service account token auto-mounted (StatefulSet)"
+    resource_type: "k8s_statefulset"
+    check:
+      attribute: "automountServiceAccountToken"
+      condition: "not_equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: "StatefulSet does not disable automountServiceAccountToken."
+    mitigation: "Set automountServiceAccountToken: false in the pod template spec."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/"
+    tags: ["pod-security", "service-account"]
+
+  - id: TMAC-K8S-POD-105
+    name: "Service account token auto-mounted (DaemonSet)"
+    resource_type: "k8s_daemonset"
+    check:
+      attribute: "automountServiceAccountToken"
+      condition: "not_equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: "DaemonSet does not disable automountServiceAccountToken."
+    mitigation: "Set automountServiceAccountToken: false in the pod template spec."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/"
+    tags: ["pod-security", "service-account"]
+
+  # ==============================================================
+  # WORKLOAD RELIABILITY — impacts availability (DoS via K8s misconfiguration)
+  # ==============================================================
+
+  - id: TMAC-K8S-WL-001
+    name: "CronJob without failure history limit"
+    resource_type: "k8s_cronjob"
+    check:
+      attribute: "failedJobsHistoryLimit"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      failedJobsHistoryLimit is not set. Kubernetes defaults to keeping 1 failed job.
+      Without a limit, failed jobs accumulate and may exhaust cluster resources over time.
+    mitigation: "Set failedJobsHistoryLimit to a reasonable value (e.g. 3)."
+    references:
+      - "https://kubernetes.io/docs/tasks/job/automated-tasks-with-cron-jobs/"
+    tags: ["cronjob", "resources", "dos"]
+
+  - id: TMAC-K8S-WL-002
+    name: "CronJob allows concurrent execution"
+    resource_type: "k8s_cronjob"
+    check:
+      attribute: "concurrencyPolicy"
+      condition: "equals"
+      values: ["Allow"]
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      concurrencyPolicy is Allow (or not set — defaults to Allow). If a job run takes
+      longer than its schedule interval, multiple instances run concurrently, potentially
+      exhausting cluster resources and causing cascading failures.
+    mitigation: "Set concurrencyPolicy: Forbid or Replace for resource-intensive CronJobs."
+    references:
+      - "https://kubernetes.io/docs/tasks/job/automated-tasks-with-cron-jobs/"
+    tags: ["cronjob", "resources"]
+
+  # ==============================================================
+  # SECRETS — additional patterns
+  # ==============================================================
+
+  - id: TMAC-K8S-SEC-010
+    name: "ConfigMap with potentially sensitive data"
+    resource_type: "k8s_config_map"
+    check:
+      attribute: "data"
+      condition: "not_exists"
+    severity: "Info"
+    stride: "Information Disclosure"
+    description: >
+      ConfigMaps store configuration data as plaintext. If the data key contains
+      sensitive values (passwords, API keys, certificates), use a Secret instead.
+      This is an informational reminder to review ConfigMap contents.
+    mitigation: "Move sensitive values to Kubernetes Secrets or an external secret store."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/configmap/"
+    tags: ["secrets", "configmap"]
+
+  - id: TMAC-K8S-SEC-011
+    name: "Hardcoded secret-like value in StatefulSet environment variable"
+    resource_type: "k8s_statefulset"
+    check:
+      attribute: "containers.env.name"
+      condition: "regex"
+      values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: "StatefulSet container has environment variable names suggesting hardcoded secrets."
+    mitigation: "Use valueFrom.secretKeyRef for sensitive environment variables."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/secret/"
+    tags: ["secrets", "environment-variables"]
+
+  - id: TMAC-K8S-SEC-012
+    name: "Hardcoded secret-like value in DaemonSet environment variable"
+    resource_type: "k8s_daemonset"
+    check:
+      attribute: "containers.env.name"
+      condition: "regex"
+      values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: "DaemonSet container has environment variable names suggesting hardcoded secrets."
+    mitigation: "Use valueFrom.secretKeyRef for sensitive environment variables."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/secret/"
+    tags: ["secrets", "environment-variables"]
+
+  # ==============================================================
+  # ADMISSION CONTROL / POLICY ENFORCEMENT (K04 — OWASP)
+  # ==============================================================
+
+  - id: TMAC-K8S-ADM-001
+    name: "ValidatingWebhookConfiguration with Fail Open (Ignore)"
+    resource_type: "k8s_validating_webhook_configuration"
+    check:
+      attribute: "webhooks.failurePolicy"
+      condition: "equals"
+      values: ["Ignore"]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      A ValidatingWebhookConfiguration uses failurePolicy: Ignore. If the webhook
+      is unreachable (network failure, crashloop), admission control is bypassed and
+      all resource creation is permitted without validation.
+    mitigation: >
+      Use failurePolicy: Fail for security-critical webhooks (OPA/Gatekeeper, Kyverno).
+      Ensure the webhook is highly available before switching to Fail policy.
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K04-policy-enforcement"
+    tags: ["admission", "policy", "k04"]
+
+  - id: TMAC-K8S-ADM-002
+    name: "MutatingWebhookConfiguration with Fail Open (Ignore)"
+    resource_type: "k8s_mutating_webhook_configuration"
+    check:
+      attribute: "webhooks.failurePolicy"
+      condition: "equals"
+      values: ["Ignore"]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      A MutatingWebhookConfiguration uses failurePolicy: Ignore. If the mutating webhook
+      fails, pods are created without the security mutations (e.g., sidecar injection, resource limits).
+    mitigation: "Use failurePolicy: Fail for security-critical mutating webhooks."
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K04-policy-enforcement"
+    tags: ["admission", "policy", "k04"]
+
+  # ==============================================================
+  # SERVICE ACCOUNT — additional controls (K08 — Cluster to Cloud Lateral Movement)
+  # ==============================================================
+
+  - id: TMAC-K8S-SA-010
+    name: "ServiceAccount annotated with AWS IAM role (verify least privilege)"
+    resource_type: "k8s_service_account"
+    check:
+      attribute: "_aws_role_arn"
+      condition: "not_equals"
+      values: [""]
+    severity: "Info"
+    stride: "Elevation of Privilege"
+    description: >
+      This ServiceAccount is annotated with an AWS IAM role (EKS IRSA / Pod Identity).
+      If the IAM role is overly permissive, any pod using this service account can perform
+      cloud-level actions — Cluster to Cloud lateral movement (K08).
+    mitigation: >
+      Ensure the annotated IAM role follows least privilege.
+      Review the role's permissions with AWS IAM Access Analyzer.
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K08-cluster-to-cloud-lateral-movement"
+    tags: ["service-account", "aws", "cloud-lateral-movement", "k08"]
+
+  - id: TMAC-K8S-SA-011
+    name: "ServiceAccount annotated with Azure workload identity"
+    resource_type: "k8s_service_account"
+    check:
+      attribute: "_azure_client_id"
+      condition: "not_equals"
+      values: [""]
+    severity: "Info"
+    stride: "Elevation of Privilege"
+    description: >
+      This ServiceAccount is annotated with an Azure AD workload identity.
+      If the managed identity is overly permissive, pods using this account can
+      perform Azure API operations — Cluster to Cloud lateral movement.
+    mitigation: "Verify the Azure identity follows least privilege. Use Azure RBAC with minimal scope."
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K08-cluster-to-cloud-lateral-movement"
+    tags: ["service-account", "azure", "cloud-lateral-movement", "k08"]
+
+  # ==============================================================
+  # LOGGING AND MONITORING (K05 — OWASP)
+  # ==============================================================
+
+  - id: TMAC-K8S-MON-001
+    name: "Pod without liveness probe"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.livenessProbe"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No liveness probe is configured. Without a liveness probe, Kubernetes cannot
+      detect when a container is deadlocked or crashed but still running, leading
+      to undetected failures and silent downtime.
+    mitigation: "Configure containers.livenessProbe for all containers in production pods."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/"
+    tags: ["monitoring", "availability", "k05"]
+
+  - id: TMAC-K8S-MON-002
+    name: "Pod without readiness probe"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.readinessProbe"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No readiness probe is configured. Without it, Kubernetes routes traffic to pods
+      that are not yet ready to serve requests, causing errors and degraded availability.
+    mitigation: "Configure containers.readinessProbe for all containers that serve traffic."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/"
+    tags: ["monitoring", "availability"]
+
+  # ==============================================================
+  # INGRESS — additional TLS and security headers
+  # ==============================================================
+
+  - id: TMAC-K8S-ING-001
+    name: "Ingress without SSL redirect annotation"
+    resource_type: "k8s_ingress"
+    check:
+      attribute: "spec.rules.http"
+      condition: "exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The Ingress has HTTP rules but no TLS section. HTTP traffic is not redirected
+      to HTTPS, allowing sensitive data to be transmitted in plaintext.
+    mitigation: >
+      Add a tls: section to the Ingress spec or add an SSL redirect annotation
+      (nginx.ingress.kubernetes.io/ssl-redirect: 'true').
+    references:
+      - "https://kubernetes.io/docs/concepts/services-networking/ingress/#tls"
+    tags: ["ingress", "tls"]

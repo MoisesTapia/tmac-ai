@@ -29,7 +29,7 @@ def _rule_ids(findings) -> set[str]:
 # ---------------------------------------------------------------------------
 
 def test_k8s_rules_loaded():
-    assert len(_rules) >= 30, f"Expected ≥30 K8s rules, got {len(_rules)}"
+    assert len(_rules) >= 80, f"Expected ≥80 K8s rules, got {len(_rules)}"
     assert all(r.id.startswith("TMAC-K8S-") for r in _rules)
 
 
@@ -222,3 +222,147 @@ spec:
     findings = _matcher.match(resources, _rules, ignore_map=ignore_map)
     pod_findings = [f for f in findings if f.resource_name == "default/fully-ignored"]
     assert pod_findings == [], f"Globally ignored pod should have no findings: {[f.rule_id for f in pod_findings]}"
+
+
+# ---------------------------------------------------------------------------
+# New rules: docker socket, service types, seccomp, capabilities drop
+# ---------------------------------------------------------------------------
+
+def test_docker_socket_fires(tmp_path):
+    content = """
+apiVersion: v1
+kind: Pod
+metadata:
+  name: docker-socket-pod
+  namespace: default
+spec:
+  volumes:
+    - name: docker-sock
+      hostPath:
+        path: /var/run/docker.sock
+  containers:
+    - name: app
+      image: alpine:3.18
+"""
+    p = tmp_path / "ds.yaml"
+    p.write_text(content)
+    findings = _matcher.match(KubernetesParser().parse(str(p)), _rules)
+    ids = _rule_ids(findings)
+    assert "TMAC-K8S-POD-090" in ids, "POD-090 (docker socket) should fire"
+
+
+def test_load_balancer_service_fires(tmp_path):
+    content = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: default
+spec:
+  type: LoadBalancer
+  selector:
+    app: web
+  ports:
+    - port: 80
+"""
+    p = tmp_path / "svc.yaml"
+    p.write_text(content)
+    findings = _matcher.match(KubernetesParser().parse(str(p)), _rules)
+    ids = _rule_ids(findings)
+    assert "TMAC-K8S-SVC-001" in ids, "SVC-001 (LoadBalancer) should fire"
+
+
+def test_namespace_missing_psa_fires(tmp_path):
+    content = """
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: app-namespace
+"""
+    p = tmp_path / "ns.yaml"
+    p.write_text(content)
+    findings = _matcher.match(KubernetesParser().parse(str(p)), _rules)
+    ids = _rule_ids(findings)
+    assert "TMAC-K8S-NS-002" in ids, "NS-002 (missing PSA label) should fire"
+
+
+def test_namespace_with_psa_no_fire(tmp_path):
+    content = """
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: secure-ns
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+"""
+    p = tmp_path / "secure_ns.yaml"
+    p.write_text(content)
+    findings = _matcher.match(KubernetesParser().parse(str(p)), _rules)
+    ids = _rule_ids(findings)
+    assert "TMAC-K8S-NS-002" not in ids, "NS-002 should NOT fire when PSA label is set"
+
+
+def test_webhook_fail_open_fires(tmp_path):
+    content = """
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: gatekeeper
+webhooks:
+  - name: validation.gatekeeper.sh
+    failurePolicy: Ignore
+    rules:
+      - operations: ["CREATE", "UPDATE"]
+        resources: ["*"]
+    clientConfig:
+      service:
+        name: gatekeeper-webhook-service
+        namespace: gatekeeper-system
+        path: /v1/admit
+"""
+    p = tmp_path / "webhook.yaml"
+    p.write_text(content)
+    resources = KubernetesParser().parse(str(p))
+    findings = _matcher.match(resources, _rules)
+    ids = _rule_ids(findings)
+    assert "TMAC-K8S-ADM-001" in ids, "ADM-001 (failurePolicy Ignore) should fire"
+
+
+def test_rbac_impersonation_fires(tmp_path):
+    content = """
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bad-role
+rules:
+  - apiGroups: [""]
+    resources: ["users", "groups", "serviceaccounts"]
+    verbs: ["impersonate"]
+"""
+    p = tmp_path / "rbac_imp.yaml"
+    p.write_text(content)
+    findings = _matcher.match(KubernetesParser().parse(str(p)), _rules)
+    ids = _rule_ids(findings)
+    assert "TMAC-K8S-RBAC-011" in ids, "RBAC-011 (impersonation) should fire"
+
+
+def test_seccomp_unconfined_fires(tmp_path):
+    content = """
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unconfined-pod
+  namespace: default
+spec:
+  securityContext:
+    seccompProfile:
+      type: Unconfined
+  containers:
+    - name: app
+      image: alpine:3.18
+"""
+    p = tmp_path / "seccomp.yaml"
+    p.write_text(content)
+    findings = _matcher.match(KubernetesParser().parse(str(p)), _rules)
+    ids = _rule_ids(findings)
+    assert "TMAC-K8S-POD-082" in ids, "POD-082 (seccomp Unconfined) should fire"
