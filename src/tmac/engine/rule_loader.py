@@ -30,6 +30,12 @@ class RuleLoader:
             for threats_file in sorted(cfn_dir.glob("threats*.yaml")):
                 self._load_file(threats_file, rules)
 
+        # Load built-in Kubernetes rules
+        k8s_dir = Path(__file__).parent.parent / "rules" / "k8s"
+        if k8s_dir.exists():
+            for threats_file in sorted(k8s_dir.glob("threats*.yaml")):
+                self._load_file(threats_file, rules)
+
         # Optional custom rules
         if extra_rules_dir:
             extra_path = Path(extra_rules_dir)

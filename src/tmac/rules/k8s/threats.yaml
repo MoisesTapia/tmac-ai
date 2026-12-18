@@ -1,0 +1,766 @@
+version: "1.0"
+metadata:
+  cloud: kubernetes
+  framework: STRIDE
+  iac: kubernetes
+  description: "STRIDE threat rules for Kubernetes manifests — TMAC v1.3.0 Ixtla"
+  maintainer: "TMAC Security Team"
+  last_updated: "2026-12-17"
+
+# Design notes:
+# - Workload resources (Pod, Deployment, DaemonSet, StatefulSet, Job, CronJob) have
+#   their pod spec hoisted: 'containers', 'hostNetwork', etc. are top-level attributes.
+# - Container-level rules use dot-path traversal into the containers list.
+# - 'not_exists' fires when the attribute is absent (default is insecure).
+# - 'equals: [true]' fires when the value is the boolean true.
+# - 'equals: ["*"]' fires on the literal wildcard string.
+# - 'regex' / 'not_regex' operate on string values.
+
+rules:
+  # ==============================================================
+  # POD SECURITY — privileged execution
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-001
+    name: "Privileged container"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      A container runs with securityContext.privileged: true, giving it full access
+      to the host kernel — equivalent to root on the node.
+    mitigation: >
+      Set securityContext.privileged: false (or omit it; false is the default).
+      Use specific Linux capabilities instead if elevated access is needed.
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  - id: TMAC-K8S-POD-002
+    name: "Privileged container (Deployment/DaemonSet/StatefulSet)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      A container in this workload runs with securityContext.privileged: true.
+    mitigation: "Set securityContext.privileged: false in the container spec."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  - id: TMAC-K8S-POD-003
+    name: "Privileged container (DaemonSet)"
+    resource_type: "k8s_daemonset"
+    check:
+      attribute: "containers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "A container in this DaemonSet runs with privileged: true."
+    mitigation: "Set securityContext.privileged: false."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  - id: TMAC-K8S-POD-004
+    name: "Privileged container (StatefulSet)"
+    resource_type: "k8s_statefulset"
+    check:
+      attribute: "containers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "A container in this StatefulSet runs with privileged: true."
+    mitigation: "Set securityContext.privileged: false."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  # ==============================================================
+  # POD SECURITY — host namespace sharing
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-010
+    name: "hostNetwork enabled"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "hostNetwork"
+      condition: "equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      hostNetwork: true shares the host's network namespace with the pod.
+      A compromised container can sniff all host traffic and access services
+      bound only to localhost.
+    mitigation: "Remove hostNetwork: true or restrict it to dedicated node agents."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "network"]
+
+  - id: TMAC-K8S-POD-011
+    name: "hostNetwork enabled (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "hostNetwork"
+      condition: "equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: "hostNetwork: true exposes the host's network stack to the pod."
+    mitigation: "Remove hostNetwork or restrict to node-agent DaemonSets."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "network"]
+
+  - id: TMAC-K8S-POD-012
+    name: "hostNetwork enabled (DaemonSet)"
+    resource_type: "k8s_daemonset"
+    check:
+      attribute: "hostNetwork"
+      condition: "equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "DaemonSet uses hostNetwork: true — verify this is intentional for node agents."
+    mitigation: "Confirm hostNetwork is required; restrict with NetworkPolicy if so."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "network"]
+
+  - id: TMAC-K8S-POD-013
+    name: "hostPID enabled"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "hostPID"
+      condition: "equals"
+      values: [true]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      hostPID: true shares the host's PID namespace. A container can see (and
+      signal) all processes on the node, enabling privilege escalation via
+      ptrace or /proc.
+    mitigation: "Remove hostPID: true."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  - id: TMAC-K8S-POD-014
+    name: "hostPID enabled (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "hostPID"
+      condition: "equals"
+      values: [true]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: "hostPID: true exposes all host processes to containers in this Deployment."
+    mitigation: "Remove hostPID: true."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  - id: TMAC-K8S-POD-015
+    name: "hostIPC enabled"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "hostIPC"
+      condition: "equals"
+      values: [true]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      hostIPC: true shares the host's IPC namespace. A container can communicate
+      with or attach to processes on the node via shared memory, semaphores, or
+      message queues.
+    mitigation: "Remove hostIPC: true."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  # ==============================================================
+  # POD SECURITY — container security context
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-020
+    name: "allowPrivilegeEscalation not disabled"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.allowPrivilegeEscalation"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      allowPrivilegeEscalation is not set to false. A process inside the container
+      can gain more privileges than its parent (e.g. via setuid binaries).
+    mitigation: >
+      Add securityContext.allowPrivilegeEscalation: false to every container spec.
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  - id: TMAC-K8S-POD-021
+    name: "allowPrivilegeEscalation not disabled (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.securityContext.allowPrivilegeEscalation"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: "allowPrivilegeEscalation not set to false in Deployment containers."
+    mitigation: "Add securityContext.allowPrivilegeEscalation: false to container specs."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"
+    tags: ["pod-security", "privilege-escalation"]
+
+  - id: TMAC-K8S-POD-022
+    name: "runAsNonRoot not enforced"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "securityContext.runAsNonRoot"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      The pod-level securityContext does not set runAsNonRoot: true. Containers
+      may run as root (UID 0), increasing the blast radius of a container escape.
+    mitigation: "Set securityContext.runAsNonRoot: true at the pod or container level."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  - id: TMAC-K8S-POD-023
+    name: "runAsNonRoot not enforced (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "securityContext.runAsNonRoot"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: "Deployment pod spec does not set securityContext.runAsNonRoot: true."
+    mitigation: "Set securityContext.runAsNonRoot: true in the pod template spec."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  - id: TMAC-K8S-POD-030
+    name: "readOnlyRootFilesystem not enforced"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.readOnlyRootFilesystem"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Tampering"
+    description: >
+      readOnlyRootFilesystem is not set to true. A compromised container can
+      write to the filesystem, persist malware, or tamper with application code.
+    mitigation: "Set securityContext.readOnlyRootFilesystem: true and mount writable volumes only where needed."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"
+    tags: ["pod-security", "tampering"]
+
+  - id: TMAC-K8S-POD-031
+    name: "readOnlyRootFilesystem not enforced (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.securityContext.readOnlyRootFilesystem"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Tampering"
+    description: "Deployment containers do not set readOnlyRootFilesystem: true."
+    mitigation: "Set securityContext.readOnlyRootFilesystem: true in container specs."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/security-context/"
+    tags: ["pod-security", "tampering"]
+
+  # ==============================================================
+  # POD SECURITY — dangerous Linux capabilities
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-040
+    name: "Dangerous Linux capability added (SYS_ADMIN)"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.capabilities.add"
+      condition: "contains"
+      values: ["SYS_ADMIN"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      SYS_ADMIN is the most powerful Linux capability — it effectively grants
+      near-root access including mounting filesystems, loading kernel modules,
+      and bypassing most namespace isolation.
+    mitigation: "Remove SYS_ADMIN from capabilities.add. Use a Pod Security Admission policy to block it."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["pod-security", "linux-capabilities"]
+
+  - id: TMAC-K8S-POD-041
+    name: "Dangerous Linux capability added (NET_ADMIN)"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.capabilities.add"
+      condition: "contains"
+      values: ["NET_ADMIN"]
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      NET_ADMIN allows the container to modify network interfaces, routing tables,
+      and firewall rules on the host. It can be used to intercept or redirect traffic.
+    mitigation: "Remove NET_ADMIN from capabilities.add unless it is required by a node-level agent."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["pod-security", "linux-capabilities", "network"]
+
+  - id: TMAC-K8S-POD-042
+    name: "All capabilities added"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.capabilities.add"
+      condition: "contains"
+      values: ["ALL"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      capabilities.add: [ALL] grants every Linux capability to the container,
+      which is equivalent to running as root on the node.
+    mitigation: "Remove ALL; specify only the minimum capabilities required."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "linux-capabilities"]
+
+  - id: TMAC-K8S-POD-043
+    name: "All capabilities added (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.securityContext.capabilities.add"
+      condition: "contains"
+      values: ["ALL"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "Deployment containers have ALL Linux capabilities added."
+    mitigation: "Remove ALL; drop ALL and add only the minimum capabilities required."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "linux-capabilities"]
+
+  # ==============================================================
+  # POD SECURITY — resource limits (Denial of Service)
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-050
+    name: "No CPU/memory limits defined"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.resources.limits"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      Containers without resource limits can consume all CPU and memory on the
+      node, starving other workloads and causing a denial of service.
+    mitigation: "Set resources.limits.cpu and resources.limits.memory on every container."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"
+    tags: ["pod-security", "dos", "resource-limits"]
+
+  - id: TMAC-K8S-POD-051
+    name: "No CPU/memory limits defined (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.resources.limits"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: "Deployment containers do not define resources.limits."
+    mitigation: "Set resources.limits.cpu and resources.limits.memory on each container."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"
+    tags: ["pod-security", "dos", "resource-limits"]
+
+  # ==============================================================
+  # POD SECURITY — image hygiene
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-060
+    name: "Container image uses :latest tag"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.image"
+      condition: "regex"
+      values: [":latest$|^[^:]+$"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      Images tagged :latest (or without a tag, which defaults to latest) pull
+      a different image on every deploy. This breaks reproducibility and can
+      introduce untested or malicious code without a configuration change.
+    mitigation: "Pin every image to a specific digest or immutable tag (e.g. image@sha256:...)."
+    references:
+      - "https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy"
+    tags: ["pod-security", "supply-chain", "image"]
+
+  - id: TMAC-K8S-POD-061
+    name: "Container image uses :latest tag (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.image"
+      condition: "regex"
+      values: [":latest$|^[^:/]+$"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: "Deployment container uses an unpinned or :latest image tag."
+    mitigation: "Pin the image to a specific digest or immutable tag."
+    references:
+      - "https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy"
+    tags: ["pod-security", "supply-chain", "image"]
+
+  # ==============================================================
+  # POD SECURITY — service account token
+  # ==============================================================
+
+  - id: TMAC-K8S-POD-070
+    name: "ServiceAccount token auto-mounted"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "automountServiceAccountToken"
+      condition: "not_equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      By default Kubernetes mounts a ServiceAccount token into every pod.
+      A compromised container can use this token to call the Kubernetes API
+      and potentially access other resources in the cluster.
+    mitigation: >
+      Set automountServiceAccountToken: false on the pod spec or ServiceAccount
+      unless the pod explicitly needs API access.
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting"
+    tags: ["pod-security", "service-account"]
+
+  - id: TMAC-K8S-POD-071
+    name: "ServiceAccount token auto-mounted (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "automountServiceAccountToken"
+      condition: "not_equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: "Deployment does not disable automountServiceAccountToken."
+    mitigation: "Set automountServiceAccountToken: false in the pod template spec."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting"
+    tags: ["pod-security", "service-account"]
+
+  # ==============================================================
+  # RBAC — ClusterRole / Role
+  # ==============================================================
+
+  - id: TMAC-K8S-RBAC-001
+    name: "ClusterRole with wildcard verbs"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.verbs"
+      condition: "contains"
+      values: ["*"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      A ClusterRole rule uses verbs: ["*"], granting every action (get, list, watch,
+      create, update, patch, delete, deletecollection, proxy, redirect) on the
+      matched resources. Any bound Subject gains unrestricted write access.
+    mitigation: "Enumerate only the verbs actually required. Prefer least-privilege roles."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "privilege-escalation"]
+
+  - id: TMAC-K8S-RBAC-002
+    name: "Role with wildcard verbs"
+    resource_type: "k8s_role"
+    check:
+      attribute: "rules.verbs"
+      condition: "contains"
+      values: ["*"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: "A namespaced Role rule uses verbs: [\"*\"]."
+    mitigation: "Enumerate only the verbs actually required."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "privilege-escalation"]
+
+  - id: TMAC-K8S-RBAC-003
+    name: "ClusterRole with wildcard resources"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["*"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      A ClusterRole rule uses resources: ["*"], applying the verbs to every
+      resource in the matched API groups including secrets, configmaps, and pods.
+    mitigation: "Enumerate only the resource types required. Never use resources: [\"*\"] in production roles."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "privilege-escalation"]
+
+  - id: TMAC-K8S-RBAC-004
+    name: "ClusterRole with wildcard API groups"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.apiGroups"
+      condition: "contains"
+      values: ["*"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      A ClusterRole rule uses apiGroups: ["*"]. Combined with wildcard resources
+      or verbs this creates a de-facto cluster-admin rule.
+    mitigation: "Enumerate only the API groups required."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "privilege-escalation"]
+
+  - id: TMAC-K8S-RBAC-005
+    name: "ClusterRole with read access to Secrets"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["secrets"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      This ClusterRole includes 'secrets' in its resources. Any bound Subject
+      can read Kubernetes Secrets cluster-wide, potentially exposing credentials,
+      TLS keys, and API tokens.
+    mitigation: >
+      Replace ClusterRole with a namespaced Role scoped to the minimum namespace.
+      If cluster-wide secret access is required, audit all subjects bound to this role.
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "secrets", "information-disclosure"]
+
+  - id: TMAC-K8S-RBAC-006
+    name: "Role with read access to Secrets"
+    resource_type: "k8s_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["secrets"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "This namespaced Role allows access to Kubernetes Secrets."
+    mitigation: >
+      Restrict secret access to only the specific secrets needed.
+      Use projected service account tokens instead of mounting secrets where possible.
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "secrets", "information-disclosure"]
+
+  - id: TMAC-K8S-RBAC-007
+    name: "ClusterRole allows pod exec"
+    resource_type: "k8s_cluster_role"
+    check:
+      attribute: "rules.resources"
+      condition: "contains"
+      values: ["pods/exec"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      This ClusterRole includes 'pods/exec'. Any bound Subject can execute
+      arbitrary commands inside running pods cluster-wide, effectively gaining
+      shell access to containers.
+    mitigation: "Remove pods/exec from the role. Use dedicated debugging tools with time-limited access."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "privilege-escalation"]
+
+  # ==============================================================
+  # RBAC — ClusterRoleBinding / RoleBinding
+  # ==============================================================
+
+  - id: TMAC-K8S-RB-001
+    name: "ClusterRoleBinding to cluster-admin"
+    resource_type: "k8s_cluster_role_binding"
+    check:
+      attribute: "roleRef.name"
+      condition: "equals"
+      values: ["cluster-admin"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      This ClusterRoleBinding binds subjects to the cluster-admin role,
+      granting unrestricted access to every resource in the cluster.
+    mitigation: >
+      Remove the binding and create least-privilege roles for each use case.
+      Reserve cluster-admin for break-glass emergency accounts only.
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles"
+    tags: ["rbac", "privilege-escalation", "cluster-admin"]
+
+  - id: TMAC-K8S-RB-002
+    name: "Binding to system:anonymous subject"
+    resource_type: "k8s_cluster_role_binding"
+    check:
+      attribute: "subjects.name"
+      condition: "contains"
+      values: ["system:anonymous"]
+    severity: "Critical"
+    stride: "Spoofing"
+    description: >
+      A ClusterRoleBinding grants permissions to 'system:anonymous' (unauthenticated users).
+      Any user who can reach the API server without credentials gains these permissions.
+    mitigation: "Remove system:anonymous from all RoleBinding/ClusterRoleBinding subjects."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "spoofing", "anonymous"]
+
+  - id: TMAC-K8S-RB-003
+    name: "Binding to system:unauthenticated group"
+    resource_type: "k8s_cluster_role_binding"
+    check:
+      attribute: "subjects.name"
+      condition: "contains"
+      values: ["system:unauthenticated"]
+    severity: "Critical"
+    stride: "Spoofing"
+    description: >
+      Grants permissions to the system:unauthenticated group. Any request without
+      credentials gets these permissions, effectively making the API public.
+    mitigation: "Remove system:unauthenticated from all ClusterRoleBinding subjects immediately."
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+    tags: ["rbac", "spoofing", "anonymous"]
+
+  # ==============================================================
+  # SERVICE ACCOUNT
+  # ==============================================================
+
+  - id: TMAC-K8S-SA-001
+    name: "ServiceAccount auto-mounts token"
+    resource_type: "k8s_service_account"
+    check:
+      attribute: "automountServiceAccountToken"
+      condition: "not_equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      The ServiceAccount does not set automountServiceAccountToken: false.
+      Any pod using this account will automatically receive a token that can
+      be used to call the Kubernetes API.
+    mitigation: "Set automountServiceAccountToken: false on the ServiceAccount and opt-in per pod."
+    references:
+      - "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/"
+    tags: ["service-account", "token"]
+
+  # ==============================================================
+  # NETWORK — Ingress
+  # ==============================================================
+
+  - id: TMAC-K8S-NET-001
+    name: "Ingress without TLS"
+    resource_type: "k8s_ingress"
+    check:
+      attribute: "tls"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      This Ingress does not configure TLS. HTTP traffic between clients and the
+      cluster is transmitted in plaintext, exposing credentials and sensitive data.
+    mitigation: >
+      Add a tls: section to the Ingress spec with a valid certificate.
+      Consider using cert-manager for automated certificate management.
+    references:
+      - "https://kubernetes.io/docs/concepts/services-networking/ingress/#tls"
+    tags: ["network", "tls", "information-disclosure"]
+
+  - id: TMAC-K8S-NET-002
+    name: "Ingress without ssl-redirect annotation"
+    resource_type: "k8s_ingress"
+    check:
+      attribute: "tls"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: "Ingress has no TLS configuration; HTTP traffic is not encrypted."
+    mitigation: "Configure TLS in the Ingress spec or add an ssl-redirect annotation for the Ingress controller."
+    references:
+      - "https://kubernetes.io/docs/concepts/services-networking/ingress/#tls"
+    tags: ["network", "tls"]
+
+  # ==============================================================
+  # SECRETS
+  # ==============================================================
+
+  - id: TMAC-K8S-SEC-001
+    name: "Secret of type Opaque (data stored in etcd unencrypted by default)"
+    resource_type: "k8s_secret"
+    check:
+      attribute: "type"
+      condition: "equals"
+      values: ["Opaque", null]
+    severity: "Info"
+    stride: "Information Disclosure"
+    description: >
+      Kubernetes Secrets are base64-encoded, not encrypted, and stored in etcd.
+      Without etcd encryption-at-rest configured cluster-wide, any user with
+      etcd access can read all Secret values.
+    mitigation: >
+      Enable etcd encryption at rest (EncryptionConfiguration with AES-GCM or KMS provider).
+      Consider using an external secrets manager (AWS Secrets Manager, HashiCorp Vault).
+    references:
+      - "https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/"
+    tags: ["secrets", "encryption", "information-disclosure"]
+
+  - id: TMAC-K8S-SEC-002
+    name: "Hardcoded secret-like value in Pod environment variable"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.env.name"
+      condition: "regex"
+      values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A container environment variable has a name that suggests it contains a
+      secret (PASSWORD, SECRET, TOKEN, API_KEY, etc.). Hardcoded values in
+      manifests are exposed in etcd, kubectl describe, and audit logs.
+    mitigation: >
+      Use valueFrom.secretKeyRef or valueFrom.configMapKeyRef instead of hard-coded values.
+      Rotate any credential that may have been exposed.
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-environment-variables"
+    tags: ["secrets", "environment-variables", "information-disclosure"]
+
+  - id: TMAC-K8S-SEC-003
+    name: "Hardcoded secret-like value in Deployment environment variable"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.env.name"
+      condition: "regex"
+      values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: "Deployment container has environment variable names suggesting hardcoded secrets."
+    mitigation: "Use secretKeyRef or configMapKeyRef for sensitive environment variables."
+    references:
+      - "https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-environment-variables"
+    tags: ["secrets", "environment-variables"]

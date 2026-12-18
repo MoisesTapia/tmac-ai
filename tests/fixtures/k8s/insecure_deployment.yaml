@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: insecure-deployment
+  namespace: production
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      automountServiceAccountToken: true
+      containers:
+        - name: web
+          image: myapp:latest
+          securityContext:
+            privileged: false
+            capabilities:
+              add: ["ALL"]
+          env:
+            - name: SECRET_KEY
+              value: "do-not-hardcode-me"
+            - name: PORT
+              value: "8080"
+          resources: {}
