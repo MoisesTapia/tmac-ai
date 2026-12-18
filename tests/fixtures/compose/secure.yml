@@ -1,0 +1,45 @@
+version: "3.9"
+
+services:
+  webapp:
+    image: myapp:1.2.3@sha256:abc123def456abc123def456abc123def456abc123def456abc123def456abcd1234
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:default
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      APP_ENV: production
+    mem_limit: 512m
+    cpus: "0.5"
+    restart: "on-failure:3"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  database:
+    image: postgres:16@sha256:def456abc123def456abc123def456abc123def456abc123def456abc123def456
+    read_only: true
+    user: "999:999"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: app
+    secrets:
+      - db_password
+    mem_limit: 1g
+    cpus: "1.0"
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt

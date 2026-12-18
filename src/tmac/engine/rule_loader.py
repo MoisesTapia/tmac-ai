@@ -42,6 +42,12 @@ class RuleLoader:
             for threats_file in sorted(azure_dir.glob("threats*.yaml")):
                 self._load_file(threats_file, rules)
 
+        # Load built-in Docker Compose rules
+        compose_dir = Path(__file__).parent.parent / "rules" / "compose"
+        if compose_dir.exists():
+            for threats_file in sorted(compose_dir.glob("threats*.yaml")):
+                self._load_file(threats_file, rules)
+
         # Optional custom rules
         if extra_rules_dir:
             extra_path = Path(extra_rules_dir)

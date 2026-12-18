@@ -1,0 +1,37 @@
+version: "3.9"
+
+services:
+  webapp:
+    image: myapp:latest
+    privileged: true
+    network_mode: host
+    ports:
+      - "0.0.0.0:8080:8080"
+      - "22:22"
+    environment:
+      DB_PASSWORD: supersecret123
+      API_KEY: sk-proj-abcdef
+      DATABASE_URL: postgres://admin:password123@db:5432/app
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc:/host-etc:ro
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+      - SYS_PTRACE
+    restart: always
+
+  database:
+    image: postgres:latest
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_PASSWORD: db-secret
+    cap_add:
+      - NET_RAW
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    logging:
+      driver: none
+    pid: host

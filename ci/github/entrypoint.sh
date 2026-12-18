@@ -1,32 +1,20 @@
 #!/usr/bin/env bash
 # ci/github/entrypoint.sh
 # GitHub Action entrypoint for TMAC CI.
-#
-# Responsibilities:
-#   1. Validate action inputs (fail-on, report-format) – R5.13, R5.14, R5.15
-#   2. Map inputs to `tmac ci` flags
-#   3. Publish PR comment only on pull_request events – R5.8, R5.9
-#   4. Invoke `tmac ci` and propagate its exit code unchanged – R5.11, R5.12
-#
-# Exit codes:
-#   0        – no findings at/above threshold (R5.11)
-#   1        – critical findings (R5.11)
-#   2        – high findings (R5.11)
-#   3        – execution error or invalid input (R5.12, R5.13, R5.14, R5.15)
-#   non-zero – other findings-based exit from `tmac ci` (R5.12)
 
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# 1. Read inputs (passed via environment variables by action.yml)
+# 1. Read inputs
 # ---------------------------------------------------------------------------
 
 INPUT_DIR="${TMAC_INPUT_DIR:-.}"
 INPUT_FAIL_ON="${TMAC_INPUT_FAIL_ON:-high}"
 INPUT_DELTA_ONLY="${TMAC_INPUT_DELTA_ONLY:-true}"
 INPUT_COMMENT="${TMAC_INPUT_COMMENT:-true}"
-INPUT_REPORT_FORMAT="${TMAC_INPUT_REPORT_FORMAT:-Markdown}"
+INPUT_REPORT_FORMAT="${TMAC_INPUT_REPORT_FORMAT:-md}"
 INPUT_OUTPUT="${TMAC_INPUT_OUTPUT:-}"
+INPUT_FORMAT="${TMAC_INPUT_FORMAT:-terraform}"
 
 # ---------------------------------------------------------------------------
 # 2. Validate fail-on (R5.14)
@@ -69,7 +57,36 @@ case "${report_format_lower}" in
     ;;
   *)
     echo "Error: invalid value for input 'report-format': '${INPUT_REPORT_FORMAT}'." \
-         "Accepted values: Markdown, html, json." >&2
+         "Accepted values: md, html, json." >&2
+    exit 3
+    ;;
+esac
+
+# ---------------------------------------------------------------------------
+# 4. Validate format input and select the tmac subcommand
+# ---------------------------------------------------------------------------
+
+format_lower="$(echo "${INPUT_FORMAT}" | tr '[:upper:]' '[:lower:]')"
+
+case "${format_lower}" in
+  terraform|tf|tofu|opentofu)
+    TMAC_CMD="ci"       # Full CI: delta diff + PR comment
+    ;;
+  cloudformation|cfn)
+    TMAC_CMD="cfn"
+    ;;
+  kubernetes|k8s)
+    TMAC_CMD="k8s"
+    ;;
+  bicep|arm|azure)
+    TMAC_CMD="bicep"
+    ;;
+  compose|docker-compose|dockercompose)
+    TMAC_CMD="compose"
+    ;;
+  *)
+    echo "Error: invalid value for input 'format': '${INPUT_FORMAT}'." \
+         "Accepted values: terraform, cfn, k8s, bicep, compose." >&2
     exit 3
     ;;
 esac
@@ -131,28 +148,37 @@ if [ "${delta_only_lower}" = "true" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 7. Invoke `tmac ci` and propagate exit code unchanged (R5.11, R5.12)
+# 7. Invoke the appropriate tmac command and propagate exit code
 # ---------------------------------------------------------------------------
 
-# Disable the errexit trap for the tmac invocation so we can capture its
-# exit code explicitly and propagate it without interference.
 set +e
 
-# shellcheck disable=SC2086
-tmac ci \
-  --dir "${INPUT_DIR}" \
-  --fail-on "${fail_on_lower}" \
-  --report "${REPORT_FMT}" \
-  --output "${OUTPUT_PATH}" \
-  ${DELTA_FLAG} \
-  ${COMMENT_FLAG} \
-  ${BASE_REF_FLAG} \
-  ${HEAD_REF_FLAG} \
-  --platform github
+if [ "${TMAC_CMD}" = "ci" ]; then
+  # Full Terraform CI flow: delta diff + PR comment
+  # shellcheck disable=SC2086
+  tmac ci \
+    --dir "${INPUT_DIR}" \
+    --fail-on "${fail_on_lower}" \
+    --report "${REPORT_FMT}" \
+    --output "${OUTPUT_PATH}" \
+    ${DELTA_FLAG} \
+    ${COMMENT_FLAG} \
+    ${BASE_REF_FLAG} \
+    ${HEAD_REF_FLAG} \
+    --platform github
+else
+  # Simple scan for other IaC formats (CFN, K8s, Bicep, Compose)
+  # shellcheck disable=SC2086
+  tmac "${TMAC_CMD}" \
+    --dir "${INPUT_DIR}" \
+    --fail-on "${fail_on_lower}" \
+    --report "${REPORT_FMT}" \
+    --output "${OUTPUT_PATH}"
+fi
 
 TMAC_EXIT=$?
 
 set -e
 
-# Propagate the exit code unchanged (R5.11, R5.12)
+# Propagate the exit code unchanged
 exit ${TMAC_EXIT}

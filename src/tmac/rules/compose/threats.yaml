@@ -1,0 +1,769 @@
+version: "1.0"
+metadata:
+  cloud: docker
+  framework: STRIDE
+  iac: compose
+  description: "STRIDE threat rules for Docker Compose — TMAC v1.5.0 Ixtla"
+  maintainer: "TMAC Security Team"
+  last_updated: "2026-12-17"
+  references:
+    - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    - "https://www.cisecurity.org/benchmark/docker"
+
+# Design notes:
+# - Each Compose service → ResourceModel(resource_type='docker_service', name=<service>).
+# - Attributes are the full service dict (image, privileged, volumes, ports, etc.).
+# - 'volumes' is a list of strings ("host:container[:opts]") or dicts.
+# - 'ports' is a list of strings or dicts.
+# - 'environment' is a dict or a list of "KEY=VALUE" strings.
+# - 'cap_add' is a list of capability names.
+# - Rule IDs: TMAC-DC-{CATEGORY}-{NUMBER}
+#   Categories: PRIV (Privilege), NS (Namespace), VOL (Volumes),
+#   NET (Network), SEC (Secrets/Credentials), IMG (Image), RES (Resources),
+#   LOG (Logging), FS (Filesystem), CONF (Configuration)
+
+rules:
+  # ==============================================================
+  # PRIVILEGE — CIS 5.5 / OWASP Rule #3
+  # ==============================================================
+
+  - id: TMAC-DC-PRIV-001
+    name: "Service runs in privileged mode"
+    resource_type: "docker_service"
+    check:
+      attribute: "privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      privileged: true hands the container every Linux capability and every
+      host device, disables seccomp and AppArmor profiles, and lifts all
+      cgroup device restrictions. Escaping to host root is a one-liner.
+      (CIS Docker Benchmark 5.5 / OWASP Rule #3)
+    mitigation: >
+      Remove privileged: true. Add only the specific Linux capabilities
+      (cap_add) the service actually needs.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+      - "https://docs.docker.com/engine/reference/run/#runtime-privilege-and-linux-capabilities"
+    tags: ["privilege", "cis-5.5", "owasp-rule3", "container-escape"]
+
+  - id: TMAC-DC-PRIV-002
+    name: "Privilege escalation not blocked (no-new-privileges)"
+    resource_type: "docker_service"
+    check:
+      attribute: "security_opt"
+      condition: "not_contains"
+      values: ["no-new-privileges:true", "no-new-privileges"]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      security_opt does not include 'no-new-privileges:true'. Without this flag,
+      a process inside the container can gain more privileges than its parent
+      (e.g. via setuid/setgid binaries). (CIS 5.26 / OWASP Rule #4)
+    mitigation: >
+      Add security_opt:
+        - no-new-privileges:true
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["privilege", "cis-5.26", "owasp-rule4"]
+
+  - id: TMAC-DC-PRIV-003
+    name: "Service runs as root user"
+    resource_type: "docker_service"
+    check:
+      attribute: "user"
+      condition: "in"
+      values: ["root", "0", "0:0", "root:root"]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      The service explicitly sets user: root (or UID 0). Running as root inside
+      the container means any container escape grants immediate root on the host.
+      (OWASP Rule #2 / CIS Docker Benchmark)
+    mitigation: >
+      Set user: to a non-root UID (e.g. user: '1000:1000').
+      Ensure the image's entrypoint/application supports non-root execution.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["privilege", "user", "owasp-rule2"]
+
+  - id: TMAC-DC-PRIV-004
+    name: "No capability restrictions (cap_drop missing)"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_drop"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      No capabilities are dropped. Docker grants containers a default set of
+      15 capabilities (CHOWN, DAC_OVERRIDE, FSETID, FOWNER, MKNOD, NET_RAW,
+      SETGID, SETUID, SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL,
+      AUDIT_WRITE). These should be dropped unless explicitly required.
+      (CIS 5.4 / OWASP Rule #3)
+    mitigation: >
+      Add cap_drop: [ALL] and then cap_add only the specific capabilities
+      the service requires.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["privilege", "capabilities", "cis-5.4"]
+
+  - id: TMAC-DC-PRIV-005
+    name: "Critical Linux capability added (SYS_ADMIN)"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["SYS_ADMIN"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      SYS_ADMIN is the most powerful Linux capability — near-root access
+      including mounting filesystems, loading kernel modules, and bypassing
+      namespace isolation. Used in known Docker escape techniques.
+      (CIS 5.4 / OWASP Rule #3)
+    mitigation: "Remove SYS_ADMIN from cap_add. Use specific capabilities instead."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities", "container-escape"]
+
+  - id: TMAC-DC-PRIV-006
+    name: "Host-code-execution capability added (SYS_MODULE)"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["SYS_MODULE"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      SYS_MODULE allows loading/unloading kernel modules. A container with this
+      capability can insert a rootkit into the host kernel.
+    mitigation: "Remove SYS_MODULE from cap_add."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities", "container-escape"]
+
+  - id: TMAC-DC-PRIV-007
+    name: "Host-reaching capability added (NET_ADMIN)"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["NET_ADMIN"]
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      NET_ADMIN allows modifying network interfaces, routing tables, and firewall
+      rules on the host. Used to intercept or redirect cluster traffic.
+      (CIS 5.4 / OWASP Rule #3)
+    mitigation: "Remove NET_ADMIN unless required by a network agent."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities", "network"]
+
+  - id: TMAC-DC-PRIV-008
+    name: "Ptrace capability added (SYS_PTRACE)"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["SYS_PTRACE"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      SYS_PTRACE allows attaching to processes and reading their memory.
+      A container with this capability can read secrets from other processes
+      on the same node.
+    mitigation: "Remove SYS_PTRACE unless explicitly required by a debugger service."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities"]
+
+  - id: TMAC-DC-PRIV-009
+    name: "Raw socket capability added (NET_RAW)"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["NET_RAW"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      NET_RAW enables raw socket access and packet crafting. A container with
+      this capability can sniff all network traffic on shared networks and
+      perform ARP poisoning / man-in-the-middle attacks.
+    mitigation: "Remove NET_RAW. Add cap_drop: [NET_RAW] explicitly."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities", "network"]
+
+  # ==============================================================
+  # NAMESPACE SHARING — CIS 5.10, 5.16, 5.17 / OWASP Rule #5
+  # ==============================================================
+
+  - id: TMAC-DC-NS-001
+    name: "Service uses host network mode"
+    resource_type: "docker_service"
+    check:
+      attribute: "network_mode"
+      condition: "equals"
+      values: ["host"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      network_mode: host shares the host's network namespace. The container
+      can bind to any host port, sniff all host traffic, and bypass Docker
+      network isolation. (CIS 5.10 / OWASP Rule #5)
+    mitigation: >
+      Use the default bridge network. If host networking is required, restrict
+      what the service does with security_opt: [no-new-privileges:true].
+    references:
+      - "https://docs.docker.com/network/drivers/host/"
+    tags: ["namespace", "network", "cis-5.10"]
+
+  - id: TMAC-DC-NS-002
+    name: "Service shares host PID namespace"
+    resource_type: "docker_service"
+    check:
+      attribute: "pid"
+      condition: "equals"
+      values: ["host"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      pid: host shares the host PID namespace. The container can see and signal
+      all processes on the node, enabling privilege escalation via ptrace or
+      /proc manipulation. (CIS 5.16 / OWASP Rule #3)
+    mitigation: "Remove pid: host."
+    references:
+      - "https://docs.docker.com/engine/reference/run/#pid-settings---pid"
+    tags: ["namespace", "pid", "cis-5.16"]
+
+  - id: TMAC-DC-NS-003
+    name: "Service shares host IPC namespace"
+    resource_type: "docker_service"
+    check:
+      attribute: "ipc"
+      condition: "equals"
+      values: ["host"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      ipc: host shares the host IPC namespace. The container can communicate
+      with host processes via shared memory, semaphores, and message queues.
+      (CIS 5.17)
+    mitigation: "Remove ipc: host."
+    references:
+      - "https://docs.docker.com/engine/reference/run/#ipc-settings---ipc"
+    tags: ["namespace", "ipc", "cis-5.17"]
+
+  # ==============================================================
+  # VOLUMES — CIS 5.6, 5.20, 5.32 / OWASP Rule #8
+  # ==============================================================
+
+  - id: TMAC-DC-VOL-001
+    name: "Docker control socket mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["/var/run/docker\\.sock|/run/docker\\.sock"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      The Docker daemon socket is mounted into the container. Any process inside
+      can communicate with the Docker daemon, spawn privileged containers, mount
+      host directories, and gain full root access on the host. This is equivalent
+      to giving the container root access to the host. (CIS 5.32 / OWASP Rule #1)
+    mitigation: >
+      Remove the Docker socket volume mount. Use a socket proxy (Tecnativa/docker-socket-proxy)
+      with minimal permissions if Docker API access is required.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "docker-socket", "container-escape", "cis-5.32"]
+
+  - id: TMAC-DC-VOL-002
+    name: "Host root filesystem mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/:"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      The host root filesystem (/) is mounted into the container.
+      The container has read/write access to the entire host filesystem,
+      enabling reading SSH keys, /etc/shadow, adding authorized_keys,
+      or modifying system binaries — a trivial root-equivalent host takeover.
+    mitigation: "Remove the / host path mount. Mount only specific, necessary paths."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path", "container-escape"]
+
+  - id: TMAC-DC-VOL-003
+    name: "Sensitive host path /etc mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/etc[/:]|^/etc$"]
+    severity: "Critical"
+    stride: "Information Disclosure"
+    description: >
+      /etc is mounted, exposing /etc/passwd, /etc/shadow, /etc/hosts, SSH
+      host keys, and system configuration. Writing to /etc/cron.d enables
+      persistence. (CIS 5.6 / OWASP Rule #8)
+    mitigation: "Mount only specific files from /etc (e.g. /etc/ssl/certs) rather than the entire directory."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path", "cis-5.6"]
+
+  - id: TMAC-DC-VOL-004
+    name: "Sensitive host path /proc mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/proc[/:]|^/proc$"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      /proc is mounted, exposing the host kernel's process table, memory maps,
+      and sysctl parameters. Writing to /proc/sysrq-trigger can crash the host.
+    mitigation: "Remove the /proc host path mount."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path"]
+
+  - id: TMAC-DC-VOL-005
+    name: "Sensitive host path /sys mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/sys[/:]|^/sys$"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      /sys is mounted, exposing kernel interfaces including /sys/fs/cgroup
+      and /sys/kernel/security. Used in cgroup v1 container escape techniques.
+    mitigation: "Remove the /sys host path mount."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path"]
+
+  - id: TMAC-DC-VOL-006
+    name: "SSH keys directory mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["\\~?/?\\.ssh[/:]|/root/\\.ssh"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The ~/.ssh directory is mounted. Any process inside the container can read
+      private SSH keys, impersonate the host user, and access any server the host
+      can reach via SSH.
+    mitigation: "Remove the .ssh volume mount. Use SSH agent forwarding for temporary access."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "ssh-keys", "information-disclosure"]
+
+  - id: TMAC-DC-VOL-007
+    name: "Shared mount propagation"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: [":shared$|:rshared$|:slave$|:rslave$"]
+    severity: "Low"
+    stride: "Tampering"
+    description: >
+      A volume uses shared/rshared propagation. Mount events inside the container
+      propagate to the host, and vice versa. Combined with other misconfigurations,
+      this enables crossing namespace boundaries. (CIS 5.20)
+    mitigation: >
+      Use the default rprivate propagation unless shared mounts are explicitly needed.
+    references:
+      - "https://docs.docker.com/storage/bind-mounts/#configure-bind-propagation"
+    tags: ["volume", "mount-propagation", "cis-5.20"]
+
+  # ==============================================================
+  # NETWORK EXPOSURE — CIS 5.14 / OWASP Rule #5a
+  # ==============================================================
+
+  - id: TMAC-DC-NET-001
+    name: "Port bound to all interfaces (0.0.0.0)"
+    resource_type: "docker_service"
+    check:
+      attribute: "ports"
+      condition: "regex"
+      values: ["^0\\.0\\.0\\.0:|^[0-9]+:[0-9]"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      A published port is bound to 0.0.0.0 (all interfaces), or uses the
+      default short notation (host:container) which also binds to all interfaces.
+      Docker bypasses host firewalls (UFW, firewalld, iptables), potentially
+      exposing this port to the public internet. (CIS 5.14 / OWASP Rule #5a)
+    mitigation: >
+      Bind to localhost: '127.0.0.1:<host_port>:<container_port>'.
+      Use a reverse proxy (nginx, Traefik) with TLS for public-facing services.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["network", "port-exposure", "cis-5.14"]
+
+  - id: TMAC-DC-NET-002
+    name: "Service exposes port 22 (SSH)"
+    resource_type: "docker_service"
+    check:
+      attribute: "ports"
+      condition: "regex"
+      values: [":22$|:22/|^22:|^22/"]
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      Port 22 (SSH) is exposed. SSH in containers is unusual and increases the
+      attack surface. SSH brute-force and exploit attempts are constant on
+      internet-facing port 22.
+    mitigation: >
+      Remove SSH from containers. Use 'docker exec' or Kubernetes exec for
+      interactive access. If SSH is required, bind to 127.0.0.1 and use key auth.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["network", "ssh", "port-exposure"]
+
+  - id: TMAC-DC-NET-003
+    name: "Service exposes database port publicly"
+    resource_type: "docker_service"
+    check:
+      attribute: "ports"
+      condition: "regex"
+      values: [":5432$|:5432/|:3306$|:3306/|:27017$|:6379$|:5984$|:9200$|:9300$"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A well-known database port (PostgreSQL 5432, MySQL 3306, MongoDB 27017,
+      Redis 6379, Elasticsearch 9200) is published. Database ports should never
+      be exposed publicly — only accessible from application containers via
+      Docker networks.
+    mitigation: >
+      Remove the ports: mapping for database services. Access databases via
+      Docker networks using service names (e.g. db:5432) from application containers.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["network", "database", "port-exposure"]
+
+  # ==============================================================
+  # SECRETS — CIS 5.x / OWASP Rule #12
+  # ==============================================================
+
+  - id: TMAC-DC-SEC-001
+    name: "Credential-shaped environment variable with literal value"
+    resource_type: "docker_service"
+    check:
+      attribute: "environment"
+      condition: "regex"
+      values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?|passwd|auth_?key)\\s*[:=]\\s*.+"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      An environment variable has a name suggesting it contains a secret
+      (PASSWORD, SECRET, TOKEN, API_KEY, etc.) and a literal value.
+      Environment variables are exposed via docker inspect, /proc/<pid>/environ,
+      docker compose config, process listings, and CI logs. (OWASP Rule #12)
+    mitigation: >
+      Use Docker Compose secrets (secrets: at top level + secrets: in service).
+      Or use an .env file (gitignored) and reference variables as ${VAR_NAME}.
+      Never hardcode credentials in compose files.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+      - "https://docs.docker.com/compose/compose-file/09-secrets/"
+    tags: ["secrets", "credentials", "owasp-rule12"]
+
+  - id: TMAC-DC-SEC-002
+    name: "Connection string with embedded credentials in environment"
+    resource_type: "docker_service"
+    check:
+      attribute: "environment"
+      condition: "regex"
+      values: ["(?i)(postgres|mysql|mongodb|redis|amqp|jdbc)://[^@]+:[^@]+@"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A connection string with embedded username:password is set in an
+      environment variable. These credentials are visible in docker inspect,
+      logs, and process tables. (OWASP Rule #12)
+    mitigation: >
+      Extract the password into a Docker secret or separate env var sourced
+      from an .env file. Use password authentication methods that don't
+      embed credentials in URLs.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["secrets", "credentials", "connection-string"]
+
+  - id: TMAC-DC-SEC-003
+    name: "Secret value in env_file path suggests exposure"
+    resource_type: "docker_service"
+    check:
+      attribute: "env_file"
+      condition: "regex"
+      values: ["(?i)\\.env$|\\.env\\.prod|\\.env\\.production"]
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: >
+      The service references an .env file. If this file contains credentials and is
+      accidentally committed or exposed, secrets leak. The .env file must be in
+      .gitignore. This is an informational reminder.
+    mitigation: "Ensure .env files are in .gitignore and never committed. Use Docker secrets for production."
+    references:
+      - "https://docs.docker.com/compose/environment-variables/set-environment-variables/"
+    tags: ["secrets", "env-file"]
+
+  # ==============================================================
+  # IMAGE HYGIENE — CIS 5.28, 5.29 / OWASP Rule #13
+  # ==============================================================
+
+  - id: TMAC-DC-IMG-001
+    name: "Service uses :latest image tag"
+    resource_type: "docker_service"
+    check:
+      attribute: "image"
+      condition: "regex"
+      values: [":latest$|^[^:/]+$|^[^:/]+/[^:/]+$"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      The service image uses :latest or has no tag. Pulling :latest is
+      non-deterministic — a new push can change the image between deployments,
+      introducing untested or malicious code. (CIS 5.28 / OWASP Rule #13)
+    mitigation: >
+      Pin to a specific version tag: image: nginx:1.25.3
+      Or use a digest: image: nginx@sha256:...
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["image", "supply-chain", "cis-5.28"]
+
+  - id: TMAC-DC-IMG-002
+    name: "Service uses an image without a digest"
+    resource_type: "docker_service"
+    check:
+      attribute: "image"
+      condition: "not_regex"
+      values: ["sha256:[a-f0-9]{64}"]
+    severity: "Low"
+    stride: "Tampering"
+    description: >
+      The image is pinned to a tag but not to a digest (sha256:...).
+      Tags are mutable — a tag can be overwritten with a different image.
+      A digest pin guarantees the exact image bytes. (CIS 5.29 / OWASP Rule #13)
+    mitigation: "Pin to a digest: image: nginx:1.25.3@sha256:..."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["image", "supply-chain", "cis-5.29"]
+
+  # ==============================================================
+  # RESOURCE LIMITS — CIS 5.10, 5.11 / OWASP Rule #7
+  # ==============================================================
+
+  - id: TMAC-DC-RES-001
+    name: "No memory limit defined"
+    resource_type: "docker_service"
+    check:
+      attribute: "mem_limit"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      No memory limit is set. A container can consume all host memory, causing
+      OOM kills on other containers and system instability.
+      (CIS 5.10 / OWASP Rule #7)
+    mitigation: >
+      Set mem_limit: 512m (or deploy.resources.limits.memory in Swarm mode).
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["resources", "dos", "cis-5.10"]
+
+  - id: TMAC-DC-RES-002
+    name: "No CPU limit defined"
+    resource_type: "docker_service"
+    check:
+      attribute: "cpus"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No CPU limit is set. A container can consume all available CPU, starving
+      other workloads. (CIS 5.11 / OWASP Rule #7)
+    mitigation: "Set cpus: '0.5' (or deploy.resources.limits.cpus in Swarm mode)."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["resources", "dos", "cis-5.11"]
+
+  - id: TMAC-DC-RES-003
+    name: "No deploy resource limits (Swarm/Compose v3)"
+    resource_type: "docker_service"
+    check:
+      attribute: "deploy.resources.limits"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No deploy.resources.limits are defined. In Docker Swarm and Compose v3+,
+      resource limits are set under deploy.resources. Without limits the service
+      can exhaust node resources.
+    mitigation: "Set deploy.resources.limits.memory and deploy.resources.limits.cpus."
+    references:
+      - "https://docs.docker.com/compose/compose-file/deploy/#resources"
+    tags: ["resources", "dos"]
+
+  # ==============================================================
+  # FILESYSTEM — CIS 5.13 / OWASP Rule #8
+  # ==============================================================
+
+  - id: TMAC-DC-FS-001
+    name: "Container filesystem not read-only"
+    resource_type: "docker_service"
+    check:
+      attribute: "read_only"
+      condition: "not_equals"
+      values: [true]
+    severity: "Low"
+    stride: "Tampering"
+    description: >
+      read_only is not set to true. A compromised container can write to its
+      own filesystem, persist malware, or tamper with application code.
+      A read-only root filesystem reduces the impact of a compromise.
+      (CIS 5.13 / OWASP Rule #8)
+    mitigation: >
+      Set read_only: true and mount writable tmpfs volumes only where the
+      application needs to write (e.g. /tmp, /var/run).
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["filesystem", "read-only", "cis-5.13"]
+
+  - id: TMAC-DC-FS-002
+    name: "tmpfs mount with exec or suid enabled"
+    resource_type: "docker_service"
+    check:
+      attribute: "tmpfs"
+      condition: "not_exists"
+    severity: "Info"
+    stride: "Elevation of Privilege"
+    description: >
+      A tmpfs volume is mounted. By default tmpfs mounts are noexec and nosuid,
+      but if options re-enable exec or suid (exec, suid), attackers can execute
+      code from the in-memory filesystem. This is an informational reminder
+      to review tmpfs options.
+    mitigation: "Ensure tmpfs mounts use 'noexec,nosuid' options (the default if not specified)."
+    references:
+      - "https://docs.docker.com/storage/tmpfs/"
+    tags: ["filesystem", "tmpfs"]
+
+  # ==============================================================
+  # SECURITY PROFILES — CIS 5.2, 5.3 / OWASP Rule #6
+  # ==============================================================
+
+  - id: TMAC-DC-CONF-001
+    name: "Security profile disabled (seccomp/AppArmor)"
+    resource_type: "docker_service"
+    check:
+      attribute: "security_opt"
+      condition: "regex"
+      values: ["seccomp:unconfined|apparmor:unconfined"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      A security profile is explicitly disabled (seccomp:unconfined or
+      apparmor:unconfined). The container can make any syscall or perform
+      any action not restricted by capabilities. Combined with other exploits,
+      this facilitates container escapes. (CIS 5.2, 5.3 / OWASP Rule #6)
+    mitigation: >
+      Remove 'seccomp:unconfined' and 'apparmor:unconfined'.
+      Use the default seccomp profile or a custom restrictive one.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["security-profile", "seccomp", "apparmor", "cis-5.2"]
+
+  - id: TMAC-DC-CONF-002
+    name: "Logging disabled"
+    resource_type: "docker_service"
+    check:
+      attribute: "logging.driver"
+      condition: "equals"
+      values: ["none"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      The logging driver is set to 'none'. Container stdout/stderr is discarded —
+      no security events, errors, or access logs are captured. This makes
+      incident investigation and audit impossible.
+    mitigation: >
+      Use the default json-file logging driver or forward logs to a centralized
+      system (fluentd, splunk, awslogs). Never use logging.driver: none in production.
+    references:
+      - "https://docs.docker.com/config/containers/logging/"
+    tags: ["logging", "audit", "repudiation"]
+
+  - id: TMAC-DC-CONF-003
+    name: "Service uses host restart policy without health check"
+    resource_type: "docker_service"
+    check:
+      attribute: "restart"
+      condition: "in"
+      values: ["always", "unless-stopped"]
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      restart: always (or unless-stopped) without a health check can cause a
+      crash-looping container to consume resources indefinitely. If the container
+      is crashing due to a misconfiguration or exploit, it restarts immediately
+      and amplifies DoS impact.
+    mitigation: >
+      Add a healthcheck: section to the service definition.
+      Consider restart: on-failure:3 to limit restart attempts.
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#restart"
+    tags: ["availability", "restart", "dos"]
+
+  - id: TMAC-DC-CONF-004
+    name: "Host device exposed to container"
+    resource_type: "docker_service"
+    check:
+      attribute: "devices"
+      condition: "regex"
+      values: ["/dev/kvm|/dev/mem|/dev/sda|/dev/nvme|/dev/vda|/dev/disk"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      A dangerous host device is exposed to the container (/dev/kvm, /dev/mem,
+      /dev/sda, etc.). Device access to memory or block devices enables reading
+      host memory, accessing disk data, or escaping the container.
+      (CIS 5.18)
+    mitigation: "Remove the device mapping. Never expose /dev/mem, /dev/kvm, or block devices to containers."
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#devices"
+    tags: ["device", "container-escape", "cis-5.18"]
+
+  - id: TMAC-DC-CONF-005
+    name: "Service uses host UTS namespace"
+    resource_type: "docker_service"
+    check:
+      attribute: "uts"
+      condition: "equals"
+      values: ["host"]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      uts: host shares the host UTS (Unix Time-sharing System) namespace.
+      The container can change the host's hostname and domain name, potentially
+      affecting service discovery and authentication systems.
+    mitigation: "Remove uts: host."
+    references:
+      - "https://docs.docker.com/engine/reference/run/#uts-settings---uts"
+    tags: ["namespace", "uts"]

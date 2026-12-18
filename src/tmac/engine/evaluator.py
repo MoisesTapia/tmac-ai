@@ -132,11 +132,18 @@ class Evaluator:
             if not actual_value or not expected_values:
                 return False
             pattern = re.compile(str(expected_values[0]))
+            # For a list of strings (e.g. volumes, ports, cap_add), apply any-semantics:
+            # the rule fires if ANY element in the list matches the pattern.
+            if isinstance(actual_value, list):
+                return any(isinstance(v, str) and bool(pattern.search(v)) for v in actual_value)
             return bool(pattern.search(str(actual_value)))
         if condition == "not_regex":
             # Like regex, an absent/empty value never matches (use not_exists for absence).
             if not actual_value or not expected_values:
                 return False
             pattern = re.compile(str(expected_values[0]))
+            # For a list of strings, fire if ANY element does NOT match the pattern.
+            if isinstance(actual_value, list):
+                return any(isinstance(v, str) and not pattern.search(v) for v in actual_value)
             return not pattern.search(str(actual_value))
         return False
