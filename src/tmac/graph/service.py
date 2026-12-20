@@ -1,16 +1,16 @@
-"""Service for generating architecture diagrams from Terraform code."""
+"""Service for generating architecture diagrams from any IaC format."""
 
 import logging
 from pathlib import Path
 from typing import List, Optional
 
-from tmac.graph.builder import GraphBuilder, ResourceGraph
+from tmac.graph.builder import EdgeExtractor, GraphBuilder, ResourceGraph, _extractor_for_format
 from tmac.graph.diagrams import render_graph
 from tmac.graph.filters import DEFAULT_NOISE_TYPES, filter_graph
 from tmac.graph.metadata import MetadataExtractor, ResourceMetadata
 from tmac.models.resource import ResourceModel
-from tmac.parsers.terraform import TerraformParser
-from tmac.scanner import _is_excluded
+from tmac.parsers.base import BaseParser
+from tmac.scanner import _is_excluded, discover_files
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +21,31 @@ class DiagramError(Exception):
 
 
 class DiagramService:
-    """Reads a Terraform repo, builds the graph and renders it."""
+    """Reads an IaC directory, builds the dependency graph and renders it.
+
+    Args:
+        parser:        Parser to use for file discovery and parsing.
+                       Defaults to ``TerraformParser`` for backward compatibility.
+        iac_format:    IaC format name used to select the edge extractor
+                       (terraform, cfn, k8s, bicep, compose).
+                       Defaults to "terraform".
+        edge_extractor: Override the edge extractor directly. When provided,
+                        ``iac_format`` is ignored for edge extraction.
+    """
+
+    def __init__(
+        self,
+        parser: Optional[BaseParser] = None,
+        iac_format: str = "terraform",
+        edge_extractor: Optional[EdgeExtractor] = None,
+    ) -> None:
+        if parser is None:
+            from tmac.parsers.terraform import TerraformParser
+            self._parser = TerraformParser()
+        else:
+            self._parser = parser
+        self._iac_format = iac_format
+        self._edge_extractor_override = edge_extractor
 
     def parse_resources(
         self,
@@ -33,13 +57,17 @@ class DiagramService:
             raise DiagramError(f"Directory not accessible: {directory}")
 
         exclude_patterns = exclude_patterns or []
-        tf_files = [f for f in scan_path.rglob("*.tf") if not _is_excluded(f, exclude_patterns)]
-        logger.debug("Discovered %d .tf files in %s", len(tf_files), directory)
 
-        parser = TerraformParser()
+        # Use the parser-aware file discovery (same logic as Scanner)
+        files = discover_files(scan_path, self._parser, exclude_patterns)
+        logger.debug(
+            "Discovered %d files for format '%s' in %s",
+            len(files), self._iac_format, directory,
+        )
+
         all_resources: List[ResourceModel] = []
-        for tf_file in tf_files:
-            all_resources.extend(parser.parse(str(tf_file)))
+        for f in files:
+            all_resources.extend(self._parser.parse(str(f)))
         return all_resources
 
     def build_graph(
@@ -50,7 +78,14 @@ class DiagramService:
         exclude_types: Optional[List[str]] = None,
     ) -> ResourceGraph:
         all_resources = self.parse_resources(directory, exclude_patterns)
-        graph = GraphBuilder().build(all_resources)
+
+        # Choose the edge extractor: explicit override > format-based > default
+        if self._edge_extractor_override is not None:
+            extractor: EdgeExtractor = self._edge_extractor_override
+        else:
+            extractor = _extractor_for_format(self._iac_format, all_resources)
+
+        graph = GraphBuilder().build(all_resources, edge_extractor=extractor)
         logger.debug("Built graph: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
 
         types_to_hide: set = set(exclude_types or [])

@@ -400,8 +400,9 @@ def plan(
 
 
 @cli.command()
-@click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="Terraform directory to analyze.")
-@click.option("--format", "-f", "diagram_format", type=click.Choice(["mermaid", "dot", "drawio", "png", "svg", "pdf"]), default="mermaid", help="Diagram format.")
+@click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="IaC directory to analyze.")
+@click.option("--iac-format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose"]), default="terraform", help="IaC format to diagram (default: terraform).")
+@click.option("--format", "-f", "diagram_format", type=click.Choice(["mermaid", "dot", "drawio", "png", "svg", "pdf"]), default="mermaid", help="Diagram output format.")
 @click.option("--output", "-o", type=click.Path(), help="Output file path.")
 @click.option("--metadata", "metadata_flag", is_flag=True, help="Also generate a document with the configuration of each resource.")
 @click.option("--metadata-format", type=click.Choice(["md", "json"]), default="md", help="Metadata document format.")
@@ -413,6 +414,7 @@ def plan(
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
 def diagram(
     directory: str,
+    iac_format: str,
     diagram_format: str,
     output: str,
     metadata_flag: bool,
@@ -424,14 +426,36 @@ def diagram(
     quiet: bool,
     verbose: bool,
 ) -> None:
-    """Generate an architecture diagram from the Terraform dependency graph."""
+    """Generate an architecture diagram from the IaC dependency graph.
+
+    Supports Terraform (default), CloudFormation, Kubernetes, Azure Bicep,
+    and Docker Compose. Use --iac-format to select the format.
+    """
     if verbose:
         logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
 
     ext = {"mermaid": "mmd", "dot": "dot", "drawio": "drawio", "png": "png", "svg": "svg", "pdf": "pdf"}[diagram_format]
     out_file = output or f"tmac-diagram.{ext}"
     exclude_patterns = list(exclude)
-    service = DiagramService()
+
+    # Build the right parser for the requested format
+    from tmac.parsers.terraform import TerraformParser as _TFP
+    if iac_format == "cfn":
+        from tmac.parsers.cloudformation import CloudFormationParser
+        parser_instance = CloudFormationParser()
+    elif iac_format == "k8s":
+        from tmac.parsers.kubernetes import KubernetesParser
+        parser_instance = KubernetesParser()
+    elif iac_format == "bicep":
+        from tmac.parsers.bicep import BicepParser
+        parser_instance = BicepParser()
+    elif iac_format == "compose":
+        from tmac.parsers.compose import DockerComposeParser
+        parser_instance = DockerComposeParser()
+    else:
+        parser_instance = _TFP()
+
+    service = DiagramService(parser=parser_instance, iac_format=iac_format)
 
     try:
         graph = service.build_graph(
