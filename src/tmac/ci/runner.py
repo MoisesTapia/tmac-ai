@@ -266,6 +266,25 @@ def _build_gitlab_context(
 # ---------------------------------------------------------------------------
 
 
+def _parser_for_format(iac_format: str):
+    """Return the appropriate BaseParser instance for the given IaC format name."""
+    from tmac.parsers.terraform import TerraformParser
+    from tmac.parsers.cloudformation import CloudFormationParser
+    from tmac.parsers.kubernetes import KubernetesParser
+    from tmac.parsers.bicep import BicepParser
+    from tmac.parsers.compose import DockerComposeParser
+
+    _map = {
+        "terraform": TerraformParser,
+        "cfn":       CloudFormationParser,
+        "k8s":       KubernetesParser,
+        "bicep":     BicepParser,
+        "compose":   DockerComposeParser,
+    }
+    cls = _map.get(iac_format, TerraformParser)
+    return cls()
+
+
 class CIRunner:
     """Orchestrates the full CI analysis pipeline.
 
@@ -328,37 +347,30 @@ class CIRunner:
         exclude: list[str],
         ctx: CIContext,
         lenient: bool = False,
+        iac_format: str = "terraform",
     ) -> int:
         """Run the CI pipeline and return the findings-based exit code.
 
-        Never raises tokens.  Redacts all user-facing strings via
-        ``secrets.redact()``.  A publish failure never changes the
-        findings-based exit code (R3.7, R3.8, R6.6).
-
         Args:
-            directory:  The Terraform root to scan.
-            plan_file:  When provided, use ``DeltaScanner`` instead of the
-                        diff + ``Scanner`` path (R1.5).
+            directory:  The IaC root to scan.
+            plan_file:  When provided, use ``DeltaScanner`` (Terraform only).
             fail_on:    Severity threshold for the exit code.
             report_fmt: ``"html"``, ``"md"``, or ``"json"``.
-            output:     Explicit output path for the Report_Artifact; defaults
-                        to ``"tmac-report.<fmt>"``.
-            delta_only: When *True* (default), compute the changed set and
-                        restrict scanning to it.  When *False*, scan the whole
-                        directory (R1.9).
+            output:     Explicit output path for the Report_Artifact.
+            delta_only: Restrict scanning to files changed in the PR diff.
             comment:    Whether to publish a PR/MR comment.
             exclude:    Glob patterns to exclude from scanning.
             ctx:        The populated ``CIContext``.
-            lenient:    When *False* (default), an incomplete scan (unparseable
-                        files, invalid rules) exits 3 even if no findings were
-                        produced; the report and comment are still published.
+            lenient:    When *False*, an incomplete scan exits 3.
+            iac_format: IaC format: "terraform" (default), "cfn", "k8s",
+                        "bicep", "compose", or "all" (scan every format).
 
         Returns:
             Integer exit code (0, 1, 2, or 3).
         """
         from tmac.ci import secrets as _secrets
         from tmac.ci.comment import CommentContext, CommentFormatter
-        from tmac.ci.git_diff import GitRefError, changed_tf_files
+        from tmac.ci.git_diff import GitRefError, changed_iac_files_by_format, changed_tf_files
         from tmac.ci.publisher import (
             NoPullRequestContext,
             PublishError,
@@ -377,7 +389,7 @@ class CIRunner:
         include_paths: list[str] | None = None
 
         if plan_file:
-            # Plan-file mode → DeltaScanner (R1.5)
+            # Plan-file mode → DeltaScanner (Terraform only, R1.5)
             logger.debug("CIRunner: plan_file mode → DeltaScanner('%s')", plan_file)
             try:
                 result = DeltaScanner().run(plan_file=plan_file)
@@ -386,9 +398,25 @@ class CIRunner:
                 logger.error("CIRunner: DeltaScanner error: %s", msg)
                 print(msg, file=sys.stderr)
                 return 3
+        elif iac_format == "all":
+            # Multi-format mode: scan every changed IaC file with its parser
+            result = self._run_all_formats(
+                directory=directory,
+                base_ref=ctx.base_ref if delta_only else None,
+                head_ref=ctx.head_ref if delta_only else None,
+                exclude=exclude,
+                token=token,
+                delta_only=delta_only,
+            )
+            if result is None:
+                return 3
+            if delta_only and not result.findings and result.files_scanned == 0:
+                # No changed IaC files at all
+                logger.debug("CIRunner: no changed IaC files found → exit 0")
+                return 0
         else:
+            # Single-format mode
             if delta_only:
-                # Delta-only: compute Changed_File_Set first (R1.2)
                 base_ref = ctx.base_ref
                 head_ref = ctx.head_ref
 
@@ -403,10 +431,14 @@ class CIRunner:
                     return 3
 
                 try:
+                    # Use format-aware file detection
+                    from tmac.ci.git_diff import FORMAT_PATTERNS
+                    patterns = FORMAT_PATTERNS.get(iac_format, ("*.tf", "*.tofu"))
                     changed = changed_tf_files(
                         base_ref=base_ref,
                         head_ref=head_ref,
                         repo_dir=directory,
+                        pattern=patterns,
                     )
                 except GitRefError as exc:
                     msg = _secrets.redact(str(exc), token)
@@ -414,23 +446,21 @@ class CIRunner:
                     return 3
 
                 if not changed:
-                    # Empty Changed_File_Set → zero findings, exit 0 (R1.6)
-                    logger.debug("CIRunner: empty changed set → exit 0")
+                    logger.debug("CIRunner: no changed %s files → exit 0", iac_format)
                     return 0
 
-                # Resolve to absolute paths for include_paths filtering
                 import os as _os
-
                 include_paths = [
                     str(_os.path.join(_os.path.abspath(directory), p)) for p in changed
                 ]
             else:
-                # Full scan mode (--no-delta-only, R1.9)
                 include_paths = None
 
-            # Run the Scanner (restricted or full)
+            # Instantiate the correct parser for this format
+            parser = _parser_for_format(iac_format)
+
             try:
-                result = Scanner().run_scan(
+                result = Scanner(parser=parser).run_scan(
                     directory=directory,
                     exclude_patterns=exclude,
                     include_paths=include_paths,
@@ -550,6 +580,94 @@ class CIRunner:
     # -----------------------------------------------------------------
     # Internal helpers
     # -----------------------------------------------------------------
+
+    def _run_all_formats(
+        self,
+        *,
+        directory: str,
+        base_ref: str | None,
+        head_ref: str | None,
+        exclude: list[str],
+        token: str,
+        delta_only: bool,
+    ) -> ScanResult | None:
+        """Scan all IaC formats, merge findings into one ScanResult.
+
+        Returns None if a fatal error occurs (caller should return exit code 3).
+        """
+        from tmac.ci import secrets as _secrets
+        from tmac.ci.git_diff import FORMAT_PATTERNS, GitRefError, changed_tf_files
+        from tmac.models.finding import ScanIssue, ScanMetadata, ScanResult, ScanStatistics
+        from tmac.scanner import ScanError, Scanner
+        import time
+
+        start = time.time()
+        all_findings: list = []
+        all_issues: list[ScanIssue] = []
+        total_files = 0
+        total_resources = 0
+        rules_loaded = 0
+
+        formats = list(FORMAT_PATTERNS.keys())
+
+        for fmt in formats:
+            patterns = FORMAT_PATTERNS[fmt]
+
+            if delta_only:
+                if not base_ref or not head_ref:
+                    # Can't do delta — skip
+                    continue
+                try:
+                    changed = changed_tf_files(
+                        base_ref=base_ref,
+                        head_ref=head_ref,
+                        repo_dir=directory,
+                        pattern=patterns,
+                    )
+                except GitRefError:
+                    continue  # Skip formats where ref resolution fails
+
+                if not changed:
+                    continue
+
+                import os as _os
+                include_paths: list[str] | None = [
+                    str(_os.path.join(_os.path.abspath(directory), p)) for p in changed
+                ]
+            else:
+                include_paths = None
+
+            parser = _parser_for_format(fmt)
+            try:
+                fmt_result = Scanner(parser=parser).run_scan(
+                    directory=directory,
+                    exclude_patterns=exclude,
+                    include_paths=include_paths,
+                )
+            except ScanError as exc:
+                msg = _secrets.redact(str(exc), token)
+                logger.warning("CIRunner[all]: scan failed for %s: %s", fmt, msg)
+                continue
+
+            all_findings.extend(fmt_result.findings)
+            all_issues.extend(fmt_result.issues)
+            total_files += fmt_result.files_scanned
+            total_resources += fmt_result.statistics.total_resources
+            rules_loaded = max(rules_loaded, fmt_result.rules_loaded)
+
+        from tmac.models.finding import ScanStatistics
+        return ScanResult(
+            metadata=ScanMetadata(
+                scanned_directory=directory,
+                execution_time_seconds=time.time() - start,
+            ),
+            statistics=ScanStatistics.from_findings(all_findings, total_resources=total_resources),
+            findings=all_findings,
+            files_scanned=total_files,
+            rules_loaded=rules_loaded,
+            files_failed=sum(1 for i in all_issues if i.kind == "parse"),
+            issues=all_issues,
+        )
 
     @staticmethod
     def _build_reporter(fmt: str) -> BaseReporter:

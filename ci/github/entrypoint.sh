@@ -148,33 +148,23 @@ if [ "${delta_only_lower}" = "true" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 7. Invoke the appropriate tmac command and propagate exit code
+# 7. Invoke tmac ci with --format for all IaC types (full delta + comment)
 # ---------------------------------------------------------------------------
 
 set +e
 
-if [ "${TMAC_CMD}" = "ci" ]; then
-  # Full Terraform CI flow: delta diff + PR comment
-  # shellcheck disable=SC2086
-  tmac ci \
-    --dir "${INPUT_DIR}" \
-    --fail-on "${fail_on_lower}" \
-    --report "${REPORT_FMT}" \
-    --output "${OUTPUT_PATH}" \
-    ${DELTA_FLAG} \
-    ${COMMENT_FLAG} \
-    ${BASE_REF_FLAG} \
-    ${HEAD_REF_FLAG} \
-    --platform github
-else
-  # Simple scan for other IaC formats (CFN, K8s, Bicep, Compose)
-  # shellcheck disable=SC2086
-  tmac "${TMAC_CMD}" \
-    --dir "${INPUT_DIR}" \
-    --fail-on "${fail_on_lower}" \
-    --report "${REPORT_FMT}" \
-    --output "${OUTPUT_PATH}"
-fi
+# shellcheck disable=SC2086
+tmac ci \
+  --format "${format_lower}" \
+  --dir "${INPUT_DIR}" \
+  --fail-on "${fail_on_lower}" \
+  --report "${REPORT_FMT}" \
+  --output "${OUTPUT_PATH}" \
+  ${DELTA_FLAG} \
+  ${COMMENT_FLAG} \
+  ${BASE_REF_FLAG} \
+  ${HEAD_REF_FLAG} \
+  --platform github
 
 TMAC_EXIT=$?
 

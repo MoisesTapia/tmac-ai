@@ -26,12 +26,12 @@ inputs:
 
   format:
     description: >
-      IaC format to scan. One of: terraform (default), cfn, k8s, bicep, compose.
-      Use 'terraform' for Terraform + OpenTofu files; 'cfn' for CloudFormation
-      YAML/JSON; 'k8s' for Kubernetes manifests; 'bicep' for Azure Bicep/ARM;
-      'compose' for Docker Compose.
+      IaC format to scan. One of: terraform, cfn, k8s, bicep, compose, all (default).
+      Use 'all' (recommended) to automatically scan every changed IaC format in the PR
+      diff — Terraform, CloudFormation, Kubernetes, Azure Bicep, Docker Compose all get
+      full delta analysis and a unified PR comment.
     required: false
-    default: 'terraform'
+    default: 'all'
 
   fail-on:
     description: >

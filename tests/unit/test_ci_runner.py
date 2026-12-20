@@ -366,3 +366,113 @@ def test_ci_help_no_token_option():
     assert "--fail-on" in result.output, (
         "Expected --fail-on in help output"
     )
+
+
+# ---------------------------------------------------------------------------
+# Multi-format support
+# ---------------------------------------------------------------------------
+
+class TestMultiFormatCIRunner:
+    """Tests for iac_format parameter in CIRunner.run()."""
+
+    def _run_format(self, tmp_path, fmt: str):
+        """Helper: run CIRunner with --no-delta-only on a temp dir."""
+        from unittest.mock import MagicMock, patch
+        from tmac.ci.runner import CIRunner, ci_context_from_env
+        from tmac.models.finding import ScanResult, ScanStatistics, ScanMetadata
+
+        empty_result = ScanResult(
+            metadata=ScanMetadata(scanned_directory=str(tmp_path)),
+            statistics=ScanStatistics(),
+            findings=[],
+            files_scanned=0,
+            rules_loaded=0,
+        )
+
+        ctx = ci_context_from_env()
+        runner = CIRunner()
+        captured_parsers = []
+
+        original_scanner_cls = None
+
+        def patched_scanner_cls(parser=None):
+            captured_parsers.append(parser)
+            mock = MagicMock()
+            mock.run_scan.return_value = empty_result
+            return mock
+
+        # Patch at both import paths used by runner.run() and _run_all_formats
+        with patch("tmac.scanner.Scanner", side_effect=patched_scanner_cls):
+            exit_code = runner.run(
+                directory=str(tmp_path),
+                plan_file=None,
+                fail_on="high",
+                report_fmt="md",
+                output=str(tmp_path / "report.md"),
+                delta_only=False,
+                comment=False,
+                exclude=[],
+                ctx=ctx,
+                iac_format=fmt,
+            )
+        return exit_code, captured_parsers
+
+    def test_terraform_format_exit_0_and_uses_terraform_parser(self, tmp_path):
+        from tmac.parsers.terraform import TerraformParser
+        exit_code, parsers = self._run_format(tmp_path, "terraform")
+        assert exit_code == 0
+        assert len(parsers) == 1
+        assert isinstance(parsers[0], TerraformParser)
+
+    def test_cfn_format_uses_cloudformation_parser(self, tmp_path):
+        from tmac.parsers.cloudformation import CloudFormationParser
+        exit_code, parsers = self._run_format(tmp_path, "cfn")
+        assert exit_code == 0
+        assert isinstance(parsers[0], CloudFormationParser)
+
+    def test_k8s_format_uses_kubernetes_parser(self, tmp_path):
+        from tmac.parsers.kubernetes import KubernetesParser
+        exit_code, parsers = self._run_format(tmp_path, "k8s")
+        assert exit_code == 0
+        assert isinstance(parsers[0], KubernetesParser)
+
+    def test_bicep_format_uses_bicep_parser(self, tmp_path):
+        from tmac.parsers.bicep import BicepParser
+        exit_code, parsers = self._run_format(tmp_path, "bicep")
+        assert exit_code == 0
+        assert isinstance(parsers[0], BicepParser)
+
+    def test_compose_format_uses_compose_parser(self, tmp_path):
+        from tmac.parsers.compose import DockerComposeParser
+        exit_code, parsers = self._run_format(tmp_path, "compose")
+        assert exit_code == 0
+        assert isinstance(parsers[0], DockerComposeParser)
+
+    def test_all_format_scans_all_five_parsers(self, tmp_path):
+        """'all' mode calls Scanner once per format = 5 times."""
+        exit_code, parsers = self._run_format(tmp_path, "all")
+        assert exit_code == 0
+        assert len(parsers) == 5
+        parser_types = {type(p).__name__ for p in parsers}
+        assert parser_types == {
+            "TerraformParser", "CloudFormationParser",
+            "KubernetesParser", "BicepParser", "DockerComposeParser",
+        }
+
+
+class TestFormatPatterns:
+    def test_all_formats_have_patterns(self):
+        from tmac.ci.git_diff import FORMAT_PATTERNS
+        expected = {"terraform", "cfn", "k8s", "bicep", "compose"}
+        assert set(FORMAT_PATTERNS.keys()) == expected
+
+    def test_terraform_patterns(self):
+        from tmac.ci.git_diff import FORMAT_PATTERNS
+        assert "*.tf" in FORMAT_PATTERNS["terraform"]
+        assert "*.tofu" in FORMAT_PATTERNS["terraform"]
+
+    def test_compose_patterns_cover_canonical_names(self):
+        from tmac.ci.git_diff import FORMAT_PATTERNS
+        patterns = FORMAT_PATTERNS["compose"]
+        assert "docker-compose.yml" in patterns
+        assert "compose.yaml" in patterns

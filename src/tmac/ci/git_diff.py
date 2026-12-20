@@ -12,6 +12,33 @@ from collections.abc import Sequence
 from os import fspath
 from pathlib import Path
 
+# ---------------------------------------------------------------------------
+# Format → file patterns used for delta detection
+# ---------------------------------------------------------------------------
+
+#: Maps IaC format names to the file-extension globs the CI diff should track.
+#: Used by ``changed_tf_files`` and ``changed_iac_files_by_format``.
+FORMAT_PATTERNS: dict[str, tuple[str, ...]] = {
+    "terraform": ("*.tf", "*.tofu"),
+    "cfn":       ("*.yaml", "*.yml", "*.json", "*.template"),
+    "k8s":       ("*.yaml", "*.yml"),
+    "bicep":     ("*.bicep", "*.json", "*.jsonc", "*.template"),
+    "compose":   (
+        "docker-compose.yml", "docker-compose.yaml",
+        "compose.yml", "compose.yaml",
+    ),
+}
+
+#: Superset of all individual format patterns — used by ``format="all"``.
+_ALL_PATTERNS: tuple[str, ...] = (
+    "*.tf", "*.tofu",
+    "*.yaml", "*.yml",
+    "*.json", "*.jsonc", "*.template",
+    "*.bicep",
+    "docker-compose.yml", "docker-compose.yaml",
+    "compose.yml", "compose.yaml",
+)
+
 
 class GitRefError(Exception):
     """Raised when a git ref is missing or cannot be resolved.
@@ -125,3 +152,56 @@ def _validate_ref(ref_label: str, ref_value: str, repo_path: str) -> None:
     )
     if proc.returncode != 0:
         raise GitRefError(ref_label=ref_label, ref_value=ref_value)
+
+
+def changed_iac_files_by_format(
+    base_ref: str,
+    head_ref: str,
+    repo_dir: str = ".",
+    iac_format: str = "terraform",
+) -> dict[str, list[str]]:
+    """Return changed IaC files grouped by format for a git range.
+
+    For single formats (terraform / cfn / k8s / bicep / compose), returns a
+    dict with one key.  For ``iac_format="all"``, each format gets its own
+    entry and files are routed based on basename matching — a file may appear
+    under multiple format keys if the patterns overlap (e.g. a ``.yaml`` file
+    matches both ``cfn`` and ``k8s``); the caller is responsible for routing
+    ambiguous files via ``parser.can_parse()``.
+
+    Returns:
+        ``{format_name: [relative_path, ...]}`` — only formats with ≥1 changed
+        file are included.  An empty dict means no IaC file changed.
+
+    Raises:
+        GitRefError: If either ref cannot be resolved.
+        subprocess.CalledProcessError: On unexpected git failures.
+    """
+    if iac_format == "all":
+        formats_to_check = list(FORMAT_PATTERNS.keys())
+    else:
+        formats_to_check = [iac_format]
+
+    # Collect all changed files matching any relevant pattern in one git call.
+    patterns = _ALL_PATTERNS if iac_format == "all" else FORMAT_PATTERNS.get(iac_format, ("*.tf",))
+    all_changed = changed_tf_files(
+        base_ref=base_ref,
+        head_ref=head_ref,
+        repo_dir=repo_dir,
+        pattern=patterns,
+    )
+
+    if not all_changed:
+        return {}
+
+    result: dict[str, list[str]] = {}
+    for fmt in formats_to_check:
+        fmt_patterns = FORMAT_PATTERNS.get(fmt, ())
+        matched = [
+            f for f in all_changed
+            if any(fnmatch.fnmatch(Path(f).name, p) for p in fmt_patterns)
+        ]
+        if matched:
+            result[fmt] = matched
+
+    return result

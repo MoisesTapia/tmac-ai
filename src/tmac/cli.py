@@ -475,16 +475,17 @@ def diagram(
 
 
 @cli.command()
-@click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="Terraform directory to scan.")
-@click.option("--plan-file", "-p", type=click.Path(), default=None, help="Path to tfplan.json (uses DeltaScanner).")
+@click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="Directory to scan.")
+@click.option("--plan-file", "-p", type=click.Path(), default=None, help="Path to tfplan.json or tofu show -json output (Terraform only).")
 @click.option("--base-ref", default=None, help="Base git ref for delta comparison.")
 @click.option("--head-ref", default=None, help="Head git ref for delta comparison.")
-@click.option("--delta-only/--no-delta-only", default=True, help="Restrict scan to changed .tf files (default: on).")
+@click.option("--delta-only/--no-delta-only", default=True, help="Restrict scan to changed IaC files (default: on).")
 @click.option("--comment/--no-comment", default=True, help="Publish a PR/MR comment (default: on).")
 @click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="high", help="Severity threshold for non-zero exit.")
 @click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), default="md", help="Report format.")
 @click.option("--output", "-o", type=click.Path(), default=None, help="Output file path for the report.")
 @click.option("--platform", type=click.Choice(["github", "gitlab"]), default=None, help="CI platform (auto-detected when not provided).")
+@click.option("--format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose", "all"]), default="terraform", help="IaC format to scan. Use 'all' to scan every format in the diff.")
 @click.option("--exclude", "-e", multiple=True, help="Glob patterns to exclude (repeatable).")
 @click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
@@ -500,19 +501,24 @@ def ci(
     report: str,
     output: str,
     platform: str,
+    iac_format: str,
     exclude: tuple,
     quiet: bool,
     no_color: bool,
     verbose: bool,
 ) -> None:
-    """Run a CI-native delta scan, write the report, and publish a PR/MR comment."""
+    """Run a CI-native delta scan, write the report, and publish a PR/MR comment.
+
+    Supports all IaC formats: terraform (default), cfn, k8s, bicep, compose, all.
+    Use --format all to scan every changed IaC file regardless of type.
+    """
     if verbose:
         logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
     if no_color:
         os.environ["NO_COLOR"] = "1"
 
-    # Validate refs when delta_only is active and no plan_file supplied (R1.7, R1.8)
-    if delta_only and not plan_file:
+    # Validate refs when delta_only is active and no plan_file supplied
+    if delta_only and not plan_file and iac_format != "all":
         if base_ref is None:
             click.echo("Error: --base-ref is required for delta-only mode", err=True)
             sys.exit(3)
@@ -522,7 +528,6 @@ def ci(
 
     from tmac.ci.runner import CIRunner, ci_context_from_env
 
-    # Build CIContext from env with explicit CLI overrides
     ctx = ci_context_from_env(
         platform=platform,
         base_ref=base_ref,
@@ -540,6 +545,7 @@ def ci(
         comment=comment,
         exclude=list(exclude),
         ctx=ctx,
+        iac_format=iac_format,
     )
     sys.exit(exit_code)
 
