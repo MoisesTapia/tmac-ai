@@ -21,7 +21,7 @@
 import * as vscode from 'vscode';
 import { ScanState, Finding } from './core/models';
 import { resolveTmacPath, TmacConfig } from './engine/tmacResolver';
-import { ScanEngine, ScanEngineResult } from './engine/scanEngine';
+import { ScanEngine, ScanEngineResult, isSupportedIacFile, detectFormatsForFile } from './engine/scanEngine';
 import { createDiagnosticsManager } from './ui/diagnosticsManager';
 import { StatusBarManagerImpl } from './ui/statusBarManager';
 import { createSidebarProvider } from './ui/sidebarProvider';
@@ -174,8 +174,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           : result.error.kind === 'parse_error'
             ? `SARIF parse error: ${result.error.parseError.message}`
             : result.error.kind === 'tmac_unavailable'
-              ? 'TMAC CLI is not available. Install it with: pip install tmac'
-              : 'No .tf files found in workspace.';
+              ? 'TMAC CLI is not available. Install it with: pip install tmac-stride'
+              : 'No supported IaC files found in workspace (*.tf, *.yaml, *.bicep, docker-compose.yml).';
 
       outputChannel.appendLine(`[TMAC] Scan error: ${errMsg}`);
       vscode.window.showErrorMessage(`TMAC: Scan failed — ${errMsg}`);
@@ -204,8 +204,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     statusBarManager.update('scanning');
     sidebarProvider.refresh(_lastFindings, 'scanning');
 
+    // Detect which IaC format(s) this file belongs to
+    const formats = detectFormatsForFile(fileUri.fsPath);
+    outputChannel.appendLine(`[TMAC] Triggered by ${vscode.workspace.asRelativePath(fileUri)} → formats: ${formats.join(', ')}`);
+
     try {
-      const result = await scanEngine.scan(folder);
+      const result = await scanEngine.scan(folder, formats.length > 0 ? formats : ['terraform']);
       onScanComplete(result);
     } catch (err) {
       _scanState = 'error';
@@ -223,11 +227,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const onSaveDisposable = vscode.workspace.onDidSaveTextDocument(
     (document: vscode.TextDocument) => {
-      if (!document.fileName.endsWith('.tf')) {
+      // Fire on any supported IaC file type
+      if (!isSupportedIacFile(document.fileName)) {
         return;
       }
 
-      // Requirement 2.9: respect tmac.scanOnSave
       const config = getConfig();
       if (!config.scanOnSave) {
         return;
@@ -239,8 +243,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
 
       const key = folder.uri.toString();
-
-      // Requirement 2.10: debounce using tmac.scanDelay
       const existing = _saveDebounceTimers.get(key);
       if (existing !== undefined) {
         clearTimeout(existing);
@@ -262,7 +264,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const onOpenDisposable = vscode.workspace.onDidOpenTextDocument(
     (document: vscode.TextDocument) => {
-      if (!document.fileName.endsWith('.tf')) {
+      if (!isSupportedIacFile(document.fileName)) {
         return;
       }
       void triggerScanForFile(document.uri);
@@ -277,7 +279,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const onDeleteDisposable = vscode.workspace.onDidDeleteFiles(
     (event: vscode.FileDeleteEvent) => {
       for (const fileUri of event.files) {
-        if (fileUri.fsPath.endsWith('.tf')) {
+        if (isSupportedIacFile(fileUri.fsPath)) {
           diagnosticsManager.clearFile(fileUri);
         }
       }

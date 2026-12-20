@@ -1,14 +1,80 @@
+# TMAC pre-commit hooks — one per IaC format.
+# Each hook is automatically skipped by pre-commit when no matching staged
+# files are present, so only the formats in your repo run.
+#
+# Usage in .pre-commit-config.yaml:
+#
+#   repos:
+#     - repo: https://github.com/MoisesTapia/tmac-ai
+#       rev: v1.6.0
+#       hooks:
+#         - id: tmac            # Terraform / OpenTofu
+#         - id: tmac-cfn        # CloudFormation
+#         - id: tmac-k8s        # Kubernetes
+#         - id: tmac-bicep      # Azure Bicep / ARM
+#         - id: tmac-compose    # Docker Compose
+#
+# All hooks block the commit on Critical findings by default.
+# Override with args: [--fail-on, high] to match your CI policy.
+
 - id: tmac
   name: TMAC – Terraform Threat Model Scan
   description: >
-    Runs `tmac scan` against staged Terraform files and blocks the commit when
-    any finding meets or exceeds the configured Fail_On_Threshold (R10.1, R10.2,
-    R10.5). The hook exits 0 when no finding reaches the threshold (R10.3) and is
-    automatically skipped by pre-commit when no staged `.tf` files are present
-    (R10.4). CLI exit 3 (execution error) is non-zero and therefore also blocks
-    the commit (R10.5).
+    Runs `tmac scan` against staged Terraform (.tf / .tofu) files and blocks
+    the commit when any finding meets or exceeds the configured threshold.
+    Automatically skipped when no staged .tf or .tofu files are present.
   entry: tmac scan
   language: python
-  files: \.tf$
+  files: \.(tf|tofu)$
+  pass_filenames: false
+  args: []
+
+- id: tmac-cfn
+  name: TMAC – CloudFormation Threat Model Scan
+  description: >
+    Runs `tmac cfn` against staged CloudFormation templates (YAML / JSON /
+    .template) and blocks the commit on threshold-matching findings.
+    Automatically skipped when no staged CFN files are present.
+  entry: tmac cfn
+  language: python
+  files: \.(ya?ml|json|template)$
+  pass_filenames: false
+  args: []
+
+- id: tmac-k8s
+  name: TMAC – Kubernetes Threat Model Scan
+  description: >
+    Runs `tmac k8s` against staged Kubernetes manifests (YAML) and blocks
+    the commit on threshold-matching findings.
+    Automatically skipped when no staged .yaml / .yml files are present.
+  entry: tmac k8s
+  language: python
+  files: \.ya?ml$
+  exclude: (docker-compose|compose)\.(ya?ml)$
+  pass_filenames: false
+  args: []
+
+- id: tmac-bicep
+  name: TMAC – Azure Bicep Threat Model Scan
+  description: >
+    Runs `tmac bicep` against staged Azure Bicep (.bicep) and ARM (.json)
+    files. Blocks the commit on threshold-matching findings.
+    Automatically skipped when no staged .bicep files are present.
+  entry: tmac bicep
+  language: python
+  files: \.bicep$
+  pass_filenames: false
+  args: []
+
+- id: tmac-compose
+  name: TMAC – Docker Compose Threat Model Scan
+  description: >
+    Runs `tmac compose` against staged Docker Compose files
+    (docker-compose.yml / compose.yaml / etc.) and blocks the commit on
+    threshold-matching findings. Automatically skipped when no Compose
+    files are staged.
+  entry: tmac compose
+  language: python
+  files: (docker-compose|compose)\.(ya?ml)$
   pass_filenames: false
   args: []

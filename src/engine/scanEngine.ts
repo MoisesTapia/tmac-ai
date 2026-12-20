@@ -1,10 +1,11 @@
 /**
- * ScanEngine — manages child-process lifecycle for `tmac scan`.
+ * ScanEngine — manages child-process lifecycle for `tmac scan` and all
+ * other IaC-format subcommands (cfn, k8s, bicep, compose).
  *
  * Responsibilities:
  * - Per-workspace debounce with `NodeJS.Timeout` refs.
  * - Single concurrent scan guard per workspace folder.
- * - Spawns `tmac scan --dir <path> --report json --quiet --fail-on <failOn>
+ * - Spawns `tmac <format> --dir <path> --report json --quiet --fail-on <failOn>
  *   [--exclude <pat>…]`.
  * - Buffers stdout/stderr; inspects exit code on `close`.
  * - Delegates SARIF parsing to `parseSarif()`.
@@ -18,8 +19,59 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parseSarif } from '../core/sarifParser';
-import { ScanResult, ParseError } from '../core/models';
+import { ScanResult, ParseError, Finding } from '../core/models';
 import { resolveTmacPath, TmacConfig } from './tmacResolver';
+
+// ---------------------------------------------------------------------------
+// IaC format support
+// ---------------------------------------------------------------------------
+
+/** Supported IaC format identifiers — map to tmac subcommands. */
+export type IacFormat = 'terraform' | 'cfn' | 'k8s' | 'bicep' | 'compose';
+
+/**
+ * File-extension → IaC format mappings used by the extension event listeners
+ * and the scan engine to pick the right tmac subcommand.
+ */
+export const IAC_FILE_PATTERNS: Array<{ pattern: RegExp; formats: IacFormat[] }> = [
+  // Terraform / OpenTofu
+  { pattern: /\.(tf|tofu)$/i, formats: ['terraform'] },
+  // Docker Compose (match before generic YAML)
+  { pattern: /^(docker-compose|compose)\.(ya?ml)$/i, formats: ['compose'] },
+  // Azure Bicep
+  { pattern: /\.bicep$/i, formats: ['bicep'] },
+  // Generic YAML/JSON → may be K8s or CloudFormation; run both parsers
+  { pattern: /\.(ya?ml|json|template)$/i, formats: ['k8s', 'cfn'] },
+];
+
+/** Map format → tmac subcommand name. */
+const FORMAT_CMD: Record<IacFormat, string> = {
+  terraform: 'scan',
+  cfn:       'cfn',
+  k8s:       'k8s',
+  bicep:     'bicep',
+  compose:   'compose',
+};
+
+/**
+ * Returns the IaC formats that should be scanned when a file with this
+ * basename is saved. Returns an empty array for unsupported files.
+ */
+export function detectFormatsForFile(fileName: string): IacFormat[] {
+  const basename = path.basename(fileName);
+  for (const entry of IAC_FILE_PATTERNS) {
+    // For the compose pattern we test the basename; for others we test the full name.
+    if (entry.pattern.test(basename)) {
+      return entry.formats;
+    }
+  }
+  return [];
+}
+
+/** Returns true if this file should trigger a TMAC scan. */
+export function isSupportedIacFile(fileName: string): boolean {
+  return detectFormatsForFile(fileName).length > 0;
+}
 
 // ---------------------------------------------------------------------------
 // Minimal structural interfaces (avoid hard VSCode API dependency at
@@ -54,7 +106,7 @@ export type ScanError =
   | { kind: 'tmac_unavailable' }
   | { kind: 'execution_error'; exitCode: number; stderr: string }
   | { kind: 'parse_error'; parseError: ParseError }
-  | { kind: 'no_tf_files' };
+  | { kind: 'no_iac_files' };
 
 // ---------------------------------------------------------------------------
 // Per-workspace state
@@ -87,32 +139,30 @@ export class ScanEngine {
   // -------------------------------------------------------------------------
 
   /**
-   * Initiates a scan of the given workspace folder.
+   * Initiates a scan of the given workspace folder for the specified IaC format(s).
+   * When ``formats`` is omitted or empty, all formats are attempted.
    *
-   * Concurrent scan requests for the *same* workspace folder are debounced:
-   * a new call resets the pending timer. If a scan is already actively
-   * running (i.e., the child process is live), the call returns immediately
-   * with the in-flight promise so callers are not blocked.
+   * Concurrent scan requests for the *same* workspace folder are debounced.
+   * If a scan is already actively running the call executes immediately
+   * (the concurrent guard is per-format for independent results).
    */
-  async scan(workspaceFolder: WorkspaceFolderLike): Promise<ScanEngineResult> {
+  async scan(
+    workspaceFolder: WorkspaceFolderLike,
+    formats: IacFormat[] = ['terraform'],
+  ): Promise<ScanEngineResult> {
     const key = workspaceFolder.uri.toString();
     const state = this.getOrCreateState(key);
 
-    // Clear any pending debounce timer — the new call supersedes it.
     if (state.debounceTimer !== undefined) {
       clearTimeout(state.debounceTimer);
       state.debounceTimer = undefined;
     }
 
-    // If a scan is already running, wait for it to finish by wrapping in a
-    // promise that polls; for simplicity we just execute immediately since
-    // the debounce guarantees serial execution in production usage.
-    // The `scanning` flag is the guard referenced in Requirements 2.4.
     if (state.scanning) {
-      return this.runScan(workspaceFolder);
+      return this.runScanMulti(workspaceFolder, formats);
     }
 
-    return this.runScan(workspaceFolder);
+    return this.runScanMulti(workspaceFolder, formats);
   }
 
   /**
@@ -154,14 +204,13 @@ export class ScanEngine {
    * Performs the actual scan: resolves the tmac binary, spawns the process,
    * buffers output, and returns a typed `ScanEngineResult`.
    */
-  private async runScan(workspaceFolder: WorkspaceFolderLike): Promise<ScanEngineResult> {
+  private async runScan(workspaceFolder: WorkspaceFolderLike, format: IacFormat = 'terraform'): Promise<ScanEngineResult> {
     const key = workspaceFolder.uri.toString();
     const state = this.getOrCreateState(key);
 
     state.scanning = true;
 
     try {
-      // Step 1: Resolve tmac binary
       const resolved = await resolveTmacPath(this.config);
       if (!resolved.ok) {
         return { ok: false, error: { kind: 'tmac_unavailable' } };
@@ -169,12 +218,11 @@ export class ScanEngine {
 
       const executablePath = resolved.path;
       const workspacePath = workspaceFolder.uri.fsPath;
+      const subcommand = FORMAT_CMD[format];
 
-      // Build argument list — use a temp file for JSON output because
-      // `tmac scan` writes the report to a file, not stdout.
-      const tmpFile = path.join(os.tmpdir(), `tmac-scan-${Date.now()}.json`);
+      const tmpFile = path.join(os.tmpdir(), `tmac-scan-${format}-${Date.now()}.json`);
       const args: string[] = [
-        'scan',
+        subcommand,
         '--dir', workspacePath,
         '--report', 'json',
         '--output', tmpFile,
@@ -184,77 +232,87 @@ export class ScanEngine {
       ];
 
       const cmdLine = [executablePath, ...args].join(' ');
-      this.outputChannel.appendLine(cmdLine);
+      this.outputChannel.appendLine(`[TMAC] ${cmdLine}`);
 
-      // Step 2: Spawn
       const startTime = Date.now();
-      const result = await this.spawnAndCollect(
-        executablePath,
-        args,
-        workspacePath,
-        state,
-      );
-
+      const result = await this.spawnAndCollect(executablePath, args, workspacePath, state);
       const elapsedMs = Date.now() - startTime;
 
-      // Step 3: Write stdout/stderr to output channel
-      if (result.stdout) {
-        this.outputChannel.appendLine(result.stdout);
-      }
-      if (result.stderr) {
-        this.outputChannel.appendLine(`[stderr] ${result.stderr}`);
-      }
-      this.outputChannel.appendLine(`Exit code: ${result.exitCode}, elapsed: ${elapsedMs}ms`);
+      if (result.stdout) { this.outputChannel.appendLine(result.stdout); }
+      if (result.stderr) { this.outputChannel.appendLine(`[stderr] ${result.stderr}`); }
+      this.outputChannel.appendLine(`[TMAC] ${format}: exit ${result.exitCode}, ${elapsedMs}ms`);
 
-      // Step 4: Inspect exit code
       const { exitCode, stderr } = result;
 
       if (exitCode === 3) {
         this.cleanupTmpFile(tmpFile);
-        return {
-          ok: false,
-          error: { kind: 'execution_error', exitCode: 3, stderr },
-        };
+        return { ok: false, error: { kind: 'execution_error', exitCode: 3, stderr } };
       }
 
-      // Step 5: Read SARIF from temp file
       let sarifJson: string;
       try {
         sarifJson = fs.readFileSync(tmpFile, 'utf8');
       } catch {
         this.cleanupTmpFile(tmpFile);
-        return {
-          ok: false,
-          error: { kind: 'execution_error', exitCode: exitCode ?? -1, stderr: `Could not read report file: ${tmpFile}` },
-        };
+        return { ok: false, error: { kind: 'execution_error', exitCode: exitCode ?? -1, stderr: `Could not read report file: ${tmpFile}` } };
       }
       this.cleanupTmpFile(tmpFile);
 
       if (!sarifJson.trim()) {
-        return {
-          ok: false,
-          error: { kind: 'execution_error', exitCode: exitCode ?? -1, stderr },
-        };
+        return { ok: false, error: { kind: 'execution_error', exitCode: exitCode ?? -1, stderr } };
       }
 
-      // Step 6: Parse SARIF
       const parseResult = parseSarif(sarifJson, workspacePath);
       if (!parseResult.ok) {
         return { ok: false, error: { kind: 'parse_error', parseError: parseResult.error } };
       }
 
-      // Step 7: Output channel summary (Requirement 10.6)
       const findingCount = parseResult.result.findings.length;
       if (findingCount >= 1) {
-        this.outputChannel.appendLine(`Parsed ${findingCount} findings from SARIF output`);
+        this.outputChannel.appendLine(`[TMAC] ${format}: ${findingCount} finding(s)`);
       }
-      // When 0 findings, omit the summary line per design spec.
 
       return { ok: true, result: parseResult.result };
     } finally {
       state.scanning = false;
       state.currentProc = undefined;
     }
+  }
+
+  /**
+   * Runs scans for multiple IaC formats and merges all findings into one result.
+   * Formats that produce no parseable output are silently skipped.
+   */
+  private async runScanMulti(
+    workspaceFolder: WorkspaceFolderLike,
+    formats: IacFormat[],
+  ): Promise<ScanEngineResult> {
+    const allFindings: Finding[] = [];
+    let lastError: ScanEngineResult | undefined;
+
+    for (const format of formats) {
+      const result = await this.runScan(workspaceFolder, format);
+      if (result.ok) {
+        allFindings.push(...result.result.findings);
+      } else {
+        // Keep the last error for reporting, but continue with other formats
+        lastError = result;
+      }
+    }
+
+    // If we got at least some findings (or zero findings from successful scans)
+    if (allFindings.length > 0 || lastError === undefined) {
+      // Merge all findings into one result
+      const mergedResult: ScanResult = {
+        findings: allFindings,
+        scannedAt: new Date(),
+        workspaceRoot: workspaceFolder.uri.fsPath,
+      };
+      return { ok: true, result: mergedResult };
+    }
+
+    // All formats failed — return the last error
+    return lastError!;
   }
 
   /** Silently removes a temp file, ignoring errors. */

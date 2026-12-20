@@ -357,14 +357,14 @@ describe('ScanEngine.scan()', () => {
     // stderr should be prefixed with [stderr]
     expect(calls.some((line) => line.includes('[stderr]') && line.includes(stderrContent))).toBe(true);
     // Exit code line
-    expect(calls.some((line) => line.includes('Exit code:'))).toBe(true);
+    expect(calls.some((line) => line.includes('exit'))).toBe(true);
   });
 
   // -------------------------------------------------------------------------
   // Additional: summary line written only when findings >= 1
   // -------------------------------------------------------------------------
 
-  it('writes "Parsed N findings from SARIF output" only when findings >= 1', async () => {
+  it('writes finding count to output channel only when findings >= 1', async () => {
     // Case 1: findings present
     ( mockReadFileSync as jest.Mock).mockReturnValueOnce(VALID_SARIF_ONE_FINDING);
     mockSpawn.mockReturnValueOnce(
@@ -377,7 +377,7 @@ describe('ScanEngine.scan()', () => {
     const calls1: string[] = outputChannel1.appendLine.mock.calls.map(
       (c: string[]) => c[0],
     );
-    expect(calls1.some((line) => line.includes('Parsed') && line.includes('findings from SARIF output'))).toBe(true);
+    expect(calls1.some((line) => line.includes('finding(s)'))).toBe(true);
 
     // Case 2: zero findings — summary line should NOT appear
     ( mockReadFileSync as jest.Mock).mockReturnValueOnce(VALID_SARIF_EMPTY);
@@ -391,7 +391,7 @@ describe('ScanEngine.scan()', () => {
     const calls2: string[] = outputChannel2.appendLine.mock.calls.map(
       (c: string[]) => c[0],
     );
-    expect(calls2.some((line) => line.includes('Parsed') && line.includes('findings from SARIF output'))).toBe(false);
+    expect(calls2.some((line) => line.includes('finding(s)'))).toBe(false);
   });
 
   // -------------------------------------------------------------------------
@@ -464,5 +464,71 @@ describe('ScanEngine.scan()', () => {
     const result = await scanPromise;
     // It may succeed or fail depending on stdout content — we just want no hang
     expect(result).toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests for multi-format helpers (detectFormatsForFile, isSupportedIacFile)
+// ---------------------------------------------------------------------------
+
+describe('detectFormatsForFile', () => {
+  const { detectFormatsForFile, isSupportedIacFile } = require('../../src/engine/scanEngine');
+
+  it('detects terraform for .tf files', () => {
+    expect(detectFormatsForFile('/infra/main.tf')).toEqual(['terraform']);
+  });
+
+  it('detects terraform for .tofu files', () => {
+    expect(detectFormatsForFile('/infra/main.tofu')).toEqual(['terraform']);
+  });
+
+  it('detects compose for docker-compose.yml', () => {
+    expect(detectFormatsForFile('/app/docker-compose.yml')).toEqual(['compose']);
+  });
+
+  it('detects compose for compose.yaml', () => {
+    expect(detectFormatsForFile('/app/compose.yaml')).toEqual(['compose']);
+  });
+
+  it('detects bicep for .bicep files', () => {
+    expect(detectFormatsForFile('/azure/main.bicep')).toEqual(['bicep']);
+  });
+
+  it('detects k8s and cfn for .yaml files', () => {
+    const formats = detectFormatsForFile('/k8s/deployment.yaml');
+    expect(formats).toContain('k8s');
+    expect(formats).toContain('cfn');
+  });
+
+  it('detects k8s and cfn for .yml files', () => {
+    const formats = detectFormatsForFile('/stacks/template.yml');
+    expect(formats).toContain('k8s');
+    expect(formats).toContain('cfn');
+  });
+
+  it('returns empty for unsupported files', () => {
+    expect(detectFormatsForFile('/src/main.py')).toEqual([]);
+    expect(detectFormatsForFile('/README.md')).toEqual([]);
+    expect(detectFormatsForFile('/Dockerfile')).toEqual([]);
+  });
+
+  it('isSupportedIacFile returns true for .tf', () => {
+    expect(isSupportedIacFile('main.tf')).toBe(true);
+  });
+
+  it('isSupportedIacFile returns true for .yaml', () => {
+    expect(isSupportedIacFile('deployment.yaml')).toBe(true);
+  });
+
+  it('isSupportedIacFile returns true for .bicep', () => {
+    expect(isSupportedIacFile('main.bicep')).toBe(true);
+  });
+
+  it('isSupportedIacFile returns false for .py', () => {
+    expect(isSupportedIacFile('app.py')).toBe(false);
+  });
+
+  it('isSupportedIacFile returns false for Dockerfile (no extension)', () => {
+    expect(isSupportedIacFile('Dockerfile')).toBe(false);
   });
 });

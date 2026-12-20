@@ -1,8 +1,8 @@
 {
   "name": "tmac-vscode-plugin",
   "displayName": "TMAC — Threat Modeling as Code",
-  "description": "Inline security threat analysis for Terraform files using the TMAC CLI.",
-  "version": "0.1.0",
+  "description": "Inline STRIDE security threat analysis for Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose using the TMAC CLI.",
+  "version": "0.2.0",
   "publisher": "tmac",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -16,12 +16,19 @@
   },
   "keywords": [
     "terraform",
+    "cloudformation",
+    "kubernetes",
+    "azure",
+    "bicep",
+    "docker",
+    "compose",
     "security",
     "threat-modeling",
     "sarif",
     "tmac",
     "devsecops",
-    "stride"
+    "stride",
+    "iac"
   ],
   "engines": {
     "vscode": "^1.80.0"
@@ -32,11 +39,22 @@
   ],
   "activationEvents": [
     "onLanguage:terraform",
+    "onLanguage:yaml",
+    "onLanguage:bicep",
+    "onLanguage:json",
     "onCommand:tmac.scanWorkspace",
     "onCommand:tmac.clearDiagnostics",
     "onCommand:tmac.showOutput",
     "onCommand:tmac.openSettings",
-    "workspaceContains:**/*.tf"
+    "workspaceContains:**/*.tf",
+    "workspaceContains:**/*.tofu",
+    "workspaceContains:**/*.yaml",
+    "workspaceContains:**/*.yml",
+    "workspaceContains:**/*.bicep",
+    "workspaceContains:**/docker-compose.yml",
+    "workspaceContains:**/docker-compose.yaml",
+    "workspaceContains:**/compose.yml",
+    "workspaceContains:**/compose.yaml"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -69,7 +87,7 @@
         "tmac.scanOnSave": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically scan the workspace when a .tf file is saved."
+          "description": "Automatically scan the workspace when a supported IaC file is saved (.tf, .yaml, .yml, .bicep, docker-compose.yml)."
         },
         "tmac.scanDelay": {
           "type": "number",
