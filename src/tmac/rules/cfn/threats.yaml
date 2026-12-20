@@ -866,3 +866,1208 @@ rules:
     references:
       - "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-cloudformation-stack.html"
     tags: ["cloudformation", "nested-stack", "integrity", "cfn"]
+
+  # ============================================================
+  # SECTION: ECS (AWS::ECS::TaskDefinition)
+  # ============================================================
+
+  - id: TMAC-CFN-ECS-001
+    name: "ECS task with privileged container"
+    resource_type: "AWS::ECS::TaskDefinition"
+    check:
+      attribute: "ContainerDefinitions.Privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      A container in the ECS task definition runs with Privileged: true.
+      This grants the container access to all Linux capabilities and host devices,
+      enabling a container escape to the underlying EC2 instance.
+    mitigation: "Remove Privileged: true from all container definitions."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html"
+    tags: ["ecs", "privilege", "container-escape"]
+
+  - id: TMAC-CFN-ECS-002
+    name: "ECS task container with read-write root filesystem"
+    resource_type: "AWS::ECS::TaskDefinition"
+    check:
+      attribute: "ContainerDefinitions.ReadonlyRootFilesystem"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      ReadonlyRootFilesystem is not set to true. A compromised container can write
+      to its own filesystem, persist malware, or tamper with application code.
+    mitigation: "Set ReadonlyRootFilesystem: true for all production containers."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html"
+    tags: ["ecs", "filesystem"]
+
+  - id: TMAC-CFN-ECS-003
+    name: "ECS task with no log configuration"
+    resource_type: "AWS::ECS::TaskDefinition"
+    check:
+      attribute: "ContainerDefinitions.LogConfiguration"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      No log configuration is specified. Container stdout/stderr is not captured,
+      making security incident investigation and audit impossible.
+    mitigation: "Configure LogConfiguration with awslogs, splunk, or another supported driver."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html"
+    tags: ["ecs", "logging", "repudiation"]
+
+  - id: TMAC-CFN-ECS-004
+    name: "ECS task container with environment variable secrets"
+    resource_type: "AWS::ECS::TaskDefinition"
+    check:
+      attribute: "ContainerDefinitions.Environment.Name"
+      condition: "regex"
+      values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A container definition has an environment variable with a name suggesting
+      it contains a secret. Plain environment variables are exposed in the ECS
+      DescribeTask API, CloudWatch Logs, and task metadata endpoint.
+    mitigation: "Use Secrets in the container definition (referencing Secrets Manager or SSM Parameter Store)."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html"
+    tags: ["ecs", "secrets", "information-disclosure"]
+
+  - id: TMAC-CFN-ECS-005
+    name: "ECS task running as root user"
+    resource_type: "AWS::ECS::TaskDefinition"
+    check:
+      attribute: "ContainerDefinitions.User"
+      condition: "in"
+      values: ["root", "0", "0:0"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      The container definition explicitly sets User: root or UID 0.
+      A container running as root has a higher blast radius in case of a compromise.
+    mitigation: "Set User to a non-root UID:GID (e.g. '1000:1000') in the container definition."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html"
+    tags: ["ecs", "user", "privilege-escalation"]
+
+  # ============================================================
+  # SECTION: EKS (AWS::EKS::Cluster)
+  # ============================================================
+
+  - id: TMAC-CFN-EKS-001
+    name: "EKS cluster endpoint publicly accessible"
+    resource_type: "AWS::EKS::Cluster"
+    check:
+      attribute: "ResourcesVpcConfig.EndpointPublicAccess"
+      condition: "not_equals"
+      values: [false]
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      The EKS API server endpoint is publicly accessible. The Kubernetes API
+      is reachable from the internet, expanding the attack surface for credential
+      theft and API abuse.
+    mitigation: >
+      Set ResourcesVpcConfig.EndpointPublicAccess: false and
+      EndpointPrivateAccess: true. Use VPN or AWS Direct Connect for cluster access.
+    references:
+      - "https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html"
+    tags: ["eks", "network", "api-server"]
+
+  - id: TMAC-CFN-EKS-002
+    name: "EKS cluster logging not enabled"
+    resource_type: "AWS::EKS::Cluster"
+    check:
+      attribute: "Logging.ClusterLogging"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Control plane logging is not configured. API server, audit, authenticator,
+      controller manager, and scheduler logs are not collected, making security
+      incident investigation impossible.
+    mitigation: "Enable all log types in Logging.ClusterLogging: Enabled."
+    references:
+      - "https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html"
+    tags: ["eks", "logging"]
+
+  - id: TMAC-CFN-EKS-003
+    name: "EKS cluster secrets not encrypted with KMS"
+    resource_type: "AWS::EKS::Cluster"
+    check:
+      attribute: "EncryptionConfig"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      No encryption configuration is defined. Kubernetes Secrets stored in etcd
+      are not encrypted with a customer-managed KMS key — they rely on
+      envelope encryption with AWS-managed keys only.
+    mitigation: "Configure EncryptionConfig with a KMS key ARN and resources: [secrets]."
+    references:
+      - "https://docs.aws.amazon.com/eks/latest/userguide/enable-kms.html"
+    tags: ["eks", "encryption", "secrets"]
+
+  # ============================================================
+  # SECTION: SNS (AWS::SNS::Topic)
+  # ============================================================
+
+  - id: TMAC-CFN-SNS-001
+    name: "SNS topic without KMS encryption"
+    resource_type: "AWS::SNS::Topic"
+    check:
+      attribute: "KmsMasterKeyId"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The SNS topic is not encrypted with a KMS key. Messages in transit within
+      the SNS infrastructure are not protected against an insider with AWS API access.
+    mitigation: "Set KmsMasterKeyId to a KMS key ARN or alias."
+    references:
+      - "https://docs.aws.amazon.com/sns/latest/dg/sns-server-side-encryption.html"
+    tags: ["sns", "encryption"]
+
+  - id: TMAC-CFN-SNS-002
+    name: "SNS topic allows public subscription"
+    resource_type: "AWS::SNS::Topic"
+    check:
+      attribute: "Subscription"
+      condition: "exists"
+    severity: "Info"
+    stride: "Information Disclosure"
+    description: >
+      This SNS topic has inline subscriptions. Verify that all subscribers
+      are authorized recipients and that the topic policy does not allow
+      cross-account or public subscriptions.
+    mitigation: "Review the topic policy and ensure no wildcard Principal allows unauthenticated subscriptions."
+    references:
+      - "https://docs.aws.amazon.com/sns/latest/dg/sns-access-policy-use-cases.html"
+    tags: ["sns", "subscription"]
+
+  # ============================================================
+  # SECTION: SQS (AWS::SQS::Queue)
+  # ============================================================
+
+  - id: TMAC-CFN-SQS-001
+    name: "SQS queue without KMS encryption"
+    resource_type: "AWS::SQS::Queue"
+    check:
+      attribute: "KmsMasterKeyId"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The SQS queue is not encrypted with a KMS key. Messages at rest are
+      protected only with AWS-managed SSE-SQS, not with customer-controlled keys.
+    mitigation: "Set KmsMasterKeyId to a KMS key ARN or use SqsManagedSseEnabled: true as a minimum."
+    references:
+      - "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-server-side-encryption.html"
+    tags: ["sqs", "encryption"]
+
+  - id: TMAC-CFN-SQS-002
+    name: "SQS queue without dead-letter queue configured"
+    resource_type: "AWS::SQS::Queue"
+    check:
+      attribute: "RedrivePolicy"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No dead-letter queue (DLQ) is configured. Messages that fail processing
+      repeatedly are lost, and processing failures are silent — making it
+      impossible to audit or replay failed messages.
+    mitigation: "Configure RedrivePolicy with a deadLetterTargetArn and maxReceiveCount."
+    references:
+      - "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html"
+    tags: ["sqs", "reliability", "repudiation"]
+
+  - id: TMAC-CFN-SQS-003
+    name: "SQS queue allows public access"
+    resource_type: "AWS::SQS::Queue"
+    check:
+      attribute: "QueueName"
+      condition: "exists"
+    severity: "Info"
+    stride: "Information Disclosure"
+    description: >
+      Review the queue policy to ensure no wildcard Principal (*) is allowed
+      to send or receive messages. Public SQS queues enable unauthorized
+      message injection or extraction.
+    mitigation: "Apply a resource-based policy that restricts access to specific AWS accounts and IAM principals."
+    references:
+      - "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-security-best-practices.html"
+    tags: ["sqs", "access-control"]
+
+  # ============================================================
+  # SECTION: Cognito (AWS::Cognito::UserPool)
+  # ============================================================
+
+  - id: TMAC-CFN-COG-001
+    name: "Cognito User Pool without MFA"
+    resource_type: "AWS::Cognito::UserPool"
+    check:
+      attribute: "MfaConfiguration"
+      condition: "in"
+      values: ["OFF", null]
+    severity: "High"
+    stride: "Spoofing"
+    description: >
+      MFA is disabled (MfaConfiguration: OFF or absent). Users can authenticate
+      with only a password, making the user pool vulnerable to credential stuffing
+      and brute-force attacks.
+    mitigation: "Set MfaConfiguration: OPTIONAL (user-managed) or ON (enforced). Configure SoftwareTokenMfaConfiguration or SmsConfiguration."
+    references:
+      - "https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-mfa.html"
+    tags: ["cognito", "mfa", "authentication"]
+
+  - id: TMAC-CFN-COG-002
+    name: "Cognito User Pool without password policy"
+    resource_type: "AWS::Cognito::UserPool"
+    check:
+      attribute: "Policies.PasswordPolicy.MinimumLength"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      No password policy is configured. Cognito defaults to a minimum length of 8
+      without requiring complexity. Weak password policies enable brute-force attacks.
+    mitigation: "Configure Policies.PasswordPolicy with at least MinimumLength: 12 and RequireUppercase, RequireNumbers, RequireSymbols: true."
+    references:
+      - "https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-policies.html"
+    tags: ["cognito", "password-policy", "authentication"]
+
+  - id: TMAC-CFN-COG-003
+    name: "Cognito User Pool without advanced security"
+    resource_type: "AWS::Cognito::UserPool"
+    check:
+      attribute: "UserPoolAddOns.AdvancedSecurityMode"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      Advanced Security Mode is not enabled. Without it, Cognito cannot detect
+      compromised credentials, impossible travel, or IP-based anomalies.
+    mitigation: "Set UserPoolAddOns.AdvancedSecurityMode: ENFORCED (or AUDIT to start)."
+    references:
+      - "https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-settings-advanced-security.html"
+    tags: ["cognito", "advanced-security"]
+
+  - id: TMAC-CFN-COG-004
+    name: "Cognito User Pool allows self-registration"
+    resource_type: "AWS::Cognito::UserPool"
+    check:
+      attribute: "AdminCreateUserConfig.AllowAdminCreateUserOnly"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      AllowAdminCreateUserOnly is false (default). Anyone can self-register
+      in this user pool without admin approval, creating accounts for unauthorized users.
+    mitigation: "Set AdminCreateUserConfig.AllowAdminCreateUserOnly: true for internal applications."
+    references:
+      - "https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-policies.html"
+    tags: ["cognito", "self-registration"]
+
+  # ============================================================
+  # SECTION: OpenSearch/ElasticSearch (AWS::OpenSearchService::Domain)
+  # ============================================================
+
+  - id: TMAC-CFN-ES-001
+    name: "OpenSearch domain without encryption at rest"
+    resource_type: "AWS::OpenSearchService::Domain"
+    check:
+      attribute: "EncryptionAtRestOptions.Enabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Encryption at rest is not enabled on the OpenSearch domain.
+      Sensitive data indexed in the domain is stored unencrypted on disk.
+    mitigation: "Set EncryptionAtRestOptions.Enabled: true and optionally specify a KMS key ARN."
+    references:
+      - "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/encryption-at-rest.html"
+    tags: ["opensearch", "encryption"]
+
+  - id: TMAC-CFN-ES-002
+    name: "OpenSearch domain without node-to-node encryption"
+    resource_type: "AWS::OpenSearchService::Domain"
+    check:
+      attribute: "NodeToNodeEncryptionOptions.Enabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Node-to-node encryption is not enabled. Data flowing between nodes in
+      the cluster is transmitted in plaintext.
+    mitigation: "Set NodeToNodeEncryptionOptions.Enabled: true."
+    references:
+      - "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/ntn.html"
+    tags: ["opensearch", "encryption"]
+
+  - id: TMAC-CFN-ES-003
+    name: "OpenSearch domain publicly accessible"
+    resource_type: "AWS::OpenSearchService::Domain"
+    check:
+      attribute: "VPCOptions"
+      condition: "not_exists"
+    severity: "Critical"
+    stride: "Information Disclosure"
+    description: >
+      The OpenSearch domain is not deployed inside a VPC. Without VPC deployment,
+      the domain endpoint is accessible from the public internet (subject only to
+      the access policy, which may be misconfigured).
+    mitigation: "Configure VPCOptions to deploy the domain inside a VPC with private subnets."
+    references:
+      - "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/vpc.html"
+    tags: ["opensearch", "network"]
+
+  - id: TMAC-CFN-ES-004
+    name: "OpenSearch domain without fine-grained access control"
+    resource_type: "AWS::OpenSearchService::Domain"
+    check:
+      attribute: "AdvancedSecurityOptions.Enabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      Fine-grained access control (FGAC) is not enabled. Without it, IAM policies
+      are the only access control mechanism — there is no document-level or
+      field-level access control within the domain.
+    mitigation: "Set AdvancedSecurityOptions.Enabled: true with InternalUserDatabaseEnabled or SAMLOptions."
+    references:
+      - "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/fgac.html"
+    tags: ["opensearch", "access-control"]
+
+  # ============================================================
+  # SECTION: CloudFront (AWS::CloudFront::Distribution)
+  # ============================================================
+
+  - id: TMAC-CFN-CF-001
+    name: "CloudFront distribution without WAF"
+    resource_type: "AWS::CloudFront::Distribution"
+    check:
+      attribute: "DistributionConfig.WebACLId"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      No AWS WAF Web ACL is associated with this CloudFront distribution.
+      OWASP Top 10 attacks (SQL injection, XSS, etc.) are not filtered at the
+      CDN layer.
+    mitigation: "Create a WAFv2 WebACL and associate it via DistributionConfig.WebACLId."
+    references:
+      - "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-web-awswaf.html"
+    tags: ["cloudfront", "waf"]
+
+  - id: TMAC-CFN-CF-002
+    name: "CloudFront distribution without HTTPS enforcement"
+    resource_type: "AWS::CloudFront::Distribution"
+    check:
+      attribute: "DistributionConfig.DefaultCacheBehavior.ViewerProtocolPolicy"
+      condition: "equals"
+      values: ["allow-all"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      ViewerProtocolPolicy is allow-all. The distribution accepts plain HTTP
+      requests, allowing credentials and content to be transmitted unencrypted.
+    mitigation: "Set ViewerProtocolPolicy: redirect-to-https or https-only."
+    references:
+      - "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https.html"
+    tags: ["cloudfront", "tls"]
+
+  - id: TMAC-CFN-CF-003
+    name: "CloudFront distribution without access logging"
+    resource_type: "AWS::CloudFront::Distribution"
+    check:
+      attribute: "DistributionConfig.Logging"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Access logging is not configured. Requests to the distribution are not
+      recorded, making security investigations and compliance audits impossible.
+    mitigation: "Configure DistributionConfig.Logging with a destination S3 bucket."
+    references:
+      - "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/AccessLogs.html"
+    tags: ["cloudfront", "logging"]
+
+  # ============================================================
+  # SECTION: ALB (AWS::ElasticLoadBalancingV2::LoadBalancer)
+  # ============================================================
+
+  - id: TMAC-CFN-ELB-001
+    name: "Load Balancer without deletion protection"
+    resource_type: "AWS::ElasticLoadBalancingV2::LoadBalancer"
+    check:
+      attribute: "LoadBalancerAttributes"
+      condition: "not_contains"
+      values: ["deletion_protection.enabled"]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      Deletion protection is not enabled on the load balancer. An operator
+      (or attacker with sufficient IAM permissions) can accidentally or
+      maliciously delete the load balancer, causing an outage.
+    mitigation: "Add LoadBalancerAttribute deletion_protection.enabled=true."
+    references:
+      - "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html"
+    tags: ["alb", "availability"]
+
+  - id: TMAC-CFN-ELB-002
+    name: "ALB access logging disabled"
+    resource_type: "AWS::ElasticLoadBalancingV2::LoadBalancer"
+    check:
+      attribute: "LoadBalancerAttributes"
+      condition: "not_contains"
+      values: ["access_logs.s3.enabled"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Access logging is not enabled on the Application Load Balancer.
+      HTTP request metadata (source IP, TLS cipher, response code) is not captured.
+    mitigation: "Enable access_logs.s3.enabled=true in LoadBalancerAttributes and specify an S3 bucket."
+    references:
+      - "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html"
+    tags: ["alb", "logging"]
+
+  # ALB Listener
+  - id: TMAC-CFN-ELB-003
+    name: "ALB listener uses HTTP instead of HTTPS"
+    resource_type: "AWS::ElasticLoadBalancingV2::Listener"
+    check:
+      attribute: "Protocol"
+      condition: "equals"
+      values: ["HTTP"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The ALB listener uses HTTP (plain text). Traffic between clients and
+      the load balancer is not encrypted.
+    mitigation: "Change Protocol to HTTPS and configure a valid SSL certificate via Certificates."
+    references:
+      - "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html"
+    tags: ["alb", "tls"]
+
+  # ============================================================
+  # SECTION: Secrets Manager (AWS::SecretsManager::Secret)
+  # ============================================================
+
+  - id: TMAC-CFN-SM-001
+    name: "Secrets Manager secret without KMS encryption"
+    resource_type: "AWS::SecretsManager::Secret"
+    check:
+      attribute: "KmsKeyId"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      No KMS key is specified. The secret is encrypted with the AWS-managed
+      aws/secretsmanager key, which all IAM principals with SecretsManager
+      access in the account can use.
+    mitigation: "Specify KmsKeyId with a customer-managed KMS key ARN for stronger access control."
+    references:
+      - "https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html"
+    tags: ["secrets-manager", "encryption"]
+
+  - id: TMAC-CFN-SM-002
+    name: "Secrets Manager secret without rotation"
+    resource_type: "AWS::SecretsManager::Secret"
+    check:
+      attribute: "RotationSchedule"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      No rotation schedule is configured for this secret. Long-lived credentials
+      increase the risk of unauthorized access if a secret is compromised.
+    mitigation: "Configure automatic rotation using AWS::SecretsManager::RotationSchedule."
+    references:
+      - "https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html"
+    tags: ["secrets-manager", "rotation"]
+
+  # ============================================================
+  # SECTION: ECR (AWS::ECR::Repository)
+  # ============================================================
+
+  - id: TMAC-CFN-ECR-001
+    name: "ECR repository without image scanning"
+    resource_type: "AWS::ECR::Repository"
+    check:
+      attribute: "ImageScanningConfiguration.ScanOnPush"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      Image scanning on push is not enabled. Container images are stored without
+      automatic vulnerability scanning — CVEs in image layers are not detected
+      before deployment.
+    mitigation: "Set ImageScanningConfiguration.ScanOnPush: true."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html"
+    tags: ["ecr", "scanning", "supply-chain"]
+
+  - id: TMAC-CFN-ECR-002
+    name: "ECR repository without image tag immutability"
+    resource_type: "AWS::ECR::Repository"
+    check:
+      attribute: "ImageTagMutability"
+      condition: "equals"
+      values: ["MUTABLE"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      Image tags are mutable. A tag can be overwritten with a different image,
+      enabling supply-chain attacks where a trusted tag is replaced with
+      malicious content.
+    mitigation: "Set ImageTagMutability: IMMUTABLE."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html"
+    tags: ["ecr", "image-tags", "supply-chain"]
+
+  - id: TMAC-CFN-ECR-003
+    name: "ECR repository without KMS encryption"
+    resource_type: "AWS::ECR::Repository"
+    check:
+      attribute: "EncryptionConfiguration.EncryptionType"
+      condition: "not_equals"
+      values: ["KMS"]
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: >
+      Container images are encrypted with AES-256 (AWS-managed), not with a
+      customer-managed KMS key. CMK encryption provides stronger access control
+      and auditability.
+    mitigation: "Set EncryptionConfiguration.EncryptionType: KMS and specify a KmsKey ARN."
+    references:
+      - "https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html"
+    tags: ["ecr", "encryption"]
+
+  # ============================================================
+  # SECTION: ElastiCache (AWS::ElastiCache::ReplicationGroup)
+  # ============================================================
+
+  - id: TMAC-CFN-EC-001
+    name: "ElastiCache replication group without encryption at rest"
+    resource_type: "AWS::ElastiCache::ReplicationGroup"
+    check:
+      attribute: "AtRestEncryptionEnabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Encryption at rest is not enabled on the ElastiCache cluster.
+      Cache data stored on disk snapshots is not encrypted.
+    mitigation: "Set AtRestEncryptionEnabled: true."
+    references:
+      - "https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/at-rest-encryption.html"
+    tags: ["elasticache", "encryption"]
+
+  - id: TMAC-CFN-EC-002
+    name: "ElastiCache replication group without in-transit encryption"
+    resource_type: "AWS::ElastiCache::ReplicationGroup"
+    check:
+      attribute: "TransitEncryptionEnabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      TLS encryption in transit is not enabled. Data flowing between clients
+      and the cache nodes (and between replicas) is transmitted in plaintext.
+    mitigation: "Set TransitEncryptionEnabled: true and configure clients to use TLS."
+    references:
+      - "https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/in-transit-encryption.html"
+    tags: ["elasticache", "tls"]
+
+  - id: TMAC-CFN-EC-003
+    name: "ElastiCache replication group without auth token"
+    resource_type: "AWS::ElastiCache::ReplicationGroup"
+    check:
+      attribute: "AuthToken"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Spoofing"
+    description: >
+      No AUTH token is configured for the Redis replication group.
+      Any client that can reach the cluster endpoint can connect without
+      authentication.
+    mitigation: "Set AuthToken to a strong password stored in AWS Secrets Manager."
+    references:
+      - "https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/auth.html"
+    tags: ["elasticache", "authentication"]
+
+  # ============================================================
+  # SECTION: CodeBuild (AWS::CodeBuild::Project)
+  # ============================================================
+
+  - id: TMAC-CFN-CB-001
+    name: "CodeBuild project logs not configured"
+    resource_type: "AWS::CodeBuild::Project"
+    check:
+      attribute: "LogsConfig"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      No logging configuration is specified for the CodeBuild project.
+      Build logs are not persisted to S3 or CloudWatch Logs, making
+      security investigation of build-time attacks impossible.
+    mitigation: "Configure LogsConfig with CloudWatchLogs or S3Logs."
+    references:
+      - "https://docs.aws.amazon.com/codebuild/latest/userguide/change-project-console.html"
+    tags: ["codebuild", "logging"]
+
+  - id: TMAC-CFN-CB-002
+    name: "CodeBuild project using plain-text environment variables for secrets"
+    resource_type: "AWS::CodeBuild::Project"
+    check:
+      attribute: "Environment.EnvironmentVariables.Name"
+      condition: "regex"
+      values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Environment variables with names suggesting secrets are defined in the
+      CodeBuild project. Plain-text environment variable values appear in the
+      build log and are exposed via the DescribeProjects API.
+    mitigation: "Use PARAMETER_STORE or SECRETS_MANAGER as the Type instead of PLAINTEXT."
+    references:
+      - "https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-env-vars.html"
+    tags: ["codebuild", "secrets"]
+
+  - id: TMAC-CFN-CB-003
+    name: "CodeBuild project without VPC configuration"
+    resource_type: "AWS::CodeBuild::Project"
+    check:
+      attribute: "VpcConfig"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: >
+      The CodeBuild project is not running inside a VPC. Build containers
+      have direct internet access, which may be unnecessary and increases
+      the exfiltration surface.
+    mitigation: "Configure VpcConfig to run the build in a private subnet with controlled egress."
+    references:
+      - "https://docs.aws.amazon.com/codebuild/latest/userguide/vpc-support.html"
+    tags: ["codebuild", "network"]
+
+  # ============================================================
+  # SECTION: Kinesis (AWS::Kinesis::Stream)
+  # ============================================================
+
+  - id: TMAC-CFN-KN-001
+    name: "Kinesis stream without server-side encryption"
+    resource_type: "AWS::Kinesis::Stream"
+    check:
+      attribute: "StreamEncryption.EncryptionType"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Server-side encryption is not configured for the Kinesis stream.
+      Data records stored in the stream are not encrypted at rest.
+    mitigation: "Configure StreamEncryption with EncryptionType: KMS and a KmsKeyId."
+    references:
+      - "https://docs.aws.amazon.com/streams/latest/dev/server-side-encryption.html"
+    tags: ["kinesis", "encryption"]
+
+  # ============================================================
+  # SECTION: EFS (AWS::EFS::FileSystem)
+  # ============================================================
+
+  - id: TMAC-CFN-EFS-001
+    name: "EFS filesystem without encryption at rest"
+    resource_type: "AWS::EFS::FileSystem"
+    check:
+      attribute: "Encrypted"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Encryption at rest is not enabled on the EFS filesystem. Data stored
+      on the filesystem is not encrypted, exposing it if the underlying
+      storage media is compromised.
+    mitigation: "Set Encrypted: true and optionally specify a KmsKeyId."
+    references:
+      - "https://docs.aws.amazon.com/efs/latest/ug/encryption-at-rest.html"
+    tags: ["efs", "encryption"]
+
+  - id: TMAC-CFN-EFS-002
+    name: "EFS filesystem without backup policy"
+    resource_type: "AWS::EFS::FileSystem"
+    check:
+      attribute: "BackupPolicy.Status"
+      condition: "not_equals"
+      values: ["ENABLED"]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      AWS Backup is not enabled for this EFS filesystem. Without backups,
+      accidental deletion or ransomware encryption of the filesystem cannot
+      be recovered.
+    mitigation: "Set BackupPolicy.Status: ENABLED."
+    references:
+      - "https://docs.aws.amazon.com/efs/latest/ug/efs-backup-solutions.html"
+    tags: ["efs", "backup"]
+
+  # ============================================================
+  # SECTION: MSK (AWS::MSK::Cluster)
+  # ============================================================
+
+  - id: TMAC-CFN-MSK-001
+    name: "MSK cluster without TLS in transit"
+    resource_type: "AWS::MSK::Cluster"
+    check:
+      attribute: "EncryptionInfo.EncryptionInTransit.ClientBroker"
+      condition: "in"
+      values: ["PLAINTEXT", null]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      TLS encryption between clients and brokers is not enforced (ClientBroker is
+      PLAINTEXT or not set). Kafka messages are transmitted in plaintext.
+    mitigation: "Set EncryptionInTransit.ClientBroker: TLS and InCluster: true."
+    references:
+      - "https://docs.aws.amazon.com/msk/latest/developerguide/msk-encryption.html"
+    tags: ["msk", "kafka", "tls"]
+
+  - id: TMAC-CFN-MSK-002
+    name: "MSK cluster without authentication"
+    resource_type: "AWS::MSK::Cluster"
+    check:
+      attribute: "ClientAuthentication"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Spoofing"
+    description: >
+      No client authentication is configured. Any client that can reach the
+      broker endpoints can produce or consume messages without authentication.
+    mitigation: "Configure ClientAuthentication with TLS (mutual TLS), SASL/SCRAM, or IAM."
+    references:
+      - "https://docs.aws.amazon.com/msk/latest/developerguide/msk-authentication.html"
+    tags: ["msk", "kafka", "authentication"]
+
+  # ============================================================
+  # SECTION: WAFv2 (AWS::WAFv2::WebACL)
+  # ============================================================
+
+  - id: TMAC-CFN-WAF-001
+    name: "WAFv2 WebACL default action allows all requests"
+    resource_type: "AWS::WAFv2::WebACL"
+    check:
+      attribute: "DefaultAction.Allow"
+      condition: "exists"
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      The WAF WebACL default action is Allow. Requests that do not match any rule
+      are allowed through. Attackers can use requests that bypass WAF rules to
+      reach the application.
+    mitigation: "Change DefaultAction to Block and use Allow rules for legitimate traffic patterns."
+    references:
+      - "https://docs.aws.amazon.com/waf/latest/developerguide/web-acl-default-action.html"
+    tags: ["waf", "default-action"]
+
+  - id: TMAC-CFN-WAF-002
+    name: "WAFv2 WebACL without CloudWatch metrics"
+    resource_type: "AWS::WAFv2::WebACL"
+    check:
+      attribute: "VisibilityConfig.CloudWatchMetricsEnabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "Low"
+    stride: "Repudiation"
+    description: >
+      CloudWatch metrics are not enabled for this WAF WebACL. Without metrics,
+      there is no visibility into blocked/allowed request counts or rule match rates.
+    mitigation: "Set VisibilityConfig.CloudWatchMetricsEnabled: true."
+    references:
+      - "https://docs.aws.amazon.com/waf/latest/developerguide/monitoring-cloudwatch.html"
+    tags: ["waf", "monitoring"]
+
+  # ============================================================
+  # SECTION: CloudTrail (additional rules)
+  # ============================================================
+
+  - id: TMAC-CFN-CT-004
+    name: "CloudTrail trail without log file validation"
+    resource_type: "AWS::CloudTrail::Trail"
+    check:
+      attribute: "EnableLogFileValidation"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      Log file validation is not enabled. Without it, an attacker who gains
+      access to the S3 bucket can modify or delete log files and the tampering
+      cannot be detected.
+    mitigation: "Set EnableLogFileValidation: true."
+    references:
+      - "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html"
+    tags: ["cloudtrail", "log-integrity"]
+
+  - id: TMAC-CFN-CT-005
+    name: "CloudTrail trail without CloudWatch Logs integration"
+    resource_type: "AWS::CloudTrail::Trail"
+    check:
+      attribute: "CloudWatchLogsLogGroupArn"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      The trail is not integrated with CloudWatch Logs. Real-time monitoring,
+      alerting on suspicious API calls, and cross-account log aggregation
+      are not available.
+    mitigation: "Configure CloudWatchLogsLogGroupArn and CloudWatchLogsRoleArn."
+    references:
+      - "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/send-cloudtrail-events-to-cloudwatch-logs.html"
+    tags: ["cloudtrail", "logging"]
+
+  # ============================================================
+  # SECTION: Lambda (additional rules)
+  # ============================================================
+
+  - id: TMAC-CFN-LMD-004
+    name: "Lambda function with reserved concurrency set to 0"
+    resource_type: "AWS::Lambda::Function"
+    check:
+      attribute: "ReservedConcurrentExecutions"
+      condition: "equals"
+      values: [0]
+    severity: "High"
+    stride: "Denial of Service"
+    description: >
+      ReservedConcurrentExecutions is 0, which throttles the function to 0
+      invocations. This is likely a configuration error that makes the
+      function completely unavailable.
+    mitigation: "Remove the ReservedConcurrentExecutions setting or set it to an appropriate value."
+    references:
+      - "https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html"
+    tags: ["lambda", "dos", "concurrency"]
+
+  - id: TMAC-CFN-LMD-005
+    name: "Lambda function URL without authentication"
+    resource_type: "AWS::Lambda::Url"
+    check:
+      attribute: "AuthType"
+      condition: "equals"
+      values: ["NONE"]
+    severity: "Critical"
+    stride: "Spoofing"
+    description: >
+      The Lambda function URL has AuthType: NONE. The function is publicly
+      invocable by anyone with the URL — no AWS IAM authentication required.
+    mitigation: "Set AuthType: AWS_IAM to require request signing."
+    references:
+      - "https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html"
+    tags: ["lambda", "authentication", "public-access"]
+
+  # ============================================================
+  # SECTION: S3 additional rules
+  # ============================================================
+
+  - id: TMAC-CFN-S3-006
+    name: "S3 bucket without lifecycle policy"
+    resource_type: "AWS::S3::Bucket"
+    check:
+      attribute: "LifecycleConfiguration"
+      condition: "not_exists"
+    severity: "Info"
+    stride: "Denial of Service"
+    description: >
+      No lifecycle policy is configured. Without lifecycle rules, objects
+      accumulate indefinitely. For sensitive data, long-lived objects increase
+      the exposure window and storage costs.
+    mitigation: "Configure LifecycleConfiguration to expire or transition old objects."
+    references:
+      - "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html"
+    tags: ["s3", "lifecycle"]
+
+  - id: TMAC-CFN-S3-007
+    name: "S3 bucket without Object Lock"
+    resource_type: "AWS::S3::Bucket"
+    check:
+      attribute: "ObjectLockEnabled"
+      condition: "not_exists"
+    severity: "Info"
+    stride: "Tampering"
+    description: >
+      S3 Object Lock is not enabled. For compliance workloads (audit logs,
+      financial records), enabling WORM (write-once-read-many) prevents
+      accidental or malicious object deletion.
+    mitigation: "Set ObjectLockEnabled: true for buckets storing compliance data."
+    references:
+      - "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html"
+    tags: ["s3", "object-lock", "compliance"]
+
+  # ============================================================
+  # SECTION: EC2 additional rules
+  # ============================================================
+
+  - id: TMAC-CFN-EC2-005
+    name: "EC2 instance without IMDSv2 enforcement"
+    resource_type: "AWS::EC2::Instance"
+    check:
+      attribute: "MetadataOptions.HttpTokens"
+      condition: "not_equals"
+      values: ["required"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The instance metadata service (IMDS) allows IMDSv1 (HttpTokens: optional).
+      IMDSv1 is vulnerable to SSRF attacks — a web application vulnerability can
+      be used to retrieve IAM credentials from the metadata endpoint.
+    mitigation: "Set MetadataOptions.HttpTokens: required to enforce IMDSv2."
+    references:
+      - "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html"
+    tags: ["ec2", "imdsv2", "ssrf"]
+
+  - id: TMAC-CFN-EC2-006
+    name: "EC2 instance metadata hop limit allows container workloads"
+    resource_type: "AWS::EC2::Instance"
+    check:
+      attribute: "MetadataOptions.HttpPutResponseHopLimit"
+      condition: "not_equals"
+      values: [1]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      HttpPutResponseHopLimit is greater than 1. With a hop limit above 1,
+      containers running on the instance can reach the IMDS endpoint and
+      obtain the host IAM credentials — Cluster-to-Cloud lateral movement.
+    mitigation: "Set MetadataOptions.HttpPutResponseHopLimit: 1."
+    references:
+      - "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html"
+    tags: ["ec2", "imdsv2", "containers"]
+
+  # ============================================================
+  # SECTION: RDS additional rules
+  # ============================================================
+
+  - id: TMAC-CFN-RDS-006
+    name: "RDS instance without deletion protection"
+    resource_type: "AWS::RDS::DBInstance"
+    check:
+      attribute: "DeletionProtection"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      Deletion protection is not enabled. An operator or attacker with sufficient
+      permissions can delete the database, causing permanent data loss.
+    mitigation: "Set DeletionProtection: true for all production databases."
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html"
+    tags: ["rds", "deletion-protection"]
+
+  - id: TMAC-CFN-RDS-007
+    name: "RDS instance without automated backups"
+    resource_type: "AWS::RDS::DBInstance"
+    check:
+      attribute: "BackupRetentionPeriod"
+      condition: "equals"
+      values: [0]
+    severity: "High"
+    stride: "Denial of Service"
+    description: >
+      BackupRetentionPeriod is 0, disabling automated backups entirely.
+      If the database is corrupted or deleted, there is no automated way
+      to recover it.
+    mitigation: "Set BackupRetentionPeriod to at least 7 (7 days of automated backups)."
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.html"
+    tags: ["rds", "backup"]
+
+  - id: TMAC-CFN-RDS-008
+    name: "RDS instance without IAM authentication"
+    resource_type: "AWS::RDS::DBInstance"
+    check:
+      attribute: "EnableIAMDatabaseAuthentication"
+      condition: "not_equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      IAM database authentication is not enabled. Users authenticate with static
+      database passwords rather than short-lived IAM tokens, increasing the
+      credential exposure window.
+    mitigation: "Set EnableIAMDatabaseAuthentication: true and migrate applications to IAM auth tokens."
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.html"
+    tags: ["rds", "authentication", "iam"]
+
+  # ============================================================
+  # SECTION: IAM additional rules
+  # ============================================================
+
+  - id: TMAC-CFN-IAM-010
+    name: "IAM role with wildcard action on all resources"
+    resource_type: "AWS::IAM::Role"
+    check:
+      attribute: "Policies.PolicyDocument.Statement.Action"
+      condition: "contains"
+      values: ["*"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      An inline policy in this IAM role allows Action: '*' on all resources.
+      This is equivalent to AdministratorAccess — the principal can perform
+      any operation in the AWS account.
+    mitigation: "Replace Action: '*' with the minimum required permissions."
+    references:
+      - "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html"
+    tags: ["iam", "privilege-escalation", "wildcard"]
+
+  - id: TMAC-CFN-IAM-011
+    name: "IAM managed policy with wildcard resource"
+    resource_type: "AWS::IAM::ManagedPolicy"
+    check:
+      attribute: "PolicyDocument.Statement.Resource"
+      condition: "contains"
+      values: ["*"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      The managed policy applies permissions to Resource: '*'. Actions
+      are not scoped to specific resources, over-granting access.
+    mitigation: "Scope Resource to specific ARNs whenever possible."
+    references:
+      - "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html"
+    tags: ["iam", "wildcard-resource"]
+
+  # ============================================================
+  # SECTION: EventBridge (AWS::Events::Rule)
+  # ============================================================
+
+  - id: TMAC-CFN-EB-001
+    name: "EventBridge rule targeting Lambda without DLQ"
+    resource_type: "AWS::Events::Rule"
+    check:
+      attribute: "Targets.DeadLetterConfig"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No dead-letter queue (DLQ) or dead-letter config is specified for
+      EventBridge rule targets. Failed event deliveries are silently dropped
+      with no retry or audit trail.
+    mitigation: "Configure DeadLetterConfig with an SQS ARN on each target."
+    references:
+      - "https://docs.aws.amazon.com/eventbridge/latest/userguide/rule-dlq.html"
+    tags: ["eventbridge", "reliability"]
+
+  # ============================================================
+  # SECTION: Step Functions (AWS::StepFunctions::StateMachine)
+  # ============================================================
+
+  - id: TMAC-CFN-SF-001
+    name: "Step Functions state machine without X-Ray tracing"
+    resource_type: "AWS::StepFunctions::StateMachine"
+    check:
+      attribute: "TracingConfiguration.Enabled"
+      condition: "not_equals"
+      values: [true]
+    severity: "Low"
+    stride: "Repudiation"
+    description: >
+      X-Ray tracing is not enabled. State machine executions are not traced,
+      making debugging security-relevant workflow failures difficult.
+    mitigation: "Set TracingConfiguration.Enabled: true."
+    references:
+      - "https://docs.aws.amazon.com/step-functions/latest/dg/concepts-xray-tracing.html"
+    tags: ["stepfunctions", "tracing"]
+
+  - id: TMAC-CFN-SF-002
+    name: "Step Functions state machine without logging"
+    resource_type: "AWS::StepFunctions::StateMachine"
+    check:
+      attribute: "LoggingConfiguration.Level"
+      condition: "in"
+      values: ["OFF", null]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Execution logging is disabled (Level: OFF or absent). State machine
+      input/output, errors, and transitions are not logged to CloudWatch.
+    mitigation: "Set LoggingConfiguration.Level: ALL (or ERROR at minimum) with a CloudWatch log group."
+    references:
+      - "https://docs.aws.amazon.com/step-functions/latest/dg/cw-logs.html"
+    tags: ["stepfunctions", "logging"]
+
+  # ============================================================
+  # SECTION: Glue (AWS::Glue::Job)
+  # ============================================================
+
+  - id: TMAC-CFN-GL-001
+    name: "Glue job with connections but without security configuration"
+    resource_type: "AWS::Glue::Job"
+    check:
+      attribute: "SecurityConfiguration"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      No Glue Security Configuration is attached to the job. Without it,
+      job bookmarks, CloudWatch logs, and S3 targets are not encrypted
+      with a customer-managed KMS key.
+    mitigation: "Create a Glue SecurityConfiguration with encryption for S3, CloudWatch, and job bookmarks, then reference it here."
+    references:
+      - "https://docs.aws.amazon.com/glue/latest/dg/encryption-security-configuration.html"
+    tags: ["glue", "encryption"]
+
+  # ============================================================
+  # SECTION: Backup (AWS::Backup::BackupVault)
+  # ============================================================
+
+  - id: TMAC-CFN-BKP-001
+    name: "Backup vault without encryption key"
+    resource_type: "AWS::Backup::BackupVault"
+    check:
+      attribute: "EncryptionKeyArn"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      No KMS encryption key is specified for the backup vault. Backup data
+      is encrypted with the AWS-managed aws/backup key instead of a
+      customer-managed key.
+    mitigation: "Specify EncryptionKeyArn with a customer-managed KMS key ARN."
+    references:
+      - "https://docs.aws.amazon.com/aws-backup/latest/devguide/encryption.html"
+    tags: ["backup", "encryption"]
+
+  - id: TMAC-CFN-BKP-002
+    name: "Backup vault without access policy (no lock)"
+    resource_type: "AWS::Backup::BackupVault"
+    check:
+      attribute: "AccessPolicy"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      No resource-based access policy or vault lock is configured.
+      Any IAM principal with backup:DeleteBackupVault or backup:DeleteRecoveryPoint
+      permissions can delete backup data, undermining the backup strategy.
+    mitigation: "Apply an access policy that restricts vault deletion and configure AWS Backup Vault Lock."
+    references:
+      - "https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html"
+    tags: ["backup", "access-control"]

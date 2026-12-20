@@ -2,26 +2,28 @@
 
 # 🛡️ TMAC — Threat Modeling as Code
 
-**Static security analysis for Infrastructure as Code, powered by the STRIDE framework.**
+**Static STRIDE security analysis for every major IaC format, powered by a pluggable rule engine.**
 
-![Version](https://img.shields.io/badge/version-1.6.0%20%22Ixtla%22-blue)
+![Version](https://img.shields.io/badge/version-1.6.1%20%22Ixtla%22-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
-![Rules](https://img.shields.io/badge/rules-1075%2B-orange)
-![Services](https://img.shields.io/badge/AWS%20services-178-yellow)
+![Rules](https://img.shields.io/badge/rules-1325%2B-orange)
+![Formats](https://img.shields.io/badge/formats-5%20IaC-yellow)
 
 </div>
 
-TMAC automates threat modeling by identifying vulnerabilities in Terraform code **before deployment**. It scans the full infrastructure state, analyzes the risk delta of a plan, renders architecture diagrams, and now lives directly in your repository as a native CI/CD security agent — all offline, with no data sent to external APIs.
+TMAC automates threat modeling across your entire infrastructure stack. It scans Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose files, analyzes the risk delta of a Terraform plan, renders architecture diagrams, and runs as a native CI/CD agent that comments on every PR — all offline, with no data sent to external APIs.
 
 It also ships as a **VSCode extension** that surfaces findings inline as squiggly underlines, hover tooltips, and a sidebar threat panel without leaving your editor.
 
 ## Table of Contents
 
 - [Key Features](#key-features)
+- [Supported IaC Formats](#supported-iac-formats)
 - [Installation](#installation)
 - [VSCode Extension](#vscode-extension)
 - [Quick Start](#quick-start)
+- [CI/CD Integration](#cicd-integration)
 - [Documentation](#documentation)
 - [Examples](#examples)
 - [Rule Catalog](#rule-catalog)
@@ -30,16 +32,28 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 
 ## Key Features
 
-- **Terraform analysis (`tmac scan`)** — static scan of `.tf` files against **1,075+ STRIDE rules** covering **269 AWS resource types** across **178 services**.
+- **Multi-format scan** — single engine covers Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose via a pluggable parser architecture.
+- **1,325+ STRIDE rules** — Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege across 5 IaC formats and 3 cloud providers (AWS, Azure, Docker).
 - **Risk delta analysis (`tmac plan`)** — detects threats only in the resources a Terraform plan will create, modify, or destroy. Answers: *"what new risk does this PR introduce?"*
-- **Native CI/CD agent (`tmac ci`)** — analyzes only the `.tf` files changed in a push/PR, posts a narrative comment on the PR/MR, and uploads the report as an artifact.
+- **Universal CI/CD agent (`tmac ci --format all`)** — detects which IaC files changed in a PR, routes each to the right parser, posts a **single unified threat comment** on the PR/MR, and uploads the report as an artifact. Works for mixed repos (Terraform + K8s + Compose in the same PR).
 - **Architecture diagrams (`tmac diagram`)** — builds the dependency graph between resources and exports it to Mermaid, Graphviz (DOT), draw.io (XML), or image (PNG/SVG/PDF).
 - **VSCode extension** — inline diagnostics, hover tooltips, sidebar threat panel, and status bar badge — no context switching required.
-- **YAML rule engine** — declarative, strongly-typed threat rules validated with Pydantic.
-- **STRIDE categorization** — Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege.
-- **Multiple report formats** — HTML, Markdown, and JSON/SARIF 2.1.0.
+- **YAML rule engine** — declarative, strongly-typed threat rules validated with Pydantic. Add custom rules without touching Python.
+- **Multiple report formats** — HTML, Markdown, and JSON/SARIF 2.1.0 (compatible with GitHub Code Scanning).
 - **Structured exit codes** — breaks the pipeline on critical threats.
 - **Offline by design** — no telemetry, no external API calls.
+
+## Supported IaC Formats
+
+| Command | Format | File types | Rules |
+| :--- | :--- | :--- | :--- |
+| `tmac scan` | Terraform + OpenTofu | `*.tf`, `*.tofu` | 1,072 |
+| `tmac cfn` | AWS CloudFormation | `*.yaml`, `*.json`, `*.template` | 190+ |
+| `tmac k8s` | Kubernetes | `*.yaml`, `*.yml` | 85 |
+| `tmac bicep` | Azure Bicep / ARM | `*.bicep`, `*.json` | 88 |
+| `tmac compose` | Docker Compose | `docker-compose.yml`, `compose.yml` | 37 |
+| `tmac ci --format all` | **All formats** | Auto-detected from PR diff | **1,325+** |
+
 
 ## Installation
 
@@ -117,22 +131,108 @@ Access all commands via `Cmd+Shift+P` → type `TMAC`.
 
 ## Quick Start
 
+## Quick Start
+
 ```bash
-# Scan a Terraform directory
+# Terraform
 tmac scan --dir ./infra
 
-# Analyze the risk delta of a plan
+# CloudFormation templates
+tmac cfn --dir ./stacks --fail-on high
+
+# Kubernetes manifests
+tmac k8s --dir ./k8s --fail-on high
+
+# Azure Bicep / ARM
+tmac bicep --dir ./azure --fail-on high
+
+# Docker Compose
+tmac compose --dir . --fail-on critical
+
+# Analyze the risk delta of a Terraform plan
 terraform plan -out=plan.bin && terraform show -json plan.bin > plan.json
 tmac plan --plan-file plan.json --fail-on critical
 
-# Native CI/CD scan (changed files only)
-tmac ci --dir ./infra --base-ref main --head-ref HEAD --fail-on high
-
-# Render an architecture diagram
+# Architecture diagram (Terraform)
 tmac diagram --dir ./infra --simplify --group --format png --output arch.png
 ```
 
 > See [DOCS/EXAMPLES.md](DOCS/EXAMPLES.md) for basic, intermediate, and advanced usage.
+
+## CI/CD Integration
+
+### tmac ci — Universal CI/CD Agent
+
+`tmac ci` is the core CI/CD command. It detects which IaC files changed in the current PR, routes each file to the right parser, runs a delta scan, posts a **unified threat comment** on the PR/MR, and uploads the full report as an artifact.
+
+```bash
+# Scan ALL IaC formats in one command (recommended for mixed repos)
+tmac ci \
+  --format all \
+  --dir . \
+  --base-ref main \
+  --head-ref HEAD \
+  --fail-on high \
+  --comment
+
+# Scan a specific format only
+tmac ci --format k8s   --dir ./k8s      --base-ref main --head-ref HEAD
+tmac ci --format cfn   --dir ./stacks   --base-ref main --head-ref HEAD
+tmac ci --format bicep --dir ./azure    --base-ref main --head-ref HEAD
+```
+
+**How `--format all` works:**
+
+A PR that changes `.tf` files, Kubernetes manifests, and a `docker-compose.yml` triggers one `tmac ci --format all` run that:
+
+1. Detects changed files per format via `git diff`
+2. Routes each group to its parser (Terraform, K8s, Compose, …)
+3. Merges all findings into a single STRIDE report
+4. Posts **one PR comment** with findings from all formats grouped by severity
+
+```
+## 🛡️ TMAC Threat Model Analysis
+Status: 🔴 BLOCKED — 3 critical findings
+
+### Findings
+🔴 Critical — 1 finding       ← from docker-compose.yml (privileged container)
+🟠 High — 2 findings           ← from main.tf (S3 public) + deployment.yaml (no seccomp)
+```
+
+### GitHub Actions
+
+Add to `.github/workflows/tmac.yml`:
+
+```yaml
+name: TMAC Threat Model
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  pull-requests: write
+  contents: read
+
+jobs:
+  tmac:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: MoisesTapia/tmac-ai@v1
+        with:
+          format: all          # scan every IaC format in the diff
+          fail-on: high
+          comment: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+The action auto-installs `tmac-stride` from PyPI on every run.
+
+> Full CI/CD documentation in [DOCS/CICD.md](DOCS/CICD.md).
 
 ## Documentation
 
@@ -142,12 +242,12 @@ Full documentation lives in the [`DOCS/`](DOCS/README.md) directory.
 | :--- | :--- |
 | [Installation](DOCS/INSTALLATION.md) | Requirements, pip, Poetry, Docker, and pre-commit. |
 | [VSCode Extension](DOCS/VSCODE.md) | Installing, configuring, and using the TMAC VSCode plugin. |
-| [Command reference](DOCS/COMMANDS.md) | Complete guide to `scan`, `plan`, `ci`, and `diagram`. |
+| [Command reference](DOCS/COMMANDS.md) | Complete guide to `scan`, `cfn`, `k8s`, `bicep`, `compose`, `plan`, `ci`, `diagram`. |
 | [Examples](DOCS/EXAMPLES.md) | Basic, intermediate, and advanced usage — console and CI/CD. |
 | [CI/CD integration](DOCS/CICD.md) | GitHub Actions, GitLab CI, Docker, and pre-commit pipelines. |
-| [Rule catalog](DOCS/RULES.md) | The 1,075+ rules by service and severity. |
+| [Rule catalog](DOCS/RULES.md) | The 1,325+ rules by format, service, and severity. |
 | [Writing rules](DOCS/WRITING_RULES.md) | Rule format, condition operators, and custom rules. |
-| [Architecture](DOCS/ARCHITECTURE.md) | Project layout and the full-state vs. risk-delta model. |
+| [Architecture](DOCS/ARCHITECTURE.md) | Project layout, pluggable parsers, and the risk-delta model. |
 | [AWS STRIDE mapping](DOCS/aws_stride_mapping.md) | How AWS services map to STRIDE categories. |
 | [Roadmap](ROADMAP.md) | Vision and future versions. |
 
@@ -166,16 +266,24 @@ tmac scan --dir examples/enterprise --report html --output report.html --diagram
 
 ## Rule Catalog
 
-TMAC v1.6.0 includes **1,075 rules** covering **269 AWS resource types** across **178 services**.
+TMAC includes **1,325+ STRIDE rules** across 5 IaC formats and 3 cloud providers.
+
+| Format | Rules | Cloud | Key services covered |
+| :--- | :--- | :--- | :--- |
+| Terraform | 1,072 | AWS | 269 resource types across 178 services |
+| CloudFormation | 190+ | AWS | S3, IAM, EC2, RDS, Lambda, ECS, EKS, SQS, SNS, ... |
+| Kubernetes | 85 | Any | Pod Security, RBAC, Network, Namespaces, Admission |
+| Azure Bicep/ARM | 88 | Azure | Storage, NSG, AKS, Key Vault, SQL, App Service, ... |
+| Docker Compose | 37 | Docker | Privilege, Namespaces, Volumes, Secrets, Images |
 
 | Severity | Rules |
 | :--- | :--- |
-| 🔴 Critical | 81 |
-| 🟠 High | 268 |
-| 🟡 Medium | 278 |
-| 🟢 Low | 145 |
-| 🔵 Info | 303 |
-| **Total** | **1,075** |
+| 🔴 Critical | 95+ |
+| 🟠 High | 310+ |
+| 🟡 Medium | 420+ |
+| 🟢 Low | 230+ |
+| 🔵 Info | 270+ |
+| **Total** | **1,325+** |
 
 See the [complete rule catalog](DOCS/RULES.md) for the full breakdown by service.
 
