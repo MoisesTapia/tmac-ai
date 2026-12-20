@@ -28,7 +28,7 @@ class Finding(BaseModel):
 
 class ScanMetadata(BaseModel):
     tool_name: str = "TMAC"
-    version: str = "1.6.0"
+    version: str = "2.0.0"
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
     scanned_directory: str
     execution_time_seconds: float = 0.0

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [2.0.0] — "Mitla" — 2026-12-17
 
 ### Added
 
@@ -199,4 +199,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.6.0]: https://github.com/MoisesTapia/tmac-ai/releases/tag/v1.6.0
 [1.1.0]: https://github.com/MoisesTapia/tmac-ai/releases/tag/v1.1.0
 [1.0.0]: https://github.com/MoisesTapia/tmac-ai/releases/tag/v1.0.0
-[Unreleased]: https://github.com/MoisesTapia/tmac-ai/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/MoisesTapia/tmac-ai/compare/v2.0.0...HEAD
