@@ -3,16 +3,19 @@ name: TMAC Security Analysis
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "**/*.tf"
 
+# Permissions needed:
+# - pull-requests: write → PR comment with findings
+# - contents: read       → checkout IaC files
+# - security-events: write → GitHub Code Scanning (SARIF upload)
 permissions:
   pull-requests: write
   contents: read
+  security-events: write
 
 jobs:
-  tmac:
-    name: Threat Model Analysis
+  threat-model:
+    name: STRIDE Threat Model
     runs-on: ubuntu-latest
 
     steps:
@@ -29,22 +32,54 @@ jobs:
       - name: Install TMAC
         run: pip install .
 
-      - name: Run TMAC CI
+      # -------------------------------------------------------------------
+      # PR mode: delta scan of changed files, PR comment, SARIF upload
+      # -------------------------------------------------------------------
+      - name: Run TMAC CI (all formats, delta)
+        if: github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tmac ci \
+            --format all \
             --dir . \
             --base-ref ${{ github.base_ref }} \
             --head-ref ${{ github.head_ref }} \
             --comment \
             --fail-on high \
-            --report md \
-            --output tmac-report.md
+            --report json \
+            --output tmac-report.json
 
-      - name: Upload Report
+      # -------------------------------------------------------------------
+      # Full SARIF scan (also runs on pull_request for Code Scanning)
+      # -------------------------------------------------------------------
+      - name: Run TMAC full scan (SARIF)
+        if: always()
+        run: |
+          tmac scan --dir . --report json --output tmac-scan.sarif --quiet || true
+          tmac k8s  --dir . --report json --output tmac-k8s.sarif  --quiet || true
+          tmac cfn  --dir . --report json --output tmac-cfn.sarif  --quiet || true
+
+      - name: Upload Terraform SARIF to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: tmac-scan.sarif
+          category: tmac-terraform
+        continue-on-error: true
+
+      - name: Upload K8s SARIF to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: tmac-k8s.sarif
+          category: tmac-kubernetes
+        continue-on-error: true
+
+      - name: Upload Report Artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tmac-security-report
-          path: tmac-report.md
+          path: tmac-*.sarif
+          if-no-files-found: warn

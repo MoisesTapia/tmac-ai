@@ -13,9 +13,11 @@ branding:
 # Minimal permission set:
 # - pull-requests: write  → publish PR comment
 # - contents: read        → checkout / read IaC files
+# - security-events: write → upload SARIF to GitHub Code Scanning
 permissions:
   pull-requests: write
   contents: read
+  security-events: write
 
 inputs:
   dir:
@@ -61,12 +63,13 @@ inputs:
     required: false
     default: 'md'
 
-  output:
+  sarif-upload:
     description: >
-      Output file path for the report (relative to the workspace root).
-      Defaults to tmac-report.{format} when omitted.
+      Upload the SARIF report to GitHub Code Scanning (tab "Security → Code scanning").
+      Requires security-events: write permission on the workflow.
+      Accepted values: true, false.
     required: false
-    default: ''
+    default: 'true'
 
   python-version:
     description: >
@@ -143,6 +146,19 @@ runs:
         name: tmac-report
         path: ${{ github.workspace }}/tmac-report.*
         if-no-files-found: warn
+
+    - name: Upload SARIF to GitHub Code Scanning
+      # Upload SARIF findings to the Security tab so they appear as Code Scanning alerts.
+      # Only runs when sarif-upload: true AND the report format is json (SARIF 2.1.0).
+      # Requires security-events: write permission on the calling workflow.
+      if: >-
+        always() &&
+        inputs.sarif-upload == 'true' &&
+        inputs.report-format == 'json'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ github.workspace }}/tmac-report.json
+        category: tmac-iac-security
 
     - name: Propagate exit code
       shell: bash

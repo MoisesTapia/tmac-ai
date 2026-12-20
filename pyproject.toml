@@ -15,6 +15,12 @@ Jinja2 = ">=3.1.3,<4"
 PyYAML = ">=6.0.1,<7"
 regex = ">=2026.9.0"
 
+[tool.poetry.extras]
+mcp = ["mcp"]
+
+[tool.poetry.group.mcp.dependencies]
+mcp = ">=1.0.0,<2"
+
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"
 pytest-cov = "^4.1.0"
@@ -25,6 +31,7 @@ hypothesis = "^6.100.0"
 
 [tool.poetry.scripts]
 tmac = "tmac.cli:cli"
+tmac-mcp = "tmac.mcp.server:main"
 
 [tool.ruff]
 line-length = 100
