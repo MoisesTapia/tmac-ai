@@ -65,7 +65,18 @@ repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
     rev: v1.6.0
     hooks:
-      - id: tmac
+      - id: tmac           # Terraform / OpenTofu (*.tf, *.tofu)
+      - id: tmac-cfn       # CloudFormation (*.yaml, *.json, *.template)
+      - id: tmac-k8s       # Kubernetes (*.yaml, *.yml)
+      - id: tmac-bicep     # Azure Bicep (*.bicep)
+      - id: tmac-compose   # Docker Compose (docker-compose.yml, compose.yaml)
+```
+
+Each hook is automatically skipped by pre-commit when no matching staged files are present — only the formats in your repository will run. Add only the hooks you need:
+
+```yaml
+      - id: tmac           # Terraform only
+        args: [--fail-on, high]
 ```
 
 ```bash
@@ -96,5 +107,5 @@ choco install graphviz
 
 ```bash
 tmac --version   # should print: TMAC, version 1.6.0
-tmac --help      # lists subcommands: scan, plan, ci, diagram
+tmac --help      # lists subcommands: scan, cfn, k8s, bicep, compose, plan, ci, diagram
 ```

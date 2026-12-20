@@ -1,32 +1,26 @@
-# CI/CD Integration — TMAC v1.6.0
+# CI/CD Integration — TMAC v1.6.1
 
-TMAC returns [structured exit codes](COMMANDS.md#exit-codes) based on finding severity, making it straightforward to break a pipeline when a change degrades the security posture.
+TMAC returns [structured exit codes](COMMANDS.md#exit-codes) based on finding severity, making it straightforward to block a pipeline when a change introduces new threats.
 
 | Command | When to use |
 | :--- | :--- |
-| `tmac scan` | Audit the full infrastructure state on pushes to `main`. |
-| `tmac plan` | Block the new risk introduced by a PR (requires a `tfplan.json`). |
-| `tmac ci` | **Recommended for PRs** — native agent that detects changed files, scans them, and publishes a comment on the PR/MR automatically. |
-
-For step-by-step examples and short snippets, see [EXAMPLES.md](EXAMPLES.md#advanced-usage).
+| `tmac ci --format all` | **Recommended for PRs** — detects all changed IaC files, posts a unified PR comment. |
+| `tmac scan / cfn / k8s / bicep / compose` | Full-directory audit on pushes to `main` or during local development. |
+| `tmac plan` | Block new Terraform risk before `apply` (requires `tfplan.json`). |
 
 ---
 
-## GitHub Actions — Official Action (`tmac ci`)
+## GitHub Actions — Official Action (all formats)
 
-The simplest integration. The token is injected automatically and the PR comment is published only on `pull_request` events.
+The recommended setup. The action auto-installs `tmac-stride` from PyPI, runs `tmac ci --format all` on the PR diff, and posts a single unified threat comment covering every changed IaC file.
 
 ```yaml
 # .github/workflows/tmac.yml
-name: TMAC Security Review
+name: TMAC Threat Model Review
 
 on:
   pull_request:
-    paths:
-      - "**.tf"
-  push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   pull-requests: write
@@ -36,40 +30,108 @@ jobs:
   threat-model:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0        # required for delta mode
+          fetch-depth: 0          # required for delta mode
 
-      - name: Install TMAC
-        run: pip install tmac-stride
-
-      - uses: ./                # or: tmac-security/tmac-action@v1.6.0
+      - uses: MoisesTapia/tmac-ai@v1.6.0
         with:
-          dir: ./infra
+          format: all             # scan every IaC format in the diff (default)
           fail-on: high
-          delta-only: "true"
           comment: "true"
-          report-format: Markdown
+          report-format: md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
 ### Action inputs
 
 | Input | Default | Description |
 | :--- | :--- | :--- |
-| `dir` | `.` | Terraform directory to analyze. |
+| `format` | `all` | IaC format: `terraform`, `cfn`, `k8s`, `bicep`, `compose`, `all`. |
+| `dir` | `.` | Root directory to scan. |
 | `fail-on` | `high` | Severity threshold: `critical`, `high`, `medium`, `low`. |
-| `delta-only` | `true` | Analyze only `.tf` files changed in the PR. |
-| `comment` | `true` | Publish a PR comment. |
-| `report-format` | `Markdown` | Report format: `Markdown`, `html`, `json`. |
+| `delta-only` | `true` | Scan only files changed in the PR diff. |
+| `comment` | `true` | Publish a PR comment with the findings summary. |
+| `report-format` | `md` | Report format: `md`, `html`, `json` (SARIF). |
 | `output` | workspace default | Report output path. |
+| `version` | (latest) | Pin `tmac-stride` version: `1.6.0`. |
+| `python-version` | `3.11` | Python version for installing tmac-stride. |
 
 The report is always uploaded as a workflow artifact regardless of the exit code.
 
+### PR comment format
+
+When `format: all` and `comment: true`, TMAC posts one comment covering all formats:
+
+```
+## 🛡️ TMAC Threat Model Analysis
+
+**Status:** 🔴 BLOCKED — 3 critical findings
+
+**Summary:** 3 threats introduced, 0 resolved
+
+| Severity | Count |
+| --- | --- |
+| 🔴 Critical | 1 |
+| 🟠 High | 2 |
+
+<details>
+<summary>🔴 Critical — 1 finding</summary>
+
+| Resource | Rule | File | STRIDE | Mitigation |
+| --- | --- | --- | --- | --- |
+| `docker_service.app` | `TMAC-DC-VOL-001` | docker-compose.yml:12 | Elevation of Privilege | Remove Docker socket mount |
+
+</details>
+<details>
+<summary>🟠 High — 2 findings</summary>
+...
+</details>
+
+📎 Full report: tmac-report.md
+```
+
 ---
 
-## GitHub Actions — `tmac scan` (full scan + SARIF)
+## GitHub Actions — Per-format workflows
 
-Audits the full infrastructure and uploads results to GitHub Code Scanning:
+For repositories with a single IaC format, use the specific format:
+
+```yaml
+# Kubernetes only
+- uses: MoisesTapia/tmac-ai@v1.6.0
+  with:
+    format: k8s
+    dir: ./k8s
+    fail-on: high
+
+# CloudFormation only
+- uses: MoisesTapia/tmac-ai@v1.6.0
+  with:
+    format: cfn
+    dir: ./stacks
+    fail-on: high
+
+# Azure Bicep only
+- uses: MoisesTapia/tmac-ai@v1.6.0
+  with:
+    format: bicep
+    dir: ./azure
+
+# Docker Compose only
+- uses: MoisesTapia/tmac-ai@v1.6.0
+  with:
+    format: compose
+    dir: .
+    fail-on: critical
+```
+
+---
+
+## GitHub Actions — Full scan on push to main
+
+Scan the complete infrastructure state and upload SARIF to GitHub Code Scanning:
 
 ```yaml
 name: TMAC Full Scan
@@ -77,222 +139,99 @@ name: TMAC Full Scan
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      - "**.tf"
 
 permissions:
-  security-events: write
   contents: read
+  security-events: write
 
 jobs:
-  tmac-scan:
+  scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install TMAC
         run: pip install tmac-stride
 
-      - name: Run TMAC scan
-        run: |
-          tmac scan \
-            --dir ./infra \
-            --exclude .terraform \
-            --report json \
-            --output tmac-results.sarif \
-            --fail-on high \
-            --no-color
-        continue-on-error: true
+      - name: Scan Terraform
+        run: tmac scan --dir ./infra --report json --output tmac.sarif --fail-on high
 
-      - name: Upload SARIF to GitHub Security
-        if: always()
+      - name: Scan Kubernetes
+        run: tmac k8s --dir ./k8s --report json --output k8s.sarif --fail-on high
+
+      - name: Upload to Code Scanning
         uses: github/codeql-action/upload-sarif@v3
         with:
-          sarif_file: tmac-results.sarif
-          category: tmac-threat-model
-
-      - name: Upload report artifact
+          sarif_file: tmac.sarif
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tmac-report
-          path: tmac-results.sarif
 ```
 
 ---
 
-## GitHub Actions — `tmac plan` (delta over tfplan)
-
-Blocks the merge when the Terraform plan introduces Critical threats:
-
-```yaml
-name: TMAC Delta Risk Analysis
-
-on:
-  pull_request:
-    paths:
-      - "**.tf"
-
-jobs:
-  tmac-plan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.7.0"
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install TMAC
-        run: pip install tmac-stride
-
-      - name: Terraform Init & Plan
-        run: |
-          terraform init
-          terraform plan -out=plan.bin
-          terraform show -json plan.bin > plan.json
-        working-directory: ./infra
-
-      - name: Run TMAC Delta Analysis
-        run: |
-          tmac plan \
-            --plan-file ./infra/plan.json \
-            --report md \
-            --output tmac-delta.md \
-            --fail-on critical \
-            --no-color
-
-      - name: Upload Delta Report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tmac-delta-report
-          path: tmac-delta.md
-```
-
----
-
-## GitLab CI — Official Template
-
-Include the official template in your `.gitlab-ci.yml`. `CI_JOB_TOKEN` is injected automatically.
+## GitLab CI — All formats
 
 ```yaml
 # .gitlab-ci.yml
 include:
-  - project: tmac-security/tmac-ci
+  - project: MoisesTapia/tmac-ai
     file: /ci/gitlab/tmac.gitlab-ci.yml
 
-# Override variables (optional — defaults match the GitHub Action)
 variables:
-  TMAC_DIR: "./infra"
-  TMAC_FAIL_ON: "high"
+  TMAC_DIR: ./infra
+  TMAC_FAIL_ON: high
   TMAC_DELTA_ONLY: "true"
-  TMAC_COMMENT: "true"
+  TMAC_COMMENT_MR: "true"
 ```
 
-The `tmac` job defined in the template:
-- Publishes a comment on the MR only when `CI_PIPELINE_SOURCE == "merge_request_event"`.
-- Stores the report artifact with `when: always`.
-- A comment publish failure **does not fail the job** — the exit code is always findings-based.
-
-### Available CI/CD variables
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `TMAC_DIR` | `.` | Directory to analyze. |
-| `TMAC_FAIL_ON` | `high` | Severity threshold. |
-| `TMAC_DELTA_ONLY` | `true` | Restrict to changed files. |
-| `TMAC_COMMENT` | `true` | Publish comment on the MR. |
-
-### GitLab CI — Manual job (without template)
+Or inline for multi-format repos:
 
 ```yaml
-tmac-security-scan:
-  stage: test
+tmac-threat-model:
   image: python:3.11-slim
+  stage: security
   before_script:
-    - pip install tmac-stride
+    - pip install --quiet tmac-stride
   script:
-    - |
-      tmac ci \
-        --dir "${TMAC_DIR:-.}" \
-        --fail-on "${TMAC_FAIL_ON:-high}" \
-        --base-ref "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" \
-        --head-ref "${CI_COMMIT_SHA}" \
-        --comment \
-        --platform gitlab \
-        --output tmac-report.md
+    - tmac scan   --dir ./infra    --fail-on high --report json --output infra.sarif
+    - tmac k8s    --dir ./k8s      --fail-on high --report json --output k8s.sarif
+    - tmac cfn    --dir ./stacks   --fail-on high --report json --output cfn.sarif
+    - tmac bicep  --dir ./azure    --fail-on high --report json --output bicep.sarif
+    - tmac compose --dir .          --fail-on critical
   artifacts:
-    paths:
-      - tmac-report.md
     when: always
-    expire_in: 30 days
+    paths:
+      - "*.sarif"
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH'
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 ```
 
 ---
 
-## Docker — Scan in any CI/CD
-
-Use the official Docker image without needing Python on the runner:
+## Docker
 
 ```bash
+# Terraform scan
 docker run --rm \
   -v $(pwd)/infra:/scan:ro \
   -v $(pwd)/output:/out \
-  tmac-security/tmac:latest scan \
-    --dir /scan \
-    --report html \
-    --output /out/report.html \
-    --fail-on high
-```
+  tmac-security/tmac:latest scan --dir /scan --output /out/report.html
 
-```yaml
-# GitHub Actions — using the Docker image directly
-- name: TMAC scan via Docker
-  run: |
-    docker run --rm \
-      -v ${{ github.workspace }}/infra:/scan:ro \
-      -v ${{ github.workspace }}:/out \
-      tmac-security/tmac:latest scan \
-        --dir /scan \
-        --report json \
-        --output /out/tmac-results.sarif \
-        --fail-on high \
-        --no-color
-```
+# Kubernetes scan
+docker run --rm \
+  -v $(pwd)/k8s:/scan:ro \
+  tmac-security/tmac:latest k8s --dir /scan --fail-on high
 
-```yaml
-# GitLab CI — using the Docker image as the job image
-tmac-docker:
-  image: tmac-security/tmac:latest
-  script:
-    - tmac scan --dir ./infra --report json --output tmac-results.sarif --fail-on high --no-color
-  artifacts:
-    paths:
-      - tmac-results.sarif
-    when: always
+# Docker Compose scan
+docker run --rm \
+  -v $(pwd):/scan:ro \
+  tmac-security/tmac:latest compose --dir /scan --fail-on critical
 ```
 
 ---
 
-## Pre-commit hook
+## Pre-commit hooks
 
-Block commits that introduce security threats before pushing:
+Add security gates before every commit — each hook is automatically skipped when no matching staged files are present.
 
 ```yaml
 # .pre-commit-config.yaml
@@ -300,41 +239,18 @@ repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
     rev: v1.6.0
     hooks:
+      - id: tmac           # Terraform: *.tf, *.tofu
+      - id: tmac-cfn       # CloudFormation: *.yaml, *.json
+      - id: tmac-k8s       # Kubernetes: *.yaml (auto-detects via apiVersion/kind)
+      - id: tmac-bicep     # Azure: *.bicep
+      - id: tmac-compose   # Docker Compose: docker-compose.yml, compose.yaml
+```
+
+Add only the hooks relevant to your stack. Each hook accepts `args: [--fail-on, high]` to match your CI policy:
+
+```yaml
       - id: tmac
-        args: ["--fail-on", "high"]   # optional
+        args: [--fail-on, high]
+      - id: tmac-k8s
+        args: [--fail-on, critical]
 ```
-
-```bash
-pip install pre-commit
-pre-commit install
-```
-
-**Hook behavior:**
-- ✅ Commit allowed → no findings above the threshold.
-- ❌ Commit blocked → findings ≥ threshold or execution error (exit 3).
-- ⏭️ Hook skipped automatically → no staged `.tf` files.
-
----
-
-## Quick Reference Table
-
-| Platform | Method | PR Comment | Artifact | Token |
-| :--- | :--- | :--- | :--- | :--- |
-| GitHub Actions (official Action) | `uses: tmac-security/tmac-action@v1.6.0` | ✅ automatic | ✅ `upload-artifact` | `GITHUB_TOKEN` (automatic) |
-| GitHub Actions (`tmac ci` manual) | `run: tmac ci ...` | ✅ manual | ✅ manual | `GITHUB_TOKEN` (automatic) |
-| GitHub Actions (`tmac scan` + SARIF) | `run: tmac scan ...` | ❌ | ✅ SARIF + Code Scanning | — |
-| GitLab CI (official template) | `include: /ci/gitlab/tmac.gitlab-ci.yml` | ✅ automatic on MR | ✅ `when: always` | `CI_JOB_TOKEN` (automatic) |
-| GitLab CI (manual job) | `tmac ci ...` script | ✅ manual | ✅ manual | `CI_JOB_TOKEN` (automatic) |
-| Docker | `docker run tmac-security/tmac:latest` | ❌ | ✅ mounted volume | — |
-| Pre-commit | Local hook | ❌ | ❌ | — |
-
----
-
-## Token and Security Notes
-
-- The token is **never** passed as a CLI argument — always read from an environment variable.
-- GitHub Actions: `GITHUB_TOKEN` is injected automatically by the runner.
-- GitLab CI: `CI_JOB_TOKEN` is injected automatically by the runner.
-- Custom token: export `TMAC_TOKEN=<value>` before running `tmac ci`.
-- Fork PRs: the token may lack comment-write permission → TMAC detects this, skips the comment, and uploads the artifact regardless.
-- All output that might contain the token is passed through automatic redaction (`***REDACTED***`).

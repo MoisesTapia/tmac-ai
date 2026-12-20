@@ -1,12 +1,15 @@
-# TMAC VSCode Extension
+# TMAC VSCode Extension v0.2.0
 
 The TMAC VSCode Plugin brings threat analysis directly into your editor. It shells out to your locally installed `tmac` CLI, parses its SARIF 2.1.0 output, and surfaces findings as inline diagnostics, hover tooltips, a sidebar panel, and a status bar badge — all without leaving VSCode.
+
+**v0.2.0** extends support beyond Terraform to all 5 IaC formats: `.tf`/`.tofu` (Terraform), `.yaml`/`.yml` (Kubernetes + CloudFormation), `.bicep` (Azure), `docker-compose.yml` / `compose.yaml` (Docker Compose).
 
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
+- [Supported File Types](#supported-file-types)
 - [Commands](#commands)
 - [Settings](#settings)
 - [Status Bar](#status-bar)
@@ -32,6 +35,19 @@ The extension does **not** bundle the Python engine. You must have `tmac` access
 
 ---
 
+## Supported File Types
+
+| File type | tmac command used | What gets diagnosed |
+| :--- | :--- | :--- |
+| `*.tf`, `*.tofu` | `tmac scan` | Terraform / OpenTofu resources |
+| `docker-compose.yml`, `compose.yaml` | `tmac compose` | Docker Compose services |
+| `*.bicep` | `tmac bicep` | Azure Bicep/ARM resources |
+| `*.yaml`, `*.yml`, `*.json` | `tmac k8s` + `tmac cfn` (both) | Kubernetes manifests and CloudFormation templates |
+
+For `.yaml` / `.yml` files the extension runs both `tmac k8s` and `tmac cfn` on the workspace folder. Each parser uses `can_parse()` to silently skip files that don't match its format, so only real K8s or CFN files produce diagnostics.
+
+---
+
 ## Installation
 
 ### Option 1 — From VSIX (local build)
@@ -46,7 +62,7 @@ cd tmac-ai
 npm install
 npm run build
 npx vsce package
-# → generates tmac-vscode-plugin-0.1.0.vsix
+# → generates tmac-vscode-plugin-0.2.0.vsix
 
 # 3. Install in VSCode via CLI
 code --install-extension tmac-vscode-plugin-0.1.0.vsix
@@ -109,7 +125,7 @@ Open via `Cmd+Shift+P` → `TMAC: Open Settings`, or navigate to **Preferences �
 | Setting | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `tmac.executablePath` | `string` | `""` | Absolute path to the `tmac` binary. Leave empty to use the system PATH. Example: `/opt/anaconda3/bin/tmac`. |
-| `tmac.scanOnSave` | `boolean` | `true` | Automatically scan the workspace when a `.tf` file is saved. Set to `false` to scan only on demand. |
+| `tmac.scanOnSave` | `boolean` | `true` | Automatically scan the workspace when a supported IaC file is saved (`.tf`, `.yaml`, `.bicep`, `docker-compose.yml`). Set to `false` to scan only on demand. |
 | `tmac.scanDelay` | `number` | `1000` | Debounce delay in milliseconds between the last save event and scan start. Increase this on large workspaces. |
 | `tmac.excludePatterns` | `string[]` | `[]` | Glob patterns of paths to exclude from scanning. Example: `[".terraform/**", "modules/vendor/**"]`. |
 | `tmac.failOn` | `string` | `"critical"` | Minimum severity threshold passed to `tmac scan --fail-on`. Options: `critical`, `high`, `medium`, `low`, `info`. |

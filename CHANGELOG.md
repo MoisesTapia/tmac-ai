@@ -9,44 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **`python-hcl2` upgraded to `>=8.1.4,<9`** — 4.x rejected valid modern HCL (e.g. a conditional
-  expression inside an object followed by more keys), causing `tmac scan` to exit 3 on real-world
-  modules like `terraform-aws-eks`. 8.x parses them correctly.
-- **`SerializationOptions` applied to `hcl2.load()`** in `TerraformParser` — 8.x changed the
-  default serialization: strings were returned with extra quoting (`'"web"'` instead of `'web'`)
-  and blocks got `__is_block__` markers.  `strip_string_quotes=True, explicit_blocks=False`
-  restores the pre-5 value shape so all existing STRIDE rules keep matching without modification.
-- **`ParseError` and `parse_strict()`** added to the parser layer — surfaces parse failures
-  explicitly in contexts where silent `[]` is not acceptable (tests, CI strict mode).
-- **`regex` added as an explicit dependency** — required by `python-hcl2 >= 8.x`.
-- **Engine: resolve paths through nested block lists** — attribute paths like
-  `rule.apply_server_side_encryption_by_default.sse_algorithm` now correctly descend through any
-  number of nested HCL block-list levels. Previously the path resolved to `None`, causing
-  `not_exists` rules to fire on correctly-configured resources (6 false positives removed).
-- **`not_regex` condition added to the engine** — four rules in the catalog used it while the
-  engine returned `False` for all inputs; they now fire correctly.
-- **PR/MR comments: collapsible findings + file:line GitHub links** — findings are grouped by
-  severity in `<details>` blocks; each finding links directly to its file and line in the PR head
-  (not the default branch). Table cells escape untrusted resource names and file paths.
-- **Report artifact always written locally** even when no CI token is present (previously
-  skipped), so the report is always available for local inspection.
-
 ### Added
 
-- **+552 STRIDE rules** (`threats_extended.yaml` + `security_attrs.yaml`) — 174 new Terraform
-  resource types covered: Bedrock, IoT, SageMaker, WAFv2, and more. Total: **1,072 Terraform +
-  43 CloudFormation rules**.
-- **`is_unresolved_reference()`** in `tmac.models.resource` — guards the evaluator against
-  CloudFormation deploy-time values (`{"Ref": "..."}`, `{"Fn::*": ...}`) that cannot be compared
-  statically.
-- **`tmac.engine.severity` module** — extracts `SEVERITY_LEVELS` from `cli.py` to break the
-  `cli → ci/runner → cli` circular import.
-- **`scripts/generate_rules_doc.py`** — generates `DOCS/RULES.md` from the rule YAML; a new
-  test (`test_rules_doc.py`) fails the build when the doc is stale.
-- **`DOCS/RULES.md`** regenerated for 1,072 Terraform rules.
-- **`DOCS/WRITING_RULES.md`** documents the new `not_regex` condition.
+- **Multi-format support** — TMAC now covers 5 IaC formats with a pluggable parser architecture:
+  - `tmac cfn` — AWS CloudFormation (YAML/JSON): 107+ STRIDE rules, 32 services
+  - `tmac k8s` — Kubernetes: 85 STRIDE rules (OWASP K8s Top 10, CNCF, NCC threat model)
+  - `tmac bicep` — Azure Bicep/ARM: 88 STRIDE rules, 24 Azure services (AKS, Storage, NSG, Key Vault, SQL, App Service, Redis, App Gateway, API Management, etc.)
+  - `tmac compose` — Docker Compose: 37 STRIDE rules (OWASP Docker Security Cheat Sheet + CIS Docker Benchmark)
+  - OpenTofu support: `.tofu` files parsed alongside `.tf`
+- **`tmac ci --format all`** — the CI agent now detects changed IaC files for all 5 formats in a single PR diff, routes each file to the right parser, merges all findings, and posts one unified PR comment. Replaces per-format subcommand dispatch in `entrypoint.sh`.
+- **`tmac diagram --iac-format`** — the diagram command now supports all 5 formats. Format-specific edge extractors detect cross-resource dependencies: `Ref`/`GetAtt` for CFN, `serviceAccountName`/`volumes`/`roleRef` for K8s, `dependsOn` for Bicep, `depends_on`/`volumes_from` for Compose.
+- **VSCode Extension v0.2.0** — extension now triggers on all supported IaC file types: `.tf`, `.yaml`/`.yml` (K8s + CFN), `.bicep`, `docker-compose.yml`. Uses `detectFormatsForFile()` to select the right `tmac <format>` command per saved file. Runs multiple parsers in parallel for ambiguous `.yaml` files.
+- **Pre-commit hooks for all formats** — `.pre-commit-hooks.yaml` now defines 5 hooks: `tmac`, `tmac-cfn`, `tmac-k8s`, `tmac-bicep`, `tmac-compose`. Each hook is skipped when no matching staged files are present.
+- **GitHub Action improvements** — `format: all` default scans every IaC format automatically; added `version`, `python-version` inputs; `outputs.report-path`, `outputs.findings-count` exposed; action installs `tmac-stride` from PyPI.
+- **1,325+ total STRIDE rules** — 1,072 Terraform + 107 CloudFormation + 85 Kubernetes + 88 Azure + 37 Docker Compose.
+
+### Fixed
+
+- **`python-hcl2` upgraded to `>=8.1.4,<9`** — 4.x rejected valid modern HCL (e.g. a conditional expression inside an object followed by more keys), causing `tmac scan` to exit 3 on real-world modules like `terraform-aws-eks`.
+- **Engine: resolve paths through nested block lists** — `rule.apply_server_side_encryption_by_default.sse_algorithm` paths now correctly descend through nested HCL block-list levels (removed 6 false positives).
+- **`not_regex` condition** — 4 rules used it while the engine always returned `False`; now works correctly.
+- **`regex`/`not_regex` on lists** — evaluator now applies any-semantics for string lists (e.g. `volumes`, `ports`, `cap_add`), enabling correct firing for Docker Compose and Kubernetes rules.
+- **`datetime.utcnow()` deprecation** — replaced with `datetime.now(timezone.utc)` throughout; eliminates 824 DeprecationWarnings in the test suite.
+- **PR comment file links** — links now point to the PR head ref (not the default branch), preventing 404s. Table cells escape untrusted resource names.
+- **Report artifact always written locally** — the report file is now always written even when no CI token is present.
+- **Package renamed `tmac` → `tmac-stride`** — the name `tmac` on PyPI was taken by an unrelated package; the CLI command and Python module name (`import tmac`) are unchanged.
+
+### Changed
+
+- **`requirements.txt` pinned** — regenerated by `pip-compile` with exact `==` versions for all transitive dependencies. `requirements.in` and `requirements-dev.in` added as source files.
+- **`discover_files()`** extracted as a module-level function in `scanner.py`; shared by `Scanner` and `DiagramService` for consistent file discovery across all parsers.
+- **`DiagramService` now injectable** — accepts `parser` and `iac_format` parameters; uses `discover_files()` for format-agnostic file discovery.
+- **GitHub Actions versions** bumped to latest (SHA-pinned): `actions/checkout@v7.0.1`, `actions/setup-python@v7.0.0`, `actions/upload-artifact@v7.0.2`.
 
 ---
 
