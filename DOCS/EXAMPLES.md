@@ -1,37 +1,32 @@
-# Usage Examples — TMAC v1.6.0
+# Usage Examples — TMAC v2.0.0
 
-This guide covers TMAC usage from simple one-liners to fully automated CI/CD pipelines. For the complete option reference, see [COMMANDS.md](COMMANDS.md). For CI/CD pipeline templates, see [CICD.md](CICD.md).
+Practical examples for every IaC format and integration pattern. For the full option reference see [COMMANDS.md](COMMANDS.md); for CI/CD pipeline templates see [CICD.md](CICD.md).
 
 ## Table of Contents
 
-- [Basic usage](#basic-usage)
-  - [1. Scan a directory](#1-scan-a-directory)
-  - [2. Analyze a Terraform plan](#2-analyze-a-terraform-plan)
-  - [3. Generate an architecture diagram](#3-generate-an-architecture-diagram)
-- [Intermediate usage](#intermediate-usage)
-  - [4. Exclude directories and modules](#4-exclude-directories-and-modules)
-  - [5. Thresholds and report formats](#5-thresholds-and-report-formats)
-  - [6. Suppress false positives](#6-suppress-false-positives)
-  - [7. Custom rules](#7-custom-rules)
-  - [8. Basic CI/CD scan (changed files only)](#8-basic-cicd-scan-changed-files-only)
-- [Advanced usage](#advanced-usage)
-  - [9. Full pipeline in one line](#9-full-pipeline-in-one-line)
-  - [10. CI agent with PR comment](#10-ci-agent-with-pr-comment)
-  - [11. Diagram with embedded metadata](#11-diagram-with-embedded-metadata)
-  - [12. GitHub Action (official)](#12-github-action-official)
-  - [13. GitLab CI template (official)](#13-gitlab-ci-template-official)
-  - [14. Docker — scan in a container](#14-docker--scan-in-a-container)
-  - [15. Pre-commit hook](#15-pre-commit-hook)
-  - [16. SARIF upload to GitHub Code Scanning](#16-sarif-upload-to-github-code-scanning)
-- [Included example architectures](#included-example-architectures)
+**By format**
+- [Terraform](#terraform)
+- [CloudFormation](#cloudformation)
+- [Kubernetes](#kubernetes)
+- [Azure Bicep / ARM](#azure-bicep--arm)
+- [Docker Compose](#docker-compose)
+- [Multi-format (all at once)](#multi-format-all-at-once)
+
+**By use case**
+- [CI/CD — PR delta scan + comment](#cicd--pr-delta-scan--comment)
+- [Architecture diagrams](#architecture-diagrams)
+- [MCP Server — conversational threat modeling](#mcp-server--conversational-threat-modeling)
+- [Suppressing false positives](#suppressing-false-positives)
+- [Custom rules](#custom-rules)
+- [Docker](#docker)
+- [Pre-commit hooks](#pre-commit-hooks)
+- [SARIF → GitHub Code Scanning](#sarif--github-code-scanning)
 
 ---
 
-## Basic usage
+## Terraform
 
-### 1. Scan a directory
-
-The simplest scenario: scan a local Terraform directory and view findings in the terminal.
+### Scan a directory
 
 ```bash
 # HTML report (default)
@@ -40,96 +35,534 @@ tmac scan --dir ./infra
 # Markdown report
 tmac scan --dir ./infra --report md --output infra-threats.md
 
-# JSON/SARIF report
+# JSON/SARIF 2.1.0
 tmac scan --dir ./infra --report json --output results.sarif
+
+# With embedded Mermaid dependency diagram
+tmac scan --dir ./infra --report html --diagram
 ```
 
-The HTML report opens in any browser and shows each finding with its severity, resource, STRIDE category, and mitigation.
+### Analyze a Terraform plan (risk delta)
 
-### 2. Analyze a Terraform plan
-
-Detect threats only in the resources that are going to change — no noise from pre-existing technical debt.
+Detect threats only in the resources that will **change** — no noise from existing technical debt.
 
 ```bash
-# Step 1: generate the plan
 terraform plan -out=plan.bin
-
-# Step 2: export to JSON
 terraform show -json plan.bin > plan.json
+tmac plan --plan-file plan.json --fail-on critical
+```
 
-# Step 3: analyze the delta
+The report shows **RiskDelta** = threats introduced − threats resolved, with `NEW`, `MODIFIED`, and `REMOVED` labels.
+
+### OpenTofu
+
+```bash
+tofu plan -out=plan.bin
+tofu show -json plan.bin > plan.json
 tmac plan --plan-file plan.json
 ```
 
-The report shows the **RiskDelta** = threats introduced − threats resolved, with `NEW`, `MODIFIED`, and `REMOVED` labels per resource.
+TMAC picks up `.tofu` files alongside `.tf` automatically.
 
-### 3. Generate an architecture diagram
+---
 
-Build the dependency graph between Terraform resources and export it.
+## CloudFormation
+
+### Scan templates
 
 ```bash
-# Mermaid diagram (paste into GitHub / GitLab)
-tmac diagram --dir ./infra
+# Scan a directory of CloudFormation YAML/JSON templates
+tmac cfn --dir ./stacks --fail-on high
 
-# View the output file
-cat tmac-diagram.mmd
+# HTML report with embedded diagram
+tmac cfn --dir ./stacks --report html --diagram
+
+# SARIF output for GitHub Code Scanning
+tmac cfn --dir ./stacks --report json --output cfn.sarif
+```
+
+The parser detects CloudFormation files by content (`AWSTemplateFormatVersion` or `Type: AWS::*`), so `.yaml` files that are Kubernetes or CI configs are automatically excluded.
+
+### Suppress false positives in a CFN template
+
+```yaml
+# template.yaml — YAML format
+Resources:
+  # tmac:ignore[TMAC-CFN-S3-001]
+  PublicAssets:
+    Type: AWS::S3::Bucket
+    Properties:
+      AccessControl: PublicRead   # intentionally public CDN bucket
+```
+
+For JSON templates, use the `Metadata` block:
+
+```json
+{
+  "Resources": {
+    "PublicAssets": {
+      "Type": "AWS::S3::Bucket",
+      "Metadata": {
+        "tmac": { "ignore": ["TMAC-CFN-S3-001"] }
+      },
+      "Properties": { "AccessControl": "PublicRead" }
+    }
+  }
+}
+```
+
+### Analyze a CloudFormation change set (risk delta)
+
+Equivalent to `tmac plan` for CloudFormation — scan only the resources being Added or Modified.
+
+```bash
+# 1. Create the change set WITHOUT executing it
+aws cloudformation create-change-set \
+    --stack-name my-stack \
+    --change-set-name security-review \
+    --template-body file://template.yaml \
+    --capabilities CAPABILITY_IAM
+
+# 2. Export the change set description
+aws cloudformation describe-change-set \
+    --stack-name my-stack \
+    --change-set-name security-review \
+    --output json > change-set.json
+
+# 3. Analyze with TMAC
+tmac cfn-plan \
+    --template template.yaml \
+    --change-set change-set.json \
+    --fail-on high
+
+# Output: "CFN plan: 3 threats introduced, 1 resolved (net: +2)"
+```
+
+After review:
+```bash
+# Execute only if you're satisfied with the risk
+aws cloudformation execute-change-set \
+    --stack-name my-stack \
+    --change-set-name security-review
 ```
 
 ---
 
-## Intermediate usage
+## Kubernetes
 
-### 4. Exclude directories and modules
+### Scan manifests
 
 ```bash
-# Exclude .terraform and third-party modules
-tmac scan --dir ./infra \
-  --exclude .terraform \
-  --exclude "**/modules/vendor/**" \
-  --exclude "**/.terraform/**"
+# Scan all YAML manifests in a directory
+tmac k8s --dir ./k8s --fail-on high
+
+# RBAC and Pod Security focus
+tmac k8s --dir ./k8s --severity medium --report html
+
+# With embedded dependency diagram (shows serviceAccountName edges, etc.)
+tmac k8s --dir ./k8s --report html --diagram
 ```
 
-You can also declare exclusions permanently in `.tmac.yaml` at the repository root:
+The parser detects Kubernetes files by requiring both `apiVersion:` and `kind:` — rejects CloudFormation, CI configs, and plain YAML.
+
+### Suppress false positives via annotations
 
 ```yaml
-scan:
-  exclude:
-    - ".terraform"
-    - "**/.terraform/**"
-    - "modules/third-party/**"
+# deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node-exporter
+  annotations:
+    # Intentionally privileged — Prometheus node exporter requires host access
+    tmac/ignore: "TMAC-K8S-POD-001 TMAC-K8S-POD-010 TMAC-K8S-POD-013"
+spec:
+  template:
+    spec:
+      hostNetwork: true
+      hostPID: true
+      containers:
+        - name: node-exporter
+          securityContext:
+            privileged: true
 ```
 
-Then just run `tmac scan --dir ./infra` — TMAC picks up the config file automatically.
+For global suppression of a resource:
+```yaml
+  annotations:
+    tmac/ignore: "*"
+```
 
-### 5. Thresholds and report formats
+### Common K8s hardening patterns
+
+```yaml
+# Deployment pod template — passes all Pod Security rules
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: myapp:1.2.3@sha256:abc123...
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            limits:
+              cpu: "500m"
+              memory: "128Mi"
+```
+
+### Namespace with Pod Security Admission
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: production
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+---
+
+## Azure Bicep / ARM
+
+### Scan Bicep files
 
 ```bash
-# Fail only on Critical findings (tolerant of High and below)
-tmac scan --dir ./infra --fail-on critical
+# Scan .bicep files and ARM JSON templates
+tmac bicep --dir ./azure --fail-on high
 
-# Fail on High or above (stricter)
-tmac scan --dir ./infra --fail-on high
-
-# Show only High and Critical in the report
-tmac scan --dir ./infra --severity high --report md --output report.md
-
-# No ANSI colors (ideal for CI logs)
-tmac scan --dir ./infra --no-color --quiet
+# HTML report with diagram
+tmac bicep --dir ./azure --report html --diagram --output azure-report.html
 ```
 
-### 6. Suppress false positives
+### Scan ARM templates
 
-Add `tmac:ignore` comments directly in `.tf` files. See [COMMANDS.md — tmac:ignore](COMMANDS.md#suppressing-false-positives-tmacignore) for the full syntax.
+```bash
+# ARM JSON files are auto-detected by $schema
+tmac bicep --dir ./arm-templates --fail-on high
+```
+
+### Suppress false positives in Bicep
+
+```bicep
+// main.bicep
+// tmac:ignore[TMAC-AZ-STG-003]
+resource publicCdn 'Microsoft.Storage/storageAccounts@2021-02-01' = {
+  name: 'publiccdnassets'
+  // allowBlobPublicAccess: true — intentionally public CDN
+  properties: {
+    supportsHttpsTrafficOnly: true
+    allowBlobPublicAccess: true  // approved exception: CDN
+  }
+}
+```
+
+### Hardened Storage Account (passes all STG rules)
+
+```bicep
+resource secureStorage 'Microsoft.Storage/storageAccounts@2021-02-01' = {
+  name: storageAccountName
+  location: resourceGroup().location
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+  properties: {
+    supportsHttpsTrafficOnly: true
+    minimumTlsVersion: 'TLS1_2'
+    allowBlobPublicAccess: false
+    allowSharedKeyAccess: false
+    networkAcls: {
+      defaultAction: 'Deny'
+    }
+  }
+}
+```
+
+---
+
+## Docker Compose
+
+### Scan Compose files
+
+```bash
+# Scan docker-compose.yml / compose.yaml in the current directory
+tmac compose --dir . --fail-on critical
+
+# HTML report with diagram (shows depends_on edges)
+tmac compose --dir . --report html --diagram
+
+# Check only Critical and High
+tmac compose --dir . --severity high --report md
+```
+
+### Suppress false positives in Compose
+
+```yaml
+# docker-compose.yml
+services:
+  # tmac:ignore[TMAC-DC-VOL-001]
+  traefik:
+    image: traefik:v3.0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock  # approved: socket proxy
+    # Document the exception here
+```
+
+### Hardened service (passes all Compose rules)
+
+```yaml
+services:
+  api:
+    image: myapp:1.2.3@sha256:abc123def456...  # pinned digest
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"  # localhost only — not 0.0.0.0
+    mem_limit: 512m
+    pids_limit: 100
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: "on-failure:3"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+```
+
+---
+
+## Multi-format (all at once)
+
+### Local scan
+
+```bash
+# Scan every IaC format in the repo
+for dir in ./infra ./k8s ./stacks ./azure .; do
+  echo "=== $dir ===" && tmac scan --dir "$dir" 2>/dev/null || \
+  tmac cfn   --dir "$dir" 2>/dev/null || \
+  tmac k8s   --dir "$dir" 2>/dev/null || \
+  tmac bicep --dir "$dir" 2>/dev/null || \
+  tmac compose --dir "$dir" 2>/dev/null
+done
+```
+
+Or let the CI command auto-detect everything:
+
+```bash
+tmac ci --format all --dir . --no-delta-only --no-comment --fail-on high
+```
+
+---
+
+## CI/CD — PR delta scan + comment
+
+### GitHub Actions — unified PR comment (all formats)
+
+```yaml
+# .github/workflows/tmac.yml
+- uses: MoisesTapia/tmac-ai@v2.0.0
+  with:
+    format: all         # auto-detect Terraform, K8s, CFN, Bicep, Compose
+    fail-on: high
+    comment: "true"     # one unified PR comment
+    sarif-upload: "true" # → Security → Code Scanning tab
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### CLI — multi-format delta scan
+
+```bash
+# Analyze all changed IaC files in a PR
+tmac ci \
+  --format all \
+  --dir . \
+  --base-ref origin/main \
+  --head-ref HEAD \
+  --fail-on high \
+  --comment
+```
+
+### Format-specific CI
+
+```bash
+# Only Kubernetes changes
+tmac ci --format k8s --dir ./k8s --base-ref main --head-ref HEAD
+
+# Only CloudFormation
+tmac ci --format cfn --dir ./stacks --base-ref main --head-ref HEAD
+```
+
+---
+
+## Architecture diagrams
+
+### Terraform
+
+```bash
+# Mermaid (paste into GitHub issues, Notion, Obsidian)
+tmac diagram --dir ./infra
+
+# PNG with microservice grouping
+tmac diagram --dir ./infra --simplify --group --format png --output arch.png
+
+# draw.io XML for editing
+tmac diagram --dir ./infra --format drawio --output arch.drawio
+```
+
+### Kubernetes
+
+```bash
+# Shows edges: serviceAccountName, roleRef, volume references, Ingress → Service
+tmac diagram --iac-format k8s --dir ./k8s --format mermaid
+
+# Dot format for GraphViz processing
+tmac diagram --iac-format k8s --dir ./k8s --format dot | dot -Tsvg -o k8s-arch.svg
+```
+
+### CloudFormation
+
+```bash
+# Shows edges: Ref, Fn::GetAtt between resources
+tmac diagram --iac-format cfn --dir ./stacks --format mermaid --simplify
+```
+
+### Azure Bicep
+
+```bash
+# Shows edges: dependsOn, subnetId references
+tmac diagram --iac-format bicep --dir ./azure --format drawio
+```
+
+### Docker Compose
+
+```bash
+# Shows edges: depends_on, volumes_from, network_mode: service:*
+tmac diagram --iac-format compose --dir . --format mermaid
+# Example output:
+# graph TD
+#   docker_service_web["docker_service\nweb"]
+#   docker_service_db["docker_service\ndb"]
+#   docker_service_web -->|depends_on| docker_service_db
+```
+
+### Diagram embedded in a scan report
+
+```bash
+# Embeds the Mermaid diagram directly in the HTML/MD report
+tmac scan   --dir ./infra    --report html --diagram
+tmac k8s    --dir ./k8s      --report html --diagram
+tmac cfn    --dir ./stacks   --report md   --diagram
+tmac bicep  --dir ./azure    --report html --diagram
+tmac compose --dir .         --report html --diagram
+```
+
+---
+
+## MCP Server — conversational threat modeling
+
+Install the MCP server:
+
+```bash
+pip install "tmac-stride[mcp]"
+```
+
+Add to your MCP client config (`~/.claude/claude_desktop_config.json` or `.kiro/settings/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "tmac": {
+      "command": "python",
+      "args": ["-m", "tmac.mcp"]
+    }
+  }
+}
+```
+
+Then use natural language in Claude / Kiro / Cursor:
+
+**Quick security overview:**
+```
+You: What's the security posture of ./infra?
+Claude: [calls tmac_summary("./infra")]
+        → 🟠 HIGH risk: 12 findings across 8 files. 2 High findings should be
+           addressed before deployment. Most common threat: Information Disclosure.
+           Most affected resource: aws_s3_bucket.
+```
+
+**Drill into specifics:**
+```
+You: Show me all Critical K8s findings
+Claude: [calls tmac_get_findings("./k8s", iac_format="k8s", severity="critical")]
+        → 3 findings: privileged container, docker socket mount, cluster-admin binding
+```
+
+**Explain a rule:**
+```
+You: Explain TMAC-DC-VOL-001
+Claude: [calls tmac_explain("TMAC-DC-VOL-001")]
+        → "Docker socket mount (/var/run/docker.sock) gives the container full
+           control over the Docker daemon — equivalent to root on the host.
+           Remove it; use a socket proxy if Docker API access is needed."
+```
+
+**Visualize the architecture:**
+```
+You: Show my Compose stack as a dependency diagram
+Claude: [calls tmac_diagram(".", iac_format="compose")]
+        → Returns Mermaid graph showing service dependencies
+```
+
+**CloudFormation change set:**
+```
+You: Does this stack update introduce any new threats?
+Claude: [calls tmac_plan("./change-set.json")] (via CFNPlanScanner)
+        → "+2 introduced, -1 resolved. Net: +1.
+           Critical: InsecureBucket changes ACL to PublicRead"
+```
+
+**Browse the rule catalog:**
+```
+You: What AKS rules do you have?
+Claude: [calls tmac_list_rules(service="aks", iac_format="bicep")]
+        → 10 rules: RBAC disabled, local accounts, AAD integration,
+           private cluster, network policy, Defender for Containers...
+```
+
+---
+
+## Suppressing false positives
+
+### Terraform
 
 ```hcl
-# Ignore all rules for this resource (audited exception)
+# Global suppress (all rules, documented exception)
 # tmac:ignore
-resource "aws_s3_bucket" "public_static" {
-  bucket = "my-public-static-assets"
-  acl    = "public-read"
+resource "aws_s3_bucket" "public_cdn" {
+  bucket = "public-static-assets"
+  acl    = "public-read"   # intentionally public CDN — audited 2026-01-15
 }
 
-# Ignore one specific rule
+# Single rule suppress
 # tmac:ignore[TMAC-AWS-S3-001]
 resource "aws_s3_bucket" "cdn_assets" {
   bucket = "cdn-assets"
@@ -137,16 +570,54 @@ resource "aws_s3_bucket" "cdn_assets" {
 }
 ```
 
-### 7. Custom rules
-
-Write your own rules in YAML and point TMAC at that directory. See [WRITING_RULES.md](WRITING_RULES.md) for the full rule format.
+### CloudFormation (YAML)
 
 ```yaml
-# my-rules/custom.yaml
+# tmac:ignore[TMAC-CFN-S3-001]
+PublicAssets:
+  Type: AWS::S3::Bucket
+  Properties:
+    AccessControl: PublicRead
+```
+
+### Kubernetes (annotation)
+
+```yaml
+metadata:
+  annotations:
+    tmac/ignore: "TMAC-K8S-POD-001"       # one rule
+    # tmac/ignore: "*"                     # all rules
+```
+
+### Azure Bicep
+
+```bicep
+// tmac:ignore[TMAC-AZ-STG-003]
+resource publicCdn 'Microsoft.Storage/storageAccounts@2021-02-01' = { ... }
+```
+
+### Docker Compose
+
+```yaml
+services:
+  # tmac:ignore[TMAC-DC-VOL-001]
+  traefik:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+```
+
+---
+
+## Custom rules
+
+Write YAML rules and pass them with `--rules-dir`. Works for all 5 formats.
+
+```yaml
+# my-rules/terraform.yaml
 version: "1.0"
 rules:
-  - id: CUSTOM-AWS-S3-001
-    name: "S3 bucket missing environment tag"
+  - id: CUSTOM-AWS-S3-ENV-TAG
+    name: "S3 bucket missing Environment tag"
     resource_type: "aws_s3_bucket"
     check:
       attribute: "tags.Environment"
@@ -154,159 +625,81 @@ rules:
       values: []
     severity: "Medium"
     stride: "Repudiation"
-    description: "All buckets must carry an environment tag."
-    mitigation: "Add tags { Environment = \"prod\" }"
+    description: "All buckets must carry an Environment tag."
+    mitigation: 'Add tags { Environment = "prod" }'
+
+# my-rules/k8s.yaml
+  - id: CUSTOM-K8S-NS-TEAM
+    name: "Namespace missing team label"
+    resource_type: "k8s_namespace"
+    check:
+      attribute: "_labels.team"
+      condition: "not_exists"
+      values: []
+    severity: "Low"
+    stride: "Repudiation"
+    description: "All namespaces must have a team owner label."
+    mitigation: "Add label team: <team-name> to the namespace metadata."
 ```
 
 ```bash
-tmac scan --dir ./infra --rules-dir ./my-rules
-```
-
-### 8. Basic CI/CD scan (changed files only)
-
-`tmac ci` analyzes only the `.tf` files that changed between two git refs — ideal for pre-push hooks or lightweight pipelines.
-
-```bash
-# Analyze files changed between main and HEAD
-tmac ci --dir ./infra --base-ref main --head-ref HEAD
-
-# Generate report only, no PR comment
-tmac ci --dir ./infra --base-ref origin/main --head-ref HEAD --no-comment --fail-on high
-
-# Full scan (no delta restriction)
-tmac ci --dir ./infra --no-delta-only --fail-on critical
+tmac scan   --dir ./infra --rules-dir ./my-rules
+tmac k8s    --dir ./k8s   --rules-dir ./my-rules
+tmac cfn    --dir ./stacks --rules-dir ./my-rules
 ```
 
 ---
 
-## Advanced usage
-
-### 9. Full pipeline in one line
+## Docker
 
 ```bash
-terraform plan -out=plan.bin && \
-  terraform show -json plan.bin > plan.json && \
-  tmac plan --plan-file plan.json --fail-on critical --report md --output delta-report.md
-```
-
-### 10. CI agent with PR comment
-
-When running inside a real pipeline with CI environment variables available, `tmac ci` auto-detects the platform, reads the token from the environment, and publishes the comment.
-
-```bash
-# GitHub Actions — GITHUB_TOKEN is injected automatically
-tmac ci \
-  --dir ./infra \
-  --base-ref "$GITHUB_BASE_REF" \
-  --head-ref "$GITHUB_HEAD_REF" \
-  --fail-on high \
-  --comment \
-  --platform github
-
-# GitLab CI — CI_JOB_TOKEN is injected automatically
-tmac ci \
-  --dir "${TMAC_DIR:-.}" \
-  --base-ref "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" \
-  --head-ref "${CI_COMMIT_SHA}" \
-  --fail-on high \
-  --comment \
-  --platform gitlab
-```
-
-### 11. Diagram with embedded metadata
-
-Generate a clean architecture diagram plus a security metadata document for manual threat modeling:
-
-```bash
-# Diagram as PNG + JSON metadata
-tmac diagram --dir ./infra \
-  --simplify \
-  --group \
-  --format png \
-  --output arch.png \
-  --metadata \
-  --metadata-format json
-
-# Embed the diagram directly in the scan HTML report
-tmac scan --dir ./infra --report html --output report.html --diagram
-```
-
-### 12. GitHub Action (official)
-
-For the complete workflow YAML and all available inputs, see [CICD.md — GitHub Actions](CICD.md#github-actions--official-action-tmac-ci).
-
-```yaml
-# .github/workflows/tmac.yml
-- uses: actions/checkout@v4
-  with:
-    fetch-depth: 0
-
-- name: Install TMAC
-  run: pip install tmac-stride
-
-- uses: ./   # or: tmac-security/tmac-action@v1.6.0
-  with:
-    dir: ./infra
-    fail-on: high
-    delta-only: "true"
-    comment: "true"
-    report-format: Markdown
-```
-
-### 13. GitLab CI template (official)
-
-For the complete template and variable reference, see [CICD.md — GitLab CI](CICD.md#gitlab-ci--official-template).
-
-```yaml
-# .gitlab-ci.yml
-include:
-  - project: tmac-security/tmac-ci
-    file: /ci/gitlab/tmac.gitlab-ci.yml
-
-variables:
-  TMAC_FAIL_ON: "high"
-  TMAC_DIR: "./infra"
-```
-
-### 14. Docker — scan in a container
-
-No Python installation needed on the host.
-
-```bash
-# Basic scan
+# Terraform scan
 docker run --rm \
   -v $(pwd)/infra:/scan:ro \
   -v $(pwd)/reports:/out \
   tmac-security/tmac:latest scan \
-    --dir /scan \
-    --report html \
-    --output /out/report.html \
-    --fail-on high
+    --dir /scan --report html --output /out/report.html
 
-# Plan delta analysis
+# Kubernetes scan
 docker run --rm \
-  -v $(pwd)/plan.json:/plan.json:ro \
-  -v $(pwd)/reports:/out \
-  tmac-security/tmac:latest plan \
-    --plan-file /plan.json \
-    --report md \
-    --output /out/delta.md
+  -v $(pwd)/k8s:/scan:ro \
+  tmac-security/tmac:latest k8s --dir /scan --fail-on high
+
+# Docker Compose scan
+docker run --rm \
+  -v $(pwd):/scan:ro \
+  tmac-security/tmac:latest compose --dir /scan --fail-on critical
+
+# CloudFormation change set
+docker run --rm \
+  -v $(pwd)/stacks:/stacks:ro \
+  tmac-security/tmac:latest cfn-plan \
+    --template /stacks/template.yaml \
+    --change-set /stacks/change-set.json
 ```
 
-For Docker usage inside a GitHub Actions or GitLab CI pipeline, see [CICD.md — Docker](CICD.md#docker--scan-in-any-cicd).
+---
 
-### 15. Pre-commit hook
+## Pre-commit hooks
 
-Block commits that introduce security threats before they are pushed. See [CICD.md — pre-commit](CICD.md#pre-commit-hook) for details.
+Add security gates for all IaC formats — each hook runs only when matching files are staged.
 
 ```yaml
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
-    rev: v1.6.0
+    rev: v2.0.0
     hooks:
-      - id: tmac
-        args: ["--fail-on", "high"]
+      - id: tmac           # Terraform: *.tf, *.tofu
+        args: [--fail-on, high]
+      - id: tmac-cfn       # CloudFormation: *.yaml, *.json
+        args: [--fail-on, high]
+      - id: tmac-k8s       # Kubernetes: *.yaml
+        args: [--fail-on, critical]
+      - id: tmac-bicep     # Azure Bicep: *.bicep
+        args: [--fail-on, high]
+      - id: tmac-compose   # Docker Compose: docker-compose.yml
+        args: [--fail-on, critical]
 ```
 
 ```bash
@@ -314,53 +707,63 @@ pip install pre-commit
 pre-commit install
 ```
 
-### 16. SARIF upload to GitHub Code Scanning
+---
 
-For the full workflow YAML, see [CICD.md — GitHub Actions tmac scan + SARIF](CICD.md#github-actions--tmac-scan-full-scan--sarif).
+## SARIF → GitHub Code Scanning
+
+Generate SARIF for every format and upload to the Security → Code Scanning tab:
 
 ```bash
-tmac scan \
-  --dir ./infra \
-  --report json \
-  --output tmac-results.sarif \
-  --no-color
+# Generate SARIF per format
+tmac scan    --dir ./infra   --report json --output terraform.sarif
+tmac k8s     --dir ./k8s     --report json --output k8s.sarif
+tmac cfn     --dir ./stacks  --report json --output cfn.sarif
+tmac bicep   --dir ./azure   --report json --output bicep.sarif
+tmac compose --dir .          --report json --output compose.sarif
 ```
 
-Then upload with `github/codeql-action/upload-sarif@v3`.
+In GitHub Actions (requires `security-events: write`):
+
+```yaml
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: terraform.sarif
+    category: tmac-terraform
+
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: k8s.sarif
+    category: tmac-kubernetes
+```
+
+Or use the official action which does this automatically:
+
+```yaml
+- uses: MoisesTapia/tmac-ai@v2.0.0
+  with:
+    format: all
+    report-format: json   # enables SARIF upload
+    sarif-upload: "true"
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
 
 ---
 
 ## Included example architectures
 
-### `examples/ecommerce/`
+The [`examples/`](../examples/) directory contains ready-to-use Terraform architectures:
 
-Serverless microservices: API Gateway → Lambda → DynamoDB, EventBridge, SQS.
-
-```bash
-tmac scan --dir examples/ecommerce --report md --output ecommerce-threats.md
-tmac diagram --dir examples/ecommerce --simplify --format png --output ecommerce-arch.png
-```
-
-### `examples/enterprise/`
-
-Multi-AZ, multi-region enterprise architecture: VPC, ALB+WAF, Auto Scaling, Aurora Serverless, RDS Proxy, Cognito, DevOps pipeline, VPC endpoints, Kinesis/S3/Glacier, Pinpoint, Route53 failover, CloudTrail, warm standby.
+| Example | Description |
+| :--- | :--- |
+| `examples/ecommerce/` | Serverless: API Gateway → Lambda → DynamoDB, EventBridge, SQS |
+| `examples/enterprise/` | Multi-AZ enterprise: VPC, ALB+WAF, Aurora, Cognito, Route53 |
+| `examples/demo/` | Simple demo with pre-generated report and diagram |
 
 ```bash
-# Full HTML report with embedded diagram
-tmac scan --dir examples/enterprise --report html --output report.html --diagram
+# Scan and generate a diagram for the enterprise example
+tmac scan --dir examples/enterprise --report html --diagram --output enterprise-report.html
 
-# Critical and High findings only
-tmac scan --dir examples/enterprise --severity high --report md --output high-threats.md
-
-# Grouped architecture diagram as PNG
-tmac diagram --dir examples/enterprise --simplify --group --format png --output arch.png
-```
-
-### `examples/demo/`
-
-Minimal architecture used to generate the sample reports and diagrams included in the repository.
-
-```bash
-tmac scan --dir examples/demo
-tmac diagram --dir examples/demo --format mermaid
+# View all findings by severity
+tmac scan --dir examples/enterprise --severity critical --no-color
 ```
