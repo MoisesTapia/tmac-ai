@@ -19,6 +19,7 @@ from tmac.parsers.cloudformation import CloudFormationParser
 from tmac.parsers.kubernetes import KubernetesParser
 from tmac.parsers.bicep import BicepParser
 from tmac.parsers.compose import DockerComposeParser
+from tmac.cfn_plan import CFNPlanError, CFNPlanScanner
 
 SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
@@ -83,11 +84,8 @@ def scan(
     # Build the architecture diagram only when requested and for HTML/MD reports.
     diagram_src: str | None = None
     if with_diagram and fmt in ("html", "md"):
-        try:
-            graph = DiagramService().build_graph(directory, exclude_patterns=list(exclude), simplify=True)
-            diagram_src = render_graph(graph, "mermaid")
-        except DiagramError as exc:
-            click.echo(f"Warning: could not generate the diagram: {exc}", err=True)
+        from tmac.parsers.terraform import TerraformParser as _TFP
+        diagram_src = _build_diagram(directory, _TFP(), "terraform", list(exclude))
 
     reporter: BaseReporter
     if fmt == "html":
@@ -118,6 +116,7 @@ def scan(
 @click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
 @click.option("--exclude", "-e", "exclude", multiple=True, type=click.STRING, help="Glob patterns to exclude (repeatable).")
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
+@click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
 def cfn(
     directory: str,
@@ -130,6 +129,7 @@ def cfn(
     quiet: bool,
     exclude: tuple,
     no_color: bool,
+    with_diagram: bool,
     verbose: bool,
 ) -> None:
     """Scan AWS CloudFormation templates (YAML/JSON) for security threats."""
@@ -142,9 +142,10 @@ def cfn(
     out_file = output or f"tmac-cfn-report.{fmt}"
     threshold = (fail_on or "critical").lower()
     min_sev = severity or "all"
+    parser = CloudFormationParser()
 
     try:
-        result = Scanner(parser=CloudFormationParser()).run_scan(
+        result = Scanner(parser=parser).run_scan(
             directory=directory,
             rules_dir=rules_dir,
             exclude_patterns=list(exclude),
@@ -155,8 +156,9 @@ def cfn(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    diagram_src = _build_diagram(directory, parser, "cfn", list(exclude)) if with_diagram and fmt in ("html", "md") else None
     reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result)
+    report_content = reporter.generate(result, diagram=diagram_src)
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(report_content)
 
@@ -178,6 +180,7 @@ def cfn(
 @click.option("--exclude", "-e", "exclude", multiple=True, type=click.STRING, help="Glob patterns to exclude (repeatable).")
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+@click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
 def k8s(
     directory: str,
     report: str,
@@ -189,6 +192,7 @@ def k8s(
     quiet: bool,
     exclude: tuple,
     no_color: bool,
+    with_diagram: bool,
     verbose: bool,
 ) -> None:
     """Scan Kubernetes YAML manifests for STRIDE security threats."""
@@ -214,8 +218,9 @@ def k8s(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    diagram_src = _build_diagram(directory, KubernetesParser(), "k8s", list(exclude)) if with_diagram and fmt in ("html", "md") else None
     reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result)
+    report_content = reporter.generate(result, diagram=diagram_src)
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(report_content)
 
@@ -237,6 +242,7 @@ def k8s(
 @click.option("--exclude", "-e", "exclude", multiple=True, type=click.STRING, help="Glob patterns to exclude (repeatable).")
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+@click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
 def bicep(
     directory: str,
     report: str,
@@ -248,6 +254,7 @@ def bicep(
     quiet: bool,
     exclude: tuple,
     no_color: bool,
+    with_diagram: bool,
     verbose: bool,
 ) -> None:
     """Scan Azure Bicep (.bicep) and ARM templates (.json) for STRIDE security threats."""
@@ -273,8 +280,9 @@ def bicep(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    diagram_src = _build_diagram(directory, BicepParser(), "bicep", list(exclude)) if with_diagram and fmt in ("html", "md") else None
     reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result)
+    report_content = reporter.generate(result, diagram=diagram_src)
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(report_content)
 
@@ -296,6 +304,7 @@ def bicep(
 @click.option("--exclude", "-e", "exclude", multiple=True, type=click.STRING, help="Glob patterns to exclude (repeatable).")
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+@click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
 def compose(
     directory: str,
     report: str,
@@ -307,6 +316,7 @@ def compose(
     quiet: bool,
     exclude: tuple,
     no_color: bool,
+    with_diagram: bool,
     verbose: bool,
 ) -> None:
     """Scan Docker Compose files for STRIDE security threats."""
@@ -332,8 +342,9 @@ def compose(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    diagram_src = _build_diagram(directory, DockerComposeParser(), "compose", list(exclude)) if with_diagram and fmt in ("html", "md") else None
     reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result)
+    report_content = reporter.generate(result, diagram=diagram_src)
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(report_content)
 
@@ -394,6 +405,91 @@ def plan(
         click.echo(
             f"Delta scan complete: {result.findings_introduced} threats introduced, "
             f"{result.findings_resolved} resolved. Report saved to {out_file}"
+        )
+
+    _exit_with_code(result.findings, threshold)
+
+
+@cli.command(name="cfn-plan")
+@click.option("--template", "-t", required=True, type=click.Path(exists=True), help="Path to the CloudFormation template file (YAML or JSON).")
+@click.option("--change-set", "-c", "change_set_file", required=True, type=click.Path(exists=True), help="Path to the change set JSON (from: aws cloudformation describe-change-set --output json > file.json).")
+@click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), default="md", help="Output format.")
+@click.option("--output", "-o", type=click.Path(), help="Output file path.")
+@click.option("--rules-dir", type=click.Path(exists=True), help="Additional CFN rules directory.")
+@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="high", help="Severity threshold for non-zero exit.")
+@click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
+@click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
+@click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+def cfn_plan(
+    template: str,
+    change_set_file: str,
+    report: str,
+    output: str,
+    rules_dir: str,
+    fail_on: str,
+    quiet: bool,
+    no_color: bool,
+    verbose: bool,
+) -> None:
+    """Analyze a CloudFormation change set for STRIDE risk delta.
+
+    Scans only the resources being Added or Modified, answering:
+    'what new threat does this stack update introduce?'
+
+    Generate the change set:
+
+    \b
+        aws cloudformation create-change-set --stack-name S --change-set-name R \\
+            --template-body file://template.yaml
+        aws cloudformation describe-change-set \\
+            --stack-name S --change-set-name R > change-set.json
+
+    Then analyze:
+
+    \b
+        tmac cfn-plan --template template.yaml --change-set change-set.json
+    """
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
+    if no_color:
+        os.environ["NO_COLOR"] = "1"
+
+    fmt = report or "md"
+    out_file = output or f"tmac-cfn-delta.{fmt}"
+    threshold = fail_on.lower()
+
+    try:
+        result = CFNPlanScanner(rules_dir=rules_dir).run(
+            change_set_file=change_set_file,
+            template_file=template,
+            verbose=verbose,
+        )
+    except CFNPlanError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(3)
+
+    from tmac.models.finding import ScanResult, ScanStatistics
+    scan_result = ScanResult(
+        metadata=result.metadata,
+        statistics=ScanStatistics.from_findings(result.findings, total_resources=result.changes_analyzed),
+        findings=result.findings,
+        files_scanned=result.changes_analyzed,
+        rules_loaded=result.rules_loaded,
+        issues=result.issues,
+    )
+
+    reporter: BaseReporter = get_reporter(fmt)
+    report_content = reporter.generate(scan_result)
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(report_content)
+
+    if not quiet:
+        net = result.findings_introduced - result.findings_resolved
+        sign = "+" if net >= 0 else ""
+        click.echo(
+            f"CFN plan: {result.findings_introduced} threats introduced, "
+            f"{result.findings_resolved} resolved (net: {sign}{net}). "
+            f"Report saved to {out_file}"
         )
 
     _exit_with_code(result.findings, threshold)
@@ -572,6 +668,23 @@ def ci(
         iac_format=iac_format,
     )
     sys.exit(exit_code)
+
+
+def _build_diagram(directory: str, parser, iac_format: str, exclude_patterns: list) -> "str | None":
+    """Build a Mermaid diagram for embedding in HTML/MD reports.
+
+    Returns the Mermaid source string, or None if generation fails.
+    """
+    try:
+        graph = DiagramService(parser=parser, iac_format=iac_format).build_graph(
+            directory, exclude_patterns=exclude_patterns, simplify=True
+        )
+        if not graph.nodes:
+            return None
+        return render_graph(graph, "mermaid")
+    except DiagramError as exc:
+        click.echo(f"Warning: could not generate diagram: {exc}", err=True)
+        return None
 
 
 def _exit_with_code(findings: list, threshold: str) -> None:

@@ -767,3 +767,462 @@ rules:
     references:
       - "https://docs.docker.com/engine/reference/run/#uts-settings---uts"
     tags: ["namespace", "uts"]
+
+  # ==============================================================
+  # VOLUMES — additional sensitive host paths
+  # ==============================================================
+
+  - id: TMAC-DC-VOL-010
+    name: "Host /boot mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/boot[/:]|^/boot$"]
+    severity: "Critical"
+    stride: "Tampering"
+    description: >
+      /boot is mounted, exposing bootloader files and kernel images.
+      A container with write access can replace the kernel, install a rootkit
+      at boot time, or permanently compromise the host.
+    mitigation: "Remove the /boot host path mount."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path", "container-escape"]
+
+  - id: TMAC-DC-VOL-011
+    name: "Host /lib or /lib64 mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/lib[/:]|^/lib$|^/lib64[/:]|^/lib64$"]
+    severity: "Critical"
+    stride: "Tampering"
+    description: >
+      /lib or /lib64 is mounted. These directories contain shared libraries and
+      kernel modules. Replacing a library enables persistent code execution
+      for all processes using it, including root-owned daemons.
+    mitigation: "Remove the /lib or /lib64 host path mount."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path", "container-escape"]
+
+  - id: TMAC-DC-VOL-012
+    name: "Host /bin or /sbin mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/bin[/:]|^/bin$|^/sbin[/:]|^/sbin$|^/usr/bin[/:]|^/usr/sbin[/:]"]
+    severity: "Critical"
+    stride: "Tampering"
+    description: >
+      System binary directories (/bin, /sbin, /usr/bin) are mounted.
+      Replacing core utilities (ls, ps, ssh, sudo) enables persistent privilege
+      escalation and lateral movement.
+    mitigation: "Remove the /bin, /sbin, or /usr/bin host path mount."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path", "container-escape"]
+
+  - id: TMAC-DC-VOL-013
+    name: "Host /home or /root mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/home[/:]|^/home$|^/root[/:]|^/root$"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      /home or /root is mounted, exposing user data, SSH keys, shell history,
+      browser data, credential files (.aws, .kube), and potentially GPG keys.
+    mitigation: "Remove the /home or /root host path mount."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path", "information-disclosure"]
+
+  - id: TMAC-DC-VOL-014
+    name: "Host /run mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["^/run[/:]|^/run$"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      /run is mounted, potentially exposing Unix sockets (systemd, dbus, containerd,
+      dockershim) that grant control over critical system services.
+    mitigation: "Remove the /run host path mount or restrict to a specific socket if needed."
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["volume", "host-path"]
+
+  - id: TMAC-DC-VOL-015
+    name: "Kubernetes service account token directory mounted"
+    resource_type: "docker_service"
+    check:
+      attribute: "volumes"
+      condition: "regex"
+      values: ["kubernetes\\.io/serviceaccount|run/secrets/kubernetes"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      A Kubernetes service account token directory is mounted into a container
+      running under Docker Compose. Any process can use the token to call the
+      Kubernetes API and potentially take over the cluster.
+    mitigation: "Remove the service account token mount. Never mount K8s tokens into Compose services."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/service-accounts/"
+    tags: ["volume", "kubernetes", "container-escape"]
+
+  # ==============================================================
+  # CONFIGURATION — healthcheck, sysctls, ulimits, profiles
+  # ==============================================================
+
+  - id: TMAC-DC-CONF-010
+    name: "Service has no healthcheck"
+    resource_type: "docker_service"
+    check:
+      attribute: "healthcheck"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      No healthcheck is defined. Without a healthcheck, Docker cannot detect
+      when a container is unhealthy and restart it. For services with
+      restart: always, an undetected crash loop consumes resources silently.
+    mitigation: >
+      Add a healthcheck block: test: ['CMD', 'curl', '-f', 'http://localhost:8080/health']
+      with appropriate interval, timeout, and retries.
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#healthcheck"
+    tags: ["availability", "healthcheck"]
+
+  - id: TMAC-DC-CONF-011
+    name: "Service uses dangerous sysctl (kernel parameters)"
+    resource_type: "docker_service"
+    check:
+      attribute: "sysctls"
+      condition: "regex"
+      values: ["net\\.ipv4\\.ip_forward|net\\.core\\.somaxconn|vm\\.overcommit|kernel\\."]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      The service modifies kernel parameters via sysctls. Dangerous values like
+      net.ipv4.ip_forward=1 enable IP forwarding on the host (network routing),
+      and vm.overcommit_memory changes memory allocation behavior host-wide.
+    mitigation: >
+      Review each sysctl carefully. Most are unnecessary for application containers.
+      Use only namespace-scoped sysctls (net.* and kernel.shm* in user namespaces).
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#sysctls"
+    tags: ["sysctls", "kernel", "tampering"]
+
+  - id: TMAC-DC-CONF-012
+    name: "Service sets unlimited memory ulimit"
+    resource_type: "docker_service"
+    check:
+      attribute: "ulimits.memlock.soft"
+      condition: "equals"
+      values: [-1]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      memlock ulimit is set to -1 (unlimited). This allows the container to lock
+      unlimited physical memory, starving other processes and potentially causing
+      OOM conditions on the host.
+    mitigation: "Set ulimits.memlock to a specific, bounded value."
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#ulimits"
+    tags: ["ulimits", "dos", "resources"]
+
+  - id: TMAC-DC-CONF-013
+    name: "Service sets unlimited nofile ulimit"
+    resource_type: "docker_service"
+    check:
+      attribute: "ulimits.nofile.hard"
+      condition: "equals"
+      values: [-1]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      The hard nofile (open file descriptors) ulimit is -1 (unlimited).
+      A compromised container can open all host file descriptors, causing
+      denial of service for other processes.
+    mitigation: "Set ulimits.nofile.hard to a reasonable limit (e.g. 65536)."
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#ulimits"
+    tags: ["ulimits", "dos", "resources"]
+
+  - id: TMAC-DC-CONF-014
+    name: "Service uses external network (bypasses network isolation)"
+    resource_type: "docker_service"
+    check:
+      attribute: "networks"
+      condition: "regex"
+      values: ["external.*true|host"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The service joins an external or host network, bypassing Compose's network
+      isolation. The service can communicate with any container on that network,
+      including those in other Compose projects.
+    mitigation: >
+      Use internal Compose networks instead of external networks where possible.
+      Document why external network access is required.
+    references:
+      - "https://docs.docker.com/compose/networking/"
+    tags: ["network", "isolation"]
+
+  - id: TMAC-DC-CONF-015
+    name: "Docker Compose profiles can bypass security settings"
+    resource_type: "docker_service"
+    check:
+      attribute: "profiles"
+      condition: "exists"
+    severity: "Info"
+    stride: "Elevation of Privilege"
+    description: >
+      This service uses Compose profiles. When a service is profile-conditional,
+      its security configuration (resource limits, security_opt, cap_drop) may be
+      omitted in the profile variant. Verify that all profile variants maintain
+      the same security baseline.
+    mitigation: >
+      Ensure all profile variants of this service include the same security options.
+      Audit with 'docker compose --profile <name> config' to review the merged config.
+    references:
+      - "https://docs.docker.com/compose/how-tos/profiles/"
+    tags: ["profiles", "configuration"]
+
+  # ==============================================================
+  # IMAGE — additional supply chain checks
+  # ==============================================================
+
+  - id: TMAC-DC-IMG-010
+    name: "Service uses an image from Docker Hub without namespace"
+    resource_type: "docker_service"
+    check:
+      attribute: "image"
+      condition: "not_regex"
+      values: ["^[a-zA-Z0-9._-]+\\.[a-zA-Z]{2,}/|^ghcr\\.io/|^gcr\\.io/|^registry\\.|localhost"]
+    severity: "Low"
+    stride: "Tampering"
+    description: >
+      The image is pulled from Docker Hub without an organization prefix
+      (e.g. 'nginx' instead of 'docker.io/library/nginx' or a private registry).
+      Docker Hub is a public registry — typosquatting attacks replace popular images
+      with malicious ones (e.g. 'ngingx' instead of 'nginx').
+    mitigation: >
+      Use fully qualified image references (registry/namespace/image:tag) and
+      prefer a private registry or a trusted namespace. Pin to a digest.
+    references:
+      - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K02-supply-chain-vulnerabilities"
+    tags: ["image", "supply-chain", "docker-hub"]
+
+  # ==============================================================
+  # SECRETS — extended patterns
+  # ==============================================================
+
+  - id: TMAC-DC-SEC-010
+    name: "Database password in environment (PostgreSQL pattern)"
+    resource_type: "docker_service"
+    check:
+      attribute: "environment"
+      condition: "regex"
+      values: ["POSTGRES_PASSWORD=.+|MYSQL_ROOT_PASSWORD=.+|MYSQL_PASSWORD=.+|MARIADB_ROOT_PASSWORD=.+"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A database password is set directly as a plain-text environment variable.
+      These are exposed via docker inspect, /proc/<pid>/environ, docker compose
+      config, and CI logs. (OWASP Rule #12)
+    mitigation: >
+      Use Docker Compose secrets (top-level 'secrets:' block) and reference
+      via secrets: in the service, then use the *_FILE convention:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    references:
+      - "https://docs.docker.com/compose/compose-file/09-secrets/"
+    tags: ["secrets", "database", "information-disclosure"]
+
+  - id: TMAC-DC-SEC-011
+    name: "AWS or cloud provider credentials in environment"
+    resource_type: "docker_service"
+    check:
+      attribute: "environment"
+      condition: "regex"
+      values: ["AWS_ACCESS_KEY_ID=.+|AWS_SECRET_ACCESS_KEY=.+|AZURE_CLIENT_SECRET=.+|GOOGLE_APPLICATION_CREDENTIALS=.+|GCP_SERVICE_ACCOUNT=.+"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      Cloud provider credentials (AWS keys, Azure client secret, GCP service account)
+      are hardcoded as environment variables. These provide cloud-level access that
+      could affect your entire cloud account, not just the container.
+    mitigation: >
+      Never store cloud credentials in docker-compose.yml. Use:
+      - AWS: IAM roles for EC2/ECS, or AWS Secrets Manager
+      - Azure: Managed Identity or Key Vault references
+      - GCP: Workload Identity or Secret Manager
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["secrets", "cloud-credentials", "information-disclosure"]
+
+  # ==============================================================
+  # NETWORK — additional port checks
+  # ==============================================================
+
+  - id: TMAC-DC-NET-010
+    name: "Service exposes database or message broker port"
+    resource_type: "docker_service"
+    check:
+      attribute: "ports"
+      condition: "regex"
+      values: [":3306$|:3306/|:5432$|:5432/|:27017$|:6379$|:9200$|:5672$|:15672$|:2181$|:9092$|:8086$|:9000$"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A database or message broker port is published (MySQL 3306, PostgreSQL 5432,
+      MongoDB 27017, Redis 6379, Elasticsearch 9200, RabbitMQ 5672, Kafka 9092, etc.).
+      These services should only be accessible via Docker networks, not via published ports.
+    mitigation: >
+      Remove the ports: mapping for internal services.
+      Access from application containers using the service name as hostname:
+      DATABASE_URL=postgresql://db:5432/mydb
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["network", "database", "port-exposure"]
+
+  - id: TMAC-DC-NET-011
+    name: "Service exposes admin/management port"
+    resource_type: "docker_service"
+    check:
+      attribute: "ports"
+      condition: "regex"
+      values: [":2375$|:2376$|:4243$|:9090$|:9091$|:3000$|:8080$|:8443$|:4200$"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      A management or admin port is published (Docker API 2375/2376, Prometheus 9090,
+      Grafana 3000, etc.). Admin interfaces should not be exposed to untrusted networks.
+    mitigation: >
+      Bind to 127.0.0.1 or use Docker networks instead of publishing admin ports.
+      Add authentication if external access is required.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["network", "admin-port", "port-exposure"]
+
+  # ==============================================================
+  # PRIVILEGES — additional dangerous capabilities
+  # ==============================================================
+
+  - id: TMAC-DC-PRIV-010
+    name: "DAC_OVERRIDE capability added"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["DAC_OVERRIDE"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      DAC_OVERRIDE allows bypassing file read/write/execute permission checks.
+      A container with this capability can read or modify any file on the host,
+      even those owned by root with no-access permissions.
+    mitigation: "Remove DAC_OVERRIDE from cap_add."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities"]
+
+  - id: TMAC-DC-PRIV-011
+    name: "SETUID or SETGID capability added"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["SETUID", "SETGID"]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      SETUID/SETGID allow processes to change their user/group identity arbitrarily.
+      Combined with a setuid binary, a container can escalate to root or any user.
+    mitigation: "Remove SETUID and SETGID. Mount filesystems with nosuid."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities"]
+
+  - id: TMAC-DC-PRIV-012
+    name: "SYS_BOOT or SYS_REBOOT capability added"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["SYS_BOOT", "SYS_REBOOT"]
+    severity: "High"
+    stride: "Denial of Service"
+    description: >
+      SYS_BOOT/SYS_REBOOT allow the container to reboot or halt the host system.
+      A compromised container can trigger a denial of service by rebooting the node.
+    mitigation: "Remove SYS_BOOT and SYS_REBOOT from cap_add."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities", "dos"]
+
+  - id: TMAC-DC-PRIV-013
+    name: "AUDIT_WRITE or AUDIT_CONTROL capability added"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["AUDIT_WRITE", "AUDIT_CONTROL"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      AUDIT_WRITE/AUDIT_CONTROL allow writing to and controlling the kernel audit log.
+      A container with these capabilities can suppress or tamper with audit entries,
+      hiding malicious activity.
+    mitigation: "Remove AUDIT_WRITE and AUDIT_CONTROL from cap_add."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+    tags: ["privilege", "capabilities", "repudiation"]
+
+  # ==============================================================
+  # RESOURCES — additional checks
+  # ==============================================================
+
+  - id: TMAC-DC-RES-010
+    name: "No OOM kill protection"
+    resource_type: "docker_service"
+    check:
+      attribute: "oom_kill_disable"
+      condition: "equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      oom_kill_disable: true prevents the OOM killer from terminating this container.
+      If the container consumes all available memory, the kernel will kill OTHER
+      processes (including system daemons) to satisfy the allocation, causing system
+      instability or complete host failure.
+    mitigation: "Remove oom_kill_disable: true. Set mem_limit instead."
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#oom_kill_disable"
+    tags: ["resources", "dos", "oom"]
+
+  - id: TMAC-DC-RES-011
+    name: "Service uses host PID namespace in process limits"
+    resource_type: "docker_service"
+    check:
+      attribute: "pids_limit"
+      condition: "equals"
+      values: [-1]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      pids_limit is -1 (unlimited). The container can fork unlimited processes,
+      exhausting the host's process table (fork bomb DoS).
+    mitigation: "Set pids_limit to a reasonable value (e.g. 100)."
+    references:
+      - "https://docs.docker.com/compose/compose-file/05-services/#pids_limit"
+    tags: ["resources", "dos", "pids"]
