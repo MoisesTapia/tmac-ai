@@ -606,6 +606,7 @@ def diagram(
 @click.option("--output", "-o", type=click.Path(), default=None, help="Output file path for the report.")
 @click.option("--platform", type=click.Choice(["github", "gitlab"]), default=None, help="CI platform (auto-detected when not provided).")
 @click.option("--format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose", "all"]), default="terraform", help="IaC format to scan. Use 'all' to scan every format in the diff.")
+@click.option("--suggest-fixes", "suggest_fixes", is_flag=True, default=False, help="Use AI to propose inline fix suggestions in the PR comment (v1.9.0). Requires remediation.provider config or env vars.")
 @click.option("--exclude", "-e", multiple=True, help="Glob patterns to exclude (repeatable).")
 @click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
@@ -622,6 +623,7 @@ def ci(
     output: str,
     platform: str,
     iac_format: str,
+    suggest_fixes: bool,
     exclude: tuple,
     quiet: bool,
     no_color: bool,
@@ -666,6 +668,7 @@ def ci(
         exclude=list(exclude),
         ctx=ctx,
         iac_format=iac_format,
+        suggest_fixes=suggest_fixes,
     )
     sys.exit(exit_code)
 

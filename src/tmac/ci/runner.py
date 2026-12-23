@@ -348,25 +348,25 @@ class CIRunner:
         ctx: CIContext,
         lenient: bool = False,
         iac_format: str = "terraform",
+        suggest_fixes: bool = False,
     ) -> int:
         """Run the CI pipeline and return the findings-based exit code.
 
         Args:
-            directory:  The IaC root to scan.
-            plan_file:  When provided, use ``DeltaScanner`` (Terraform only).
-            fail_on:    Severity threshold for the exit code.
-            report_fmt: ``"html"``, ``"md"``, or ``"json"``.
-            output:     Explicit output path for the Report_Artifact.
-            delta_only: Restrict scanning to files changed in the PR diff.
-            comment:    Whether to publish a PR/MR comment.
-            exclude:    Glob patterns to exclude from scanning.
-            ctx:        The populated ``CIContext``.
-            lenient:    When *False*, an incomplete scan exits 3.
-            iac_format: IaC format: "terraform" (default), "cfn", "k8s",
-                        "bicep", "compose", or "all" (scan every format).
-
-        Returns:
-            Integer exit code (0, 1, 2, or 3).
+            directory:    The IaC root to scan.
+            plan_file:    When provided, use ``DeltaScanner`` (Terraform only).
+            fail_on:      Severity threshold for the exit code.
+            report_fmt:   ``"html"``, ``"md"``, or ``"json"``.
+            output:       Explicit output path for the Report_Artifact.
+            delta_only:   Restrict scanning to files changed in the PR diff.
+            comment:      Whether to publish a PR/MR comment.
+            exclude:      Glob patterns to exclude from scanning.
+            ctx:          The populated ``CIContext``.
+            lenient:      When *False*, an incomplete scan exits 3.
+            iac_format:   IaC format: "terraform", "cfn", "k8s", "bicep",
+                          "compose", or "all".
+            suggest_fixes: When True, call the AI remediation engine and embed
+                          suggested fixes in the PR comment.
         """
         from tmac.ci import secrets as _secrets
         from tmac.ci.comment import CommentContext, CommentFormatter
@@ -525,9 +525,30 @@ class CIRunner:
             ref=ctx.head_ref or os.environ.get("GITHUB_SHA", "") or "HEAD",
             source_root=directory,
         )
-        body = formatter.format(result, comment_ctx)
-        if result.issues:
-            body += (
+        # --- AI remediation (v1.9.0) ---
+        ai_suggestions: list = []
+        if suggest_fixes and result.findings:
+            try:
+                from tmac.remediation.engine import RemediationConfig, RemediationEngine
+                from tmac.config import load_config as _load_cfg
+                _cfg = _load_cfg()
+                _rem_cfg = _cfg.get("remediation", {})
+                rem_config = RemediationConfig(
+                    provider=_rem_cfg.get("provider", "anthropic"),
+                    model=_rem_cfg.get("model", "claude-haiku-4-5"),
+                    base_url=_rem_cfg.get("base_url", ""),
+                    max_suggestions=_rem_cfg.get("max_suggestions", 5),
+                    min_severity=_rem_cfg.get("min_severity", "high"),
+                )
+                engine = RemediationEngine(rem_config)
+                ai_suggestions = engine.suggest(result.findings, iac_format=iac_format)
+                logger.debug("CIRunner: generated %d AI fix suggestions", len(ai_suggestions))
+            except Exception as exc:
+                logger.warning("CIRunner: AI remediation failed — %s", exc)
+                # Never block the pipeline because of AI failures
+
+        body = formatter.format(result, comment_ctx, suggestions=ai_suggestions)
+        if result.issues:            body += (
                 f"\n\n> ⚠️ **Incomplete scan:** {len(result.issues)} file(s)/rule(s) could not be "
                 "processed, so this result may be missing findings. See the job log.\n"
             )

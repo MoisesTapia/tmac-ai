@@ -1,14 +1,79 @@
+"""Configuration loader for .tmac.yaml.
+
+Supports all 5 IaC formats and AI remediation settings (v1.9.0).
+
+Example .tmac.yaml:
+
+    # Global defaults (apply to all formats unless overridden)
+    global:
+      fail_on: high
+      exclude: [".terraform", "node_modules"]
+
+    # Per-format scan settings
+    scan:          # Terraform / OpenTofu (*.tf, *.tofu)
+      dir: ./infra
+      exclude: [".terraform"]
+      rules_dir: ./my-rules
+
+    cfn:           # AWS CloudFormation
+      dir: ./stacks
+      fail_on: critical
+
+    k8s:           # Kubernetes
+      dir: ./k8s
+      exclude: ["test/**"]
+
+    bicep:         # Azure Bicep / ARM
+      dir: ./azure
+
+    compose:       # Docker Compose
+      dir: .
+      fail_on: critical
+
+    # Report defaults
+    report:
+      format: html       # html | md | json
+      fail_on: high
+      severity: all
+
+    # AI auto-remediation (v1.9.0) — optional
+    remediation:
+      enabled: false
+      provider: anthropic      # openai | anthropic | ollama
+      model: claude-haiku-4-5  # or gpt-4o-mini, llama3, etc.
+      base_url: ""             # Ollama: http://localhost:11434/v1
+      max_suggestions: 5       # max findings to suggest fixes for per scan
+      min_severity: high       # only suggest for high and critical
+      context_lines: 5         # source code lines around the finding
+"""
+
 import logging
 import yaml  # type: ignore
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_TOP_KEYS = {"scan", "report"}
-ALLOWED_SCAN_KEYS = {"dir", "exclude", "rules_dir"}
+# ---------------------------------------------------------------------------
+# Allowed keys per section
+# ---------------------------------------------------------------------------
+
+_FORMATS = {"terraform", "cfn", "k8s", "bicep", "compose"}
+
+ALLOWED_TOP_KEYS = {"global", "scan", "cfn", "k8s", "bicep", "compose", "report", "remediation"}
+ALLOWED_FORMAT_KEYS = {"dir", "exclude", "rules_dir", "fail_on", "severity"}
+ALLOWED_GLOBAL_KEYS = {"fail_on", "severity", "exclude"}
 ALLOWED_REPORT_KEYS = {"format", "fail_on", "severity"}
+ALLOWED_REMEDIATION_KEYS = {
+    "enabled", "provider", "model", "base_url",
+    "max_suggestions", "min_severity", "context_lines",
+}
 ALLOWED_FORMATS = {"html", "json", "md"}
+ALLOWED_FAIL_ON = {"critical", "high", "medium", "low", "info"}
+ALLOWED_PROVIDERS = {"openai", "anthropic", "ollama"}
+
+# "scan" is the legacy name for the terraform section — keep for backward compat
+ALLOWED_TOP_KEYS.add("scan")
 
 
 class ConfigError(Exception):
@@ -17,6 +82,12 @@ class ConfigError(Exception):
 
 
 def load_config(config_path: str = ".tmac.yaml") -> Dict[str, Any]:
+    """Load and validate .tmac.yaml, returning a clean dict.
+
+    Returns an empty dict if the file does not exist.
+    Unknown keys are warned about and silently dropped rather than raising
+    (defensive: future versions add keys; old CLI should not break).
+    """
     path = Path(config_path)
     if not path.exists():
         return {}
@@ -34,66 +105,105 @@ def load_config(config_path: str = ".tmac.yaml") -> Dict[str, Any]:
 
     if not data:
         return {}
-
     if not isinstance(data, dict):
-        raise ConfigError(f"Config file {config_path} must be a YAML mapping at the top level.")
+        raise ConfigError(f"Config file {config_path} must be a YAML mapping.")
 
-    # Warn about unknown top-level keys and keep only valid ones
+    # Warn about truly unknown top-level keys
     unknown_top = set(data.keys()) - ALLOWED_TOP_KEYS
     if unknown_top:
-        logger.warning(
-            "Unknown top-level keys in %s: %s — ignoring them",
-            config_path,
-            sorted(unknown_top),
-        )
-    result: Dict[str, Any] = {k: v for k, v in data.items() if k in ALLOWED_TOP_KEYS}
+        logger.warning("Unknown top-level keys in %s: %s — ignoring", config_path, sorted(unknown_top))
 
-    # Validate scan section
-    if "scan" in result and isinstance(result["scan"], dict):
-        scan = result["scan"]
-        unknown_scan = set(scan.keys()) - ALLOWED_SCAN_KEYS
-        if unknown_scan:
-            logger.warning(
-                "Unknown keys in scan section of %s: %s — ignoring them",
-                config_path,
-                sorted(unknown_scan),
-            )
-            result["scan"] = {k: v for k, v in scan.items() if k in ALLOWED_SCAN_KEYS}
+    result: Dict[str, Any] = {}
 
-        # Validate scan.exclude is a list of strings
-        if "exclude" in result["scan"]:
-            exclude_val = result["scan"]["exclude"]
-            if not isinstance(exclude_val, list) or not all(
-                isinstance(item, str) for item in exclude_val
-            ):
-                logger.warning(
-                    "scan.exclude in %s must be a list of strings — ignoring it",
-                    config_path,
-                )
-                del result["scan"]["exclude"]
+    # --- global section ---
+    if "global" in data and isinstance(data["global"], dict):
+        result["global"] = _validate_section(data["global"], ALLOWED_GLOBAL_KEYS, "global", config_path)
 
-    # Validate report section
-    if "report" in result and isinstance(result["report"], dict):
-        report = result["report"]
-        unknown_report = set(report.keys()) - ALLOWED_REPORT_KEYS
-        if unknown_report:
-            logger.warning(
-                "Unknown keys in report section of %s: %s — ignoring them",
-                config_path,
-                sorted(unknown_report),
-            )
-            result["report"] = {k: v for k, v in report.items() if k in ALLOWED_REPORT_KEYS}
+    # --- format-specific scan sections ---
+    # "scan" is the legacy Terraform key; also accept "terraform"
+    for key in ("scan", "terraform", "cfn", "k8s", "bicep", "compose"):
+        if key in data and isinstance(data[key], dict):
+            result[key] = _validate_section(data[key], ALLOWED_FORMAT_KEYS, key, config_path)
+            # Validate fail_on value
+            if "fail_on" in result[key]:
+                _validate_fail_on(result[key], key, config_path)
+            # Validate exclude is list of strings
+            if "exclude" in result[key]:
+                _validate_exclude(result[key], key, config_path)
 
-        # Validate report.format is a permitted value
-        if "format" in result["report"]:
-            fmt = result["report"]["format"]
-            if fmt not in ALLOWED_FORMATS:
-                logger.warning(
-                    "report.format '%s' in %s is not valid (allowed: %s) — ignoring it",
-                    fmt,
-                    config_path,
-                    sorted(ALLOWED_FORMATS),
-                )
-                del result["report"]["format"]
+    # --- report section ---
+    if "report" in data and isinstance(data["report"], dict):
+        report = _validate_section(data["report"], ALLOWED_REPORT_KEYS, "report", config_path)
+        if "format" in report and report["format"] not in ALLOWED_FORMATS:
+            logger.warning("report.format '%s' is not valid (allowed: %s) — ignoring",
+                           report["format"], sorted(ALLOWED_FORMATS))
+            del report["format"]
+        if "fail_on" in report:
+            _validate_fail_on(report, "report", config_path)
+        result["report"] = report
+
+    # --- remediation section ---
+    if "remediation" in data and isinstance(data["remediation"], dict):
+        rem = _validate_section(data["remediation"], ALLOWED_REMEDIATION_KEYS, "remediation", config_path)
+        if "provider" in rem and rem["provider"] not in ALLOWED_PROVIDERS:
+            logger.warning("remediation.provider '%s' is not valid (allowed: %s) — ignoring",
+                           rem["provider"], sorted(ALLOWED_PROVIDERS))
+            del rem["provider"]
+        result["remediation"] = rem
 
     return result
+
+
+def get_format_config(config: Dict[str, Any], iac_format: str) -> Dict[str, Any]:
+    """Return the merged config for a specific IaC format.
+
+    Merges: global defaults → format-specific overrides.
+    'scan' and 'terraform' are both aliases for the Terraform format.
+    """
+    merged: Dict[str, Any] = {}
+
+    # Apply global defaults first
+    global_cfg = config.get("global", {})
+    if "exclude" in global_cfg:
+        merged["exclude"] = list(global_cfg["exclude"])
+    if "fail_on" in global_cfg:
+        merged["fail_on"] = global_cfg["fail_on"]
+    if "severity" in global_cfg:
+        merged["severity"] = global_cfg["severity"]
+
+    # Apply format-specific overrides
+    format_key = "scan" if iac_format in ("terraform", "scan") else iac_format
+    fmt_cfg = config.get(format_key, config.get("scan" if iac_format == "terraform" else "", {}))
+    if isinstance(fmt_cfg, dict):
+        merged.update(fmt_cfg)
+
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _validate_section(section: dict, allowed: set, name: str, config_path: str) -> dict:
+    unknown = set(section.keys()) - allowed
+    if unknown:
+        logger.warning("Unknown keys in '%s' section of %s: %s — ignoring",
+                       name, config_path, sorted(unknown))
+    return {k: v for k, v in section.items() if k in allowed}
+
+
+def _validate_fail_on(section: dict, name: str, config_path: str) -> None:
+    val = section.get("fail_on", "")
+    if isinstance(val, str) and val.lower() not in ALLOWED_FAIL_ON:
+        logger.warning("'%s.fail_on' value '%s' is not valid (allowed: %s) — ignoring",
+                       name, val, sorted(ALLOWED_FAIL_ON))
+        del section["fail_on"]
+    elif isinstance(val, str):
+        section["fail_on"] = val.lower()
+
+
+def _validate_exclude(section: dict, name: str, config_path: str) -> None:
+    val = section.get("exclude")
+    if not isinstance(val, list) or not all(isinstance(i, str) for i in val):
+        logger.warning("'%s.exclude' must be a list of strings — ignoring", name)
+        del section["exclude"]

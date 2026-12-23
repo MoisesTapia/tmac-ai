@@ -17,9 +17,14 @@ regex = ">=2026.9.0"
 
 [tool.poetry.extras]
 mcp = ["mcp"]
+remediation = ["openai", "anthropic"]
 
 [tool.poetry.group.mcp.dependencies]
 mcp = ">=1.0.0,<2"
+
+[tool.poetry.group.remediation.dependencies]
+openai = ">=1.0.0,<2"
+anthropic = ">=0.40.0,<1"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"

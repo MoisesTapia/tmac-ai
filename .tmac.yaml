@@ -1,8 +1,93 @@
+# TMAC configuration file — v2.0.0
+# Place this file at the repository root. TMAC loads it automatically.
+# All sections are optional. Unknown keys are ignored with a warning.
+#
+# Full documentation: https://github.com/MoisesTapia/tmac-ai/blob/main/DOCS/COMMANDS.md
+
+# ---------------------------------------------------------------------------
+# Global defaults — applied to ALL formats unless overridden per-section
+# ---------------------------------------------------------------------------
+global:
+  fail_on: high          # critical | high | medium | low | info
+  exclude:
+    - ".terraform"
+    - "**/.terraform/**"
+    - "node_modules"
+    - "**/test/**"
+    - "**/tests/**"
+
+# ---------------------------------------------------------------------------
+# Terraform / OpenTofu (tmac scan)
+# ---------------------------------------------------------------------------
 scan:
-  dir: ./infrastructure
-  exclude: [".terraform", "modules/deprecated"]
-  rules_dir: null
+  dir: ./infra            # default directory (overridden by --dir)
+  exclude:
+    - ".terraform"
+    - "modules/vendor/**"
+  rules_dir: null         # path to extra rules directory, or null
+  fail_on: high
+  severity: all           # minimum severity to include in the report
+
+# ---------------------------------------------------------------------------
+# AWS CloudFormation (tmac cfn)
+# ---------------------------------------------------------------------------
+cfn:
+  dir: ./stacks
+  fail_on: critical       # stricter for CFN production stacks
+  exclude: []
+
+# ---------------------------------------------------------------------------
+# Kubernetes (tmac k8s)
+# ---------------------------------------------------------------------------
+k8s:
+  dir: ./k8s
+  fail_on: high
+  exclude:
+    - "**/test/**"
+
+# ---------------------------------------------------------------------------
+# Azure Bicep / ARM (tmac bicep)
+# ---------------------------------------------------------------------------
+bicep:
+  dir: ./azure
+  fail_on: high
+  exclude: []
+
+# ---------------------------------------------------------------------------
+# Docker Compose (tmac compose)
+# ---------------------------------------------------------------------------
+compose:
+  dir: .
+  fail_on: critical       # stricter: privilege escalation is immediately critical
+
+# ---------------------------------------------------------------------------
+# Report defaults (all formats)
+# ---------------------------------------------------------------------------
 report:
-  format: html
-  fail_on: critical
+  format: html            # html | md | json (SARIF 2.1.0)
+  fail_on: high
   severity: all
+
+# ---------------------------------------------------------------------------
+# AI auto-remediation (v1.9.0) — opt-in, disabled by default
+# ---------------------------------------------------------------------------
+remediation:
+  enabled: false
+
+  # LLM provider: openai | anthropic | ollama
+  provider: anthropic
+  model: claude-haiku-4-5    # fast + cheap; switch to claude-sonnet-4-5 for better fixes
+
+  # For OpenAI: set OPENAI_API_KEY env var
+  # For Anthropic: set ANTHROPIC_API_KEY env var
+  # For Ollama (local, no API key):
+  #   provider: ollama
+  #   model: llama3.2
+  #   base_url: http://localhost:11434/v1
+
+  max_suggestions: 5         # max findings to generate fixes for per scan
+  min_severity: high         # only suggest fixes for high and critical findings
+
+  # Privacy: only rule metadata + the specific misconfigured attribute value
+  # are sent to the LLM. Source code is NEVER sent.
+  context_lines: 0           # lines of source context (0 = metadata only)
