@@ -1,37 +1,92 @@
-# Architecture — TMAC v1.6.0
+# Architecture — TMAC v2.0.0 "Mitla"
 
 ## Project layout
 
 ```
 src/tmac/
-├── cli.py              # CLI (Click) — scan, plan, ci, diagram subcommands
-├── scanner.py          # Scan pipeline orchestrator (tmac scan)
-│                       # → include_paths param added in v1.6.0 for CI delta mode
+├── cli.py              # CLI (Click) — scan, cfn, k8s, bicep, compose,
+│                       #               plan, cfn-plan, ci, diagram subcommands
+├── scanner.py          # Scan pipeline orchestrator — format-agnostic since v1.5.0
+│                       # Scanner(parser=...) accepts any BaseParser
+│                       # discover_files() shared with DiagramService
+├── cfn_plan.py         # CFNPlanScanner — CloudFormation change set risk delta (v2.0.0)
 ├── config.py           # .tmac.yaml loading and validation
-├── models/             # Pydantic models: Finding, ScanResult, ScanMetadata
-├── parsers/            # TerraformParser (.tf) and TfplanParser (tfplan.json)
-├── delta/              # DeltaScanner, DeltaFinding, DeltaScanResult, PlannedChange
-├── engine/             # RuleLoader, Matcher, Evaluator
-├── graph/              # GraphBuilder, filters, grouping, metadata, diagram renderers
-├── reporters/          # HTMLReporter, MarkdownReporter, JSONReporter (SARIF 2.1.0)
-├── templates/          # Jinja2 templates for HTML and Markdown (scan + delta)
-└── ci/                 # CI layer — NEW in v1.6.0
+│
+├── models/             # Pydantic models
+│   ├── finding.py      # Finding, ScanResult, ScanStatistics, ScanMetadata, ScanIssue
+│   └── resource.py     # ResourceModel, IgnoreMap, is_unresolved_reference()
+│
+├── parsers/            # Pluggable parser layer (v1.5.0+)
+│   ├── base.py         # BaseParser ABC — file_patterns, can_parse(), parse(), parse_strict()
+│   ├── terraform.py    # TerraformParser: *.tf, *.tofu — hcl2 8.x + SerializationOptions
+│   ├── tfplan.py       # TfplanParser: terraform show -json output
+│   ├── cloudformation.py  # CloudFormationParser: *.yaml, *.json, *.template
+│   ├── kubernetes.py   # KubernetesParser: *.yaml, *.yml — multi-doc, pod spec hoisting
+│   ├── bicep.py        # BicepParser: *.bicep + ARM JSON — custom tokenizer
+│   └── compose.py      # DockerComposeParser: docker-compose.yml, compose.yaml
+│
+├── delta/              # Terraform plan risk delta
+│   ├── models.py       # PlannedChange, ChangeAction, DeltaFinding, DeltaScanResult
+│   └── scanner.py      # DeltaScanner: tfplan.json → risk delta
+│
+├── engine/
+│   ├── rule_loader.py  # RuleLoader — loads all formats (aws/, cfn/, k8s/, azure/, compose/)
+│   ├── evaluator.py    # Evaluator — _collect() for nested blocks, not_regex, EdgeExtractors
+│   ├── matcher.py      # Matcher — ignore_map, any-semantics for lists
+│   ├── severity.py     # SEVERITY_LEVELS, filter_by_min_severity()
+│   └── rule_loader.py  # Discovers rules across all 5 format directories
+│
+├── rules/              # YAML rule catalogs (1,412+ rules)
+│   ├── aws/            # Terraform: threats.yaml + threats_extended.yaml + security_attrs.yaml
+│   ├── cfn/            # CloudFormation: threats.yaml (107 rules, 32 services)
+│   ├── k8s/            # Kubernetes: threats.yaml (85 rules, OWASP K8s Top 10)
+│   ├── azure/          # Azure Bicep/ARM: threats.yaml (88 rules, 24 services)
+│   └── compose/        # Docker Compose: threats.yaml (60 rules, CIS Docker Benchmark)
+│
+├── graph/              # Architecture diagram subsystem
+│   ├── builder.py      # GraphBuilder + EdgeExtractor protocol + 5 format implementations
+│   │                   # TerraformEdgeExtractor, CloudFormationEdgeExtractor,
+│   │                   # KubernetesEdgeExtractor, BicepEdgeExtractor, ComposeEdgeExtractor
+│   ├── service.py      # DiagramService(parser, iac_format) — format-agnostic since v2.0.0
+│   ├── diagrams.py     # MermaidRenderer, DotRenderer, DrawioRenderer + render_image()
+│   ├── filters.py      # filter_graph(), DEFAULT_NOISE_TYPES
+│   ├── grouping.py     # group_by_name() heuristic
+│   └── metadata.py     # MetadataExtractor, ResourceMetadata
+│
+├── reporters/          # Output formatters
+│   ├── __init__.py     # get_reporter() factory
+│   ├── base.py         # BaseReporter ABC
+│   ├── html.py         # HTMLReporter — Jinja2, embeds Mermaid diagrams
+│   ├── json_report.py  # JSONReporter — SARIF 2.1.0
+│   └── markdown.py     # MarkdownReporter
+│
+├── templates/          # Jinja2 templates
+│   ├── report.html.j2, report.md.j2         # Scan reports
+│   └── report_delta.html.j2, report_delta.md.j2  # Delta reports
+│
+├── ci/                 # CI/CD layer
+│   ├── git_diff.py     # FORMAT_PATTERNS, changed_tf_files(), changed_iac_files_by_format()
+│   ├── secrets.py      # read_token(), redact()
+│   ├── comment.py      # CommentFormatter — collapsible Markdown PR comment
+│   ├── publisher.py    # GitHubCommentPublisher, GitLabCommentPublisher
+│   └── runner.py       # CIRunner(iac_format) — multi-format orchestration
+│
+└── mcp/                # MCP Server (v2.0.0)
     ├── __init__.py
-    ├── git_diff.py     # changed_tf_files() + GitRefError
-    ├── secrets.py      # read_token(), redact()
-    ├── comment.py      # CommentFormatter — collapsible Markdown PR comment
-    ├── publisher.py    # GitHubCommentPublisher, GitLabCommentPublisher
-    └── runner.py       # CIRunner — orchestrates the full CI flow
+    ├── __main__.py     # python -m tmac.mcp entry point
+    └── server.py       # 7 MCP tools: tmac_scan, tmac_summary, tmac_get_findings,
+                        #   tmac_explain, tmac_list_rules, tmac_diagram, tmac_plan
 
-ci/                     # Distribution entrypoints
-├── github/
-│   └── entrypoint.sh  # GitHub Action entrypoint — validates inputs, runs tmac ci
-└── gitlab/
-    └── tmac.gitlab-ci.yml  # Includable GitLab CI template
+scripts/
+└── generate_rules_doc.py   # Generates DOCS/RULES.md from YAML rule files
 
-action.yml              # Official GitHub Action definition
-Dockerfile              # Official Docker image (python:3.11-slim, ENTRYPOINT tmac)
-.pre-commit-hooks.yaml  # pre-commit hook: tmac scan on staged *.tf files
+ci/
+├── github/entrypoint.sh    # GitHub Action — dispatches tmac ci --format
+└── gitlab/tmac.gitlab-ci.yml
+
+action.yml              # GitHub Marketplace action (format: all default)
+Dockerfile
+.pre-commit-hooks.yaml  # 5 hooks: tmac, tmac-cfn, tmac-k8s, tmac-bicep, tmac-compose
 ```
 
 ---
@@ -39,96 +94,162 @@ Dockerfile              # Official Docker image (python:3.11-slim, ENTRYPOINT tm
 ## Architecture overview
 
 ```
-Entry points (repo root)
+Entry points
   action.yml + entrypoint.sh  ─┐
-  tmac.gitlab-ci.yml          ─┤─→  tmac ci (CLI)  ─→  CIRunner
-  Dockerfile                  ─┤                             │
-  .pre-commit-hooks.yaml      ─┘                             │
-                                                             ├─→ git_diff.py → changed .tf paths
-                                tmac scan (CLI) ─→ Scanner  ├─→ Scanner (include_paths)
-                                tmac plan (CLI) ─→ DeltaScanner
-                                                             ├─→ CommentFormatter → Markdown body
-                                                             ├─→ GitHubCommentPublisher / GitLabCommentPublisher
-                                                             └─→ Reporters → Report Artifact
+  tmac.gitlab-ci.yml          ─┤─→  tmac ci --format all  ─→  CIRunner(iac_format)
+  .pre-commit-hooks.yaml      ─┘                                      │
+  python -m tmac.mcp          ─────────────────────────────→  MCP Server (FastMCP)
+                                                                       │
+                               tmac scan|cfn|k8s|bicep|compose         │
+                               tmac plan (Terraform delta)             │
+                               tmac cfn-plan (CFN change set delta)    │
+                                        │                              │
+                               Scanner(parser=P)              All use the same:
+                               CFNPlanScanner                   ├─ RuleLoader (all 5 dirs)
+                               DeltaScanner                     ├─ Matcher + Evaluator
+                                        │                        ├─ Reporters (HTML/MD/SARIF)
+                               Parsers (pluggable)               └─ DiagramService(parser, fmt)
+                               ├─ TerraformParser
+                               ├─ CloudFormationParser
+                               ├─ KubernetesParser
+                               ├─ BicepParser
+                               └─ DockerComposeParser
 ```
 
 ---
 
-## CI layer design (`src/tmac/ci/`)
+## Pluggable Parser Architecture (v1.5.0+)
 
-The CI layer is a **thin orchestration package** that sits *above* the existing engine and
-*beside* the CLI commands. It calls the same public APIs that `scan` and `plan` already use —
-it never reaches into engine internals.
+The key architectural change that enables multi-format support. `Scanner` accepts any `BaseParser` instance:
 
-### Key architectural decisions
+```python
+class BaseParser(ABC):
+    file_patterns: tuple = ("*",)          # glob patterns for file discovery
+    def can_parse(self, file_path) -> bool  # content-based detection
+    def parse(self, file_path)             # returns [] on error
+    def parse_strict(self, file_path)      # raises ParseError on error
+    def get_ignore_map(self, file_path)    # per-resource suppression map
 
-**AD-1 — Dedicated `tmac ci` subcommand.**
-CI orchestration bundles several steps (diff → scan → artifact → comment → publish → exit code).
-Mixing this into `scan`/`plan` would bloat their option surface. A dedicated command keeps the
-concern isolated and `scan`/`plan` untouched.
+class Scanner:
+    def __init__(self, parser: BaseParser | None = None):
+        self._parser = parser or TerraformParser()  # default = Terraform
+```
 
-**AD-2 — Thin git helper decoupled from the engine.**
-`git_diff.py` is the only module that knows about git. It shells out to
-`git diff --name-status --diff-filter=AMR <base>...<head>` and returns a sorted list of
-changed `.tf` paths. The engine never imports git.
-
-**AD-3 — Restrict `Scanner` via an injected path list, not a fork.**
-`Scanner.run_scan` has one new optional parameter `include_paths: Optional[List[str]] = None`.
-When provided, discovery is intersected with that list *before* existing `_is_excluded` logic.
-Default `None` = today's full-scan behavior (fully backward-compatible).
-
-**AD-4 — stdlib `urllib` for HTTP, no new runtime dependency.**
-GitHub and GitLab comment APIs are simple authenticated JSON REST calls. `urllib.request`
-avoids adding `requests`/`httpx` to the dependency closure. HTTP is hidden behind an
-injectable `HttpTransport` protocol so tests use a fake transport.
-
-**AD-5 — Provider-agnostic `CommentPublisher` interface.**
-`find_existing`, `create`, `update` are defined on an ABC. GitHub and GitLab implementations
-differ only in URL construction and JSON shape. The orchestrator depends on the interface.
-
-**AD-6 — Centralized secret hygiene.**
-`secrets.py` owns (a) reading the token from env only (never argv), and (b) a `redact(text)`
-function applied to every user-facing string before it is emitted.
+`discover_files()` is a module-level function (not a method) so both `Scanner` and `DiagramService` share the same file discovery logic — consistent behavior across all formats.
 
 ---
 
-## Full-state analysis vs. risk delta vs. CI delta
+## Multi-format CI Pipeline (v1.6.0+)
 
-| Command | Scope | Question answered |
-| :--- | :--- | :--- |
-| `tmac scan` | All `.tf` files in a directory | *"What risk exists in the full infrastructure?"* |
-| `tmac plan` | Resources in a `tfplan.json` diff | *"What new risk does this plan introduce?"* |
-| `tmac ci` | Only `.tf` files changed between two git refs | *"What risk does this PR introduce?"* |
-
-### How `tmac plan` works
-
-Parses `terraform show -json` output and evaluates **only the resources in the diff**:
-
-- **Created** resources → threats in final state → labeled `NEW`
-- **Modified** resources → threats introduced by the change → labeled `MODIFIED`
-- **Deleted** resources → threats resolved → labeled `REMOVED`
-
-### How `tmac ci` works
+`tmac ci --format all` auto-detects all changed IaC files in the PR diff:
 
 ```
-1. git diff --name-status --diff-filter=AMR <base>...<head>
-           → changed .tf paths (Changed_File_Set)
-2. Scanner.run_scan(directory, include_paths=changed_paths)
-           → ScanResult restricted to changed files
-3. Reporter.generate(result) → write Report Artifact
-4. CommentFormatter.format(result, ctx) → collapsible Markdown body
-5. CommentPublisher.publish(ctx, body) → create or update PR comment
-6. _exit_with_code(findings, fail_on) → findings-based exit code
+FORMAT_PATTERNS = {
+    "terraform": ("*.tf", "*.tofu"),
+    "cfn":       ("*.yaml", "*.yml", "*.json", "*.template"),
+    "k8s":       ("*.yaml", "*.yml"),
+    "bicep":     ("*.bicep", "*.json", "*.jsonc"),
+    "compose":   ("docker-compose.yml", "compose.yaml", ...),
+}
+
+CIRunner._run_all_formats():
+  for fmt in ["terraform", "cfn", "k8s", "bicep", "compose"]:
+    changed = changed_tf_files(base, head, pattern=FORMAT_PATTERNS[fmt])
+    result  = Scanner(parser=_parser_for_format(fmt)).run_scan(include_paths=changed)
+    all_findings.extend(result.findings)
+  → merge into one ScanResult → one PR comment
 ```
 
 ---
 
-## STRIDE framework
+## EdgeExtractor protocol (v2.0.0)
 
-Findings are automatically categorized using the STRIDE model:
-Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege.
+The `tmac diagram` command now supports all 5 formats. Format-specific edge detection:
 
-See [aws_stride_mapping.md](aws_stride_mapping.md) for the full AWS → STRIDE mapping.
+```python
+class EdgeExtractor(ABC):
+    def extract_edges(self, resource, valid_ids) -> Set[Tuple[ref_id, attr_name]]
+
+class TerraformEdgeExtractor:   # HCL interpolation regex: ${type.name.*}
+class CloudFormationEdgeExtractor:  # {"Ref": "LogicalId"}, {"Fn::GetAtt": [...]}
+class KubernetesEdgeExtractor:  # serviceAccountName, volumes.configMap, roleRef, ...
+class BicepEdgeExtractor:       # dependsOn arrays, ARM resource attribute scanning
+class ComposeEdgeExtractor:     # depends_on (list/dict), volumes_from, network_mode
+```
+
+`GraphBuilder.build(resources, edge_extractor=None)` accepts an optional extractor —
+default is `TerraformEdgeExtractor` for backward compatibility.
+
+---
+
+## CloudFormation Change Set Risk Delta (v2.0.0)
+
+`tmac cfn-plan` is the CloudFormation equivalent of `tmac plan`:
+
+```
+CFNPlanScanner.run(change_set_file, template_file):
+  1. Parse change set JSON (describe-change-set output)
+  2. Extract Added/Modified/Removed ResourceChange entries
+  3. Parse template with CloudFormationParser → all ResourceModels
+  4. Filter: only Added/Modified resources → scan with CFN rules
+  5. Also scan Removed resources → count as resolved
+  → CFNPlanResult(introduced=N, resolved=M, net=N-M)
+```
+
+---
+
+## MCP Server (v2.0.0)
+
+Exposes the TMAC engine as 7 Model Context Protocol tools via FastMCP:
+
+```python
+@mcp.tool()
+def tmac_scan(directory, iac_format, fail_on, exclude) → JSON
+def tmac_summary(directory, iac_format)                → JSON
+def tmac_get_findings(directory, iac_format, severity, rule_id, ...) → JSON
+def tmac_explain(rule_id)                              → JSON
+def tmac_list_rules(service, severity, stride, iac_format, limit) → JSON
+def tmac_diagram(directory, iac_format, diagram_format, simplify) → JSON
+def tmac_plan(plan_file, fail_on)                      → JSON
+```
+
+Compatible with Claude Desktop, Kiro, Cursor, and any MCP client. Runs as stdio server: `python -m tmac.mcp`.
+
+---
+
+## IaC Format — Scan modes comparison
+
+| Command | Formats | Delta | PR comment | Diagram | Rules |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `tmac scan` | Terraform | ❌ full | via `tmac ci` | ✅ `--diagram` | 1,072 |
+| `tmac cfn` | CloudFormation | ❌ full | via `tmac ci` | ✅ `--diagram` | 107 |
+| `tmac k8s` | Kubernetes | ❌ full | via `tmac ci` | ✅ `--diagram` | 85 |
+| `tmac bicep` | Azure Bicep/ARM | ❌ full | via `tmac ci` | ✅ `--diagram` | 88 |
+| `tmac compose` | Docker Compose | ❌ full | via `tmac ci` | ✅ `--diagram` | 60 |
+| `tmac plan` | Terraform | ✅ tfplan.json | via `tmac ci` | ❌ | 1,072 |
+| `tmac cfn-plan` | CloudFormation | ✅ change set | ❌ manual | ❌ | 107 |
+| `tmac ci --format all` | All 5 | ✅ git diff | ✅ auto | ❌ | 1,412 |
+
+---
+
+## Evaluator engine
+
+The rule evaluator supports 10 condition operators:
+
+| Condition | Behavior |
+| :--- | :--- |
+| `equals` | attribute ∈ expected values |
+| `not_equals` | attribute ∉ expected values |
+| `in` | attribute ∈ expected values (alias) |
+| `not_in` | attribute ∉ expected values |
+| `contains` | list/string contains expected value |
+| `not_contains` | whole-collection check: list doesn't contain value |
+| `regex` | regex matches attribute; **any-semantics for string lists** |
+| `not_regex` | regex doesn't match; **any-semantics for string lists** |
+| `exists` | attribute is not None |
+| `not_exists` | attribute is None |
+
+The `_collect()` helper enables `regex` and `not_regex` to traverse **arbitrarily nested HCL block lists** (e.g. `rule.apply_server_side_encryption_by_default.sse_algorithm`). For string lists (`volumes`, `ports`, `cap_add`), both regex operators apply **any-semantics** — the rule fires if any element in the list matches.
 
 ---
 
@@ -137,8 +258,25 @@ See [aws_stride_mapping.md](aws_stride_mapping.md) for the full AWS → STRIDE m
 | Code | Meaning |
 | :--- | :--- |
 | `0` | No findings at or above the configured threshold |
-| `1` | Critical findings detected |
-| `2` | High findings detected, none Critical |
-| `3` | Execution error (bad ref, missing file, parse error) |
+| `1` | Critical findings |
+| `2` | High findings (no Critical) |
+| `3` | Execution error (bad config, unreadable files, invalid rules) |
 
-These codes are consistent across `scan`, `plan`, `ci`, and the Docker container.
+Consistent across all scan commands, `plan`, `cfn-plan`, `ci`, and the Docker container.
+
+---
+
+## STRIDE framework
+
+All 1,412 rules are tagged with one of the six STRIDE categories:
+
+| Category | What it detects |
+| :--- | :--- |
+| **Spoofing** | Missing authentication, anonymous access, weak identity |
+| **Tampering** | Missing integrity controls, public write access, unencrypted transit |
+| **Repudiation** | Disabled logging, missing audit trails, no deletion protection |
+| **Information Disclosure** | Public buckets, plaintext secrets, unencrypted storage |
+| **Denial of Service** | No resource limits, missing backups, single points of failure |
+| **Elevation of Privilege** | Privileged containers, wildcard IAM, excessive RBAC permissions |
+
+See [aws_stride_mapping.md](aws_stride_mapping.md) for the AWS-specific mapping.
