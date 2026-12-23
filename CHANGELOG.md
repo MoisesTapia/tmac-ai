@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.3] — "Mitla" — 2026-12-23
+
+### Fixed
+
+- **CI pipeline — `tmac diagram` invalid flag** — removed `--config /dev/null` from the
+  `tmac diagram` step in `validate-examples.yml`. The `--config` flag is only valid on scan
+  commands (`tmac scan`, `tmac cfn`, `tmac k8s`, etc.); `tmac diagram` does not parse a
+  config file.
+
+- **CI pipeline — SARIF upload errors** — added `hashFiles()` guards to all five
+  `upload-sarif` steps. Steps are now skipped (instead of failing with "Path does not exist")
+  when the corresponding `.sarif` file was not generated. Removed `--quiet` from SARIF-
+  generating scan steps so parse/scan errors are visible in the job log.
+
+### Changed
+
+- **`action.yml` Marketplace preparation** — removed the invalid `permissions:` key
+  (not supported in action metadata files; only valid in workflow files). Description
+  shortened to 120 characters for optimal GitHub Marketplace search display.
+
+- **Repo cleanup** — removed redundant generated artifacts that were tracked in git:
+  `examples/demo/arch.{dot,drawio,svg}`, `examples/demo/report.html`,
+  `examples/demo/report_nodiag.md`, `examples/ecommerce/arch_grouped.mmd`.
+  Updated `.gitignore` to prevent re-introduction.
+
+---
+
 ## [2.0.2] — "Mitla" — 2026-12-23
 
 ### Fixed

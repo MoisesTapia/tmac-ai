@@ -28,7 +28,7 @@ The TMAC VSCode Plugin brings threat analysis directly into your editor. It shel
 
 ```bash
 pip install tmac-stride
-tmac --version   # should print: TMAC, version 2.0.2
+tmac --version   # should print: TMAC, version 2.0.3
 ```
 
 The extension does **not** bundle the Python engine. You must have `tmac` accessible on your system `PATH` (or configure `tmac.executablePath`).

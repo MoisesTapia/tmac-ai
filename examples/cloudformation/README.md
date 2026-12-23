@@ -1,4 +1,4 @@
-# CloudFormation Example — TMAC v2.0.2
+# CloudFormation Example — TMAC v2.0.3
 
 Webapp infrastructure with insecure and secure resource pairs.
 

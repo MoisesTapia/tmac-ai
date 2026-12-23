@@ -1,4 +1,4 @@
-# Docker Compose Example — TMAC v2.0.2
+# Docker Compose Example — TMAC v2.0.3
 
 Two Compose files: one insecure (triggers findings), one hardened.
 
