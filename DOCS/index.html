@@ -256,6 +256,60 @@
       .hero h1 { font-size: 1.9rem; }
       .section { padding: 3rem 1rem; }
     }
+
+    /* ---- DEMO TABS ---- */
+    .tab-radio { display: none; }
+    .tab-bar { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1.5rem; }
+    .tab-label { padding: 0.4rem 0.9rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 0.85rem; cursor: pointer; transition: all .15s; user-select: none; }
+    .tab-label:hover { color: var(--text); border-color: var(--accent); }
+    .tab-panel { display: none; }
+    #tab-tf:checked      ~ .tab-bar label[for="tab-tf"],
+    #tab-k8s:checked     ~ .tab-bar label[for="tab-k8s"],
+    #tab-cfn:checked     ~ .tab-bar label[for="tab-cfn"],
+    #tab-compose:checked ~ .tab-bar label[for="tab-compose"],
+    #tab-mcp:checked     ~ .tab-bar label[for="tab-mcp"],
+    #tab-ci:checked      ~ .tab-bar label[for="tab-ci"] { background: var(--accent-dark); border-color: var(--accent); color: white; }
+    #tab-tf:checked      ~ #panel-tf,
+    #tab-k8s:checked     ~ #panel-k8s,
+    #tab-cfn:checked     ~ #panel-cfn,
+    #tab-compose:checked ~ #panel-compose,
+    #tab-mcp:checked     ~ #panel-mcp,
+    #tab-ci:checked      ~ #panel-ci { display: block; }
+
+    /* ---- TERMINAL ---- */
+    .terminal { background: #0d1117; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-family: 'SF Mono', 'Fira Code', monospace; font-size: 0.82rem; line-height: 1.6; }
+    .term-bar { background: #21262d; padding: 0.6rem 0.9rem; display: flex; align-items: center; gap: 0.5rem; }
+    .term-btn { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+    .term-btn.r { background: #ff5f57; } .term-btn.y { background: #febc2e; } .term-btn.g { background: #28c840; }
+    .term-title { color: var(--muted); font-size: 0.75rem; margin-left: 0.5rem; }
+    .term-body { padding: 1.2rem 1.4rem; }
+    .term-line { margin: 0; padding: 0.05rem 0; }
+    .term-prompt { color: #3fb950; margin-right: 0.4rem; }
+    .term-cmd { color: #79c0ff; } .term-out { color: #c9d1d9; } .term-txt { color: #8b949e; font-size: 0.78rem; }
+    .term-err { color: #f85149; } .term-hl { color: #ffa657; font-weight: 600; }
+    .term-add { color: #3fb950; font-weight: 600; } .term-mod { color: #d29922; font-weight: 600; }
+    .sev-c { color: #f85149; font-weight: 700; } .sev-h { color: #d29922; font-weight: 700; } .sev-m { color: #e3b341; font-weight: 700; }
+
+    /* ---- CHAT (MCP) ---- */
+    .chat-style { display: flex; flex-direction: column; gap: 0.8rem; }
+    .chat-you { align-self: flex-end; background: var(--accent-dark); color: white; padding: 0.5rem 0.9rem; border-radius: 12px 12px 2px 12px; max-width: 75%; font-family: -apple-system, sans-serif; font-size: 0.85rem; }
+    .chat-ai { align-self: flex-start; background: #21262d; border: 1px solid var(--border); color: #c9d1d9; padding: 0.6rem 0.9rem; border-radius: 2px 12px 12px 12px; max-width: 90%; font-family: -apple-system, sans-serif; font-size: 0.83rem; line-height: 1.6; }
+    .chat-tool { display: block; font-family: monospace; color: #8b949e; font-size: 0.75rem; margin-bottom: 0.4rem; }
+
+    /* ---- PR PREVIEW ---- */
+    .pr-comment-preview { margin-top: 1.2rem; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 0.85rem; }
+    .pr-comment-header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0.6rem 1rem; display: flex; align-items: center; gap: 0.6rem; color: var(--muted); }
+    .pr-avatar { font-size: 1.2rem; }
+    .pr-comment-body { padding: 1rem 1.2rem; background: #0d1117; }
+    .pr-title { font-weight: 700; font-size: 1rem; margin-bottom: 0.5rem; }
+    .pr-status.blocked { color: #f85149; font-weight: 700; margin-bottom: 0.4rem; }
+    .pr-summary { color: var(--muted); font-size: 0.8rem; margin-bottom: 0.8rem; }
+    .pr-finding { padding: 0.3rem 0; border-bottom: 1px solid #21262d; font-size: 0.82rem; }
+    .pr-finding:last-of-type { border-bottom: none; }
+    .pr-report { margin-top: 0.6rem; color: var(--muted); font-size: 0.8rem; }
+    .pr-report a { color: var(--accent); text-decoration: none; }
+    .demo-also { margin-top: 0.9rem; font-size: 0.82rem; color: var(--muted); }
+    .demo-also code { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.1rem 0.4rem; font-family: monospace; color: var(--accent); }
   </style>
 </head>
 <body>
@@ -494,7 +548,223 @@
 
 <hr class="divider" />
 
-<!-- FOOTER -->
+<!-- EXAMPLES / DEMO SECTION -->
+<div class="section" id="demo">
+  <div class="section-label">In Action</div>
+  <h2>See TMAC in action</h2>
+  <p class="sub">Real commands, real findings. Click a tab to explore each IaC format.</p>
+
+  <!-- Tab radio buttons (CSS-only tab switcher) -->
+  <input type="radio" name="demo-tab" id="tab-tf"      class="tab-radio" checked />
+  <input type="radio" name="demo-tab" id="tab-k8s"     class="tab-radio" />
+  <input type="radio" name="demo-tab" id="tab-cfn"     class="tab-radio" />
+  <input type="radio" name="demo-tab" id="tab-compose" class="tab-radio" />
+  <input type="radio" name="demo-tab" id="tab-mcp"     class="tab-radio" />
+  <input type="radio" name="demo-tab" id="tab-ci"      class="tab-radio" />
+
+  <div class="tab-bar">
+    <label for="tab-tf"      class="tab-label">🏗️ Terraform</label>
+    <label for="tab-k8s"     class="tab-label">⎈ Kubernetes</label>
+    <label for="tab-cfn"     class="tab-label">☁️ CloudFormation</label>
+    <label for="tab-compose" class="tab-label">🐳 Compose</label>
+    <label for="tab-mcp"     class="tab-label">🤖 MCP</label>
+    <label for="tab-ci"      class="tab-label">🔀 CI/CD</label>
+  </div>
+
+  <!-- Terraform -->
+  <div class="tab-panel" id="panel-tf">
+    <div class="terminal">
+      <div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+      <div class="term-body">
+        <div class="term-line"><span class="term-prompt">$</span> <span class="term-cmd">tmac scan --dir ./infra --fail-on high</span></div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line term-out">Scanning <span class="term-hl">8 Terraform files</span> · <span class="term-hl">1,072 rules</span> loaded</div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line"><span class="sev-c">● CRITICAL</span> <span class="term-out">aws_s3_bucket.uploads — ACL set to public-read</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-AWS-S3-001 · STRIDE: Information Disclosure</div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Fix:  Set acl = "private" and use pre-signed URLs for access</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-h">● HIGH</span>     <span class="term-out">aws_security_group.web — port 22 open to 0.0.0.0/0</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-AWS-SG-001 · STRIDE: Tampering</div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Fix:  Restrict SSH to known management IPs</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-m">● MEDIUM</span>   <span class="term-out">aws_db_instance.prod — backup_retention_period = 0</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-AWS-RDS-002 · STRIDE: Denial of Service</div>
+        <div class="term-line"> </div>
+        <div class="term-line term-out">─────────────────────────────────────────────────</div>
+        <div class="term-line term-out">Found <span class="term-hl">12 findings</span>  🔴 2 Critical  🟠 4 High  🟡 6 Medium</div>
+        <div class="term-line term-out">Report saved to <span class="term-hl">tmac-report.html</span></div>
+        <div class="term-line"> </div>
+        <div class="term-line term-err">Exit code 1 — Critical findings detected</div>
+      </div>
+    </div>
+    <div class="demo-also">Also try: <code>tmac plan --plan-file plan.json</code> to analyze only what changes in a Terraform apply</div>
+  </div>
+
+  <!-- Kubernetes -->
+  <div class="tab-panel" id="panel-k8s">
+    <div class="terminal">
+      <div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+      <div class="term-body">
+        <div class="term-line"><span class="term-prompt">$</span> <span class="term-cmd">tmac k8s --dir ./k8s --fail-on high --report md</span></div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line term-out">Scanning <span class="term-hl">12 Kubernetes manifests</span> · <span class="term-hl">85 rules</span> (OWASP K8s Top 10)</div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line"><span class="sev-c">● CRITICAL</span> <span class="term-out">k8s_deployment.default/webapp — privileged: true</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-K8S-POD-002 · STRIDE: Elevation of Privilege</div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Fix:  Remove privileged: true. Use specific Linux capabilities instead</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-c">● CRITICAL</span> <span class="term-out">k8s_cluster_role_binding.admin — binds to cluster-admin</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-K8S-RB-001 · STRIDE: Elevation of Privilege</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-h">● HIGH</span>     <span class="term-out">k8s_cluster_role.ops — verbs: ["*"] on all resources</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-K8S-RBAC-001 · STRIDE: Elevation of Privilege</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-h">● HIGH</span>     <span class="term-out">k8s_ingress.default/web — no TLS configured</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-K8S-NET-001 · STRIDE: Information Disclosure</div>
+        <div class="term-line"> </div>
+        <div class="term-line term-out">Found <span class="term-hl">27 findings</span>  🔴 4 Critical  🟠 8 High  🟡 15 Medium</div>
+        <div class="term-line term-out">Report saved to <span class="term-hl">tmac-k8s-report.md</span></div>
+      </div>
+    </div>
+    <div class="demo-also">Also try: <code>tmac diagram --iac-format k8s --dir ./k8s</code> to visualize serviceAccountName and roleRef edges</div>
+  </div>
+
+  <!-- CloudFormation -->
+  <div class="tab-panel" id="panel-cfn">
+    <div class="terminal">
+      <div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+      <div class="term-body">
+        <div class="term-line"><span class="term-prompt">$</span> <span class="term-cmd">tmac cfn-plan --template stack.yaml --change-set changes.json</span></div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line term-out">Analyzing CloudFormation change set · <span class="term-hl">3 resources</span> being Added/Modified</div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line"><span class="sev-c">● CRITICAL</span> <span class="term-out">AWS::S3::Bucket.UploadsBucket — AccessControl: PublicRead</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-CFN-S3-001 · STRIDE: Information Disclosure</div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Action: <span class="term-add">ADD</span> — this resource is new in the change set</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-c">● CRITICAL</span> <span class="term-out">AWS::EC2::SecurityGroup.WebSG — 0.0.0.0/0 inbound</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-CFN-NSG-001 · STRIDE: Tampering</div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Action: <span class="term-mod">MODIFY</span> — existing resource being updated</div>
+        <div class="term-line"> </div>
+        <div class="term-line term-out">─────────────────────────────────────────────────</div>
+        <div class="term-line term-out">CFN plan: <span class="term-hl">5 threats introduced</span>, 1 resolved (net: <span class="sev-c">+4</span>)</div>
+        <div class="term-line term-err">Exit code 1 — Critical findings detected</div>
+      </div>
+    </div>
+    <div class="demo-also">Also try: <code>tmac cfn --dir ./stacks --diagram</code> to scan all templates with an embedded dependency graph</div>
+  </div>
+
+  <!-- Docker Compose -->
+  <div class="tab-panel" id="panel-compose">
+    <div class="terminal">
+      <div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+      <div class="term-body">
+        <div class="term-line"><span class="term-prompt">$</span> <span class="term-cmd">tmac compose --dir . --fail-on critical --no-color</span></div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line term-out">Scanning <span class="term-hl">docker-compose.yml</span> · <span class="term-hl">60 rules</span> (CIS Docker Benchmark)</div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line"><span class="sev-c">● CRITICAL</span> <span class="term-out">docker_service.monitor — /var/run/docker.sock mounted</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-DC-VOL-001 · STRIDE: Elevation of Privilege</div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Fix:  Use a Docker socket proxy (Tecnativa/docker-socket-proxy)</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-c">● CRITICAL</span> <span class="term-out">docker_service.webapp — privileged: true</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-DC-PRIV-001 · STRIDE: Elevation of Privilege</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-h">● HIGH</span>     <span class="term-out">docker_service.webapp — AWS_SECRET_ACCESS_KEY in environment</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-DC-SEC-011 · STRIDE: Information Disclosure</div>
+        <div class="term-line"> </div>
+        <div class="term-line"><span class="sev-h">● HIGH</span>     <span class="term-out">docker_service.db — port 5432 published (PostgreSQL exposed)</span></div>
+        <div class="term-line term-txt">&nbsp;&nbsp;&nbsp;Rule: TMAC-DC-NET-003 · STRIDE: Information Disclosure</div>
+        <div class="term-line"> </div>
+        <div class="term-line term-out">Found <span class="term-hl">46 findings</span>  🔴 6 Critical  🟠 12 High  🟡 18 Medium</div>
+        <div class="term-line term-err">Exit code 1 — Critical findings detected</div>
+      </div>
+    </div>
+    <div class="demo-also">Also try: <code>tmac compose --diagram</code> to visualize <code>depends_on</code> and <code>volumes_from</code> as a Mermaid graph</div>
+  </div>
+
+  <!-- MCP -->
+  <div class="tab-panel" id="panel-mcp">
+    <div class="terminal">
+      <div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">Claude Desktop — TMAC MCP</span></div>
+      <div class="term-body chat-style">
+        <div class="chat-you">Do a threat model of ./k8s</div>
+        <div class="chat-ai">
+          <span class="chat-tool">↳ tmac_summary("./k8s", "k8s")</span><br/>
+          <span class="sev-h">🟠 HIGH risk</span> — 27 findings across 12 Kubernetes manifests.<br/>
+          4 Critical findings require immediate attention:<br/>
+          &nbsp;• A container runs with <strong>privileged: true</strong> (Elevation of Privilege)<br/>
+          &nbsp;• A <strong>cluster-admin</strong> ClusterRoleBinding grants unrestricted access<br/>
+          &nbsp;• A ClusterRole has <strong>verbs: ["*"]</strong> on all resources<br/>
+          The most common threat category is <strong>Elevation of Privilege</strong>.
+        </div>
+        <div class="chat-you">Explain the privileged container issue</div>
+        <div class="chat-ai">
+          <span class="chat-tool">↳ tmac_explain("TMAC-K8S-POD-002")</span><br/>
+          <strong>TMAC-K8S-POD-002</strong> — Privileged container (Deployment)<br/>
+          <span class="sev-c">🔴 Critical</span> · STRIDE: Elevation of Privilege<br/><br/>
+          <strong>Why it matters:</strong> <code>privileged: true</code> grants the container every Linux capability and disables seccomp/AppArmor. A container escape gives immediate root on the node.<br/><br/>
+          <strong>Fix:</strong> Remove <code>privileged: true</code>. Add only the specific capabilities required via <code>cap_add</code>.
+        </div>
+        <div class="chat-you">Generate a Mermaid diagram of the dependencies</div>
+        <div class="chat-ai">
+          <span class="chat-tool">↳ tmac_diagram("./k8s", "k8s", "mermaid")</span><br/>
+          <span class="term-hl">3 nodes · 2 edges detected</span><br/>
+          <code>k8s_deployment.default/webapp → k8s_service_account.default/app-sa</code><br/>
+          <code>k8s_cluster_role_binding.admin → k8s_cluster_role.ops</code>
+        </div>
+      </div>
+    </div>
+    <div class="demo-also">Install: <code>pip install "tmac-stride[mcp]"</code> then add to your MCP client config</div>
+  </div>
+
+  <!-- CI/CD -->
+  <div class="tab-panel" id="panel-ci">
+    <div class="terminal">
+      <div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">GitHub Actions — PR Comment</span></div>
+      <div class="term-body">
+        <div class="term-line"><span class="term-prompt">$</span> <span class="term-cmd">tmac ci --format all --dir . --base-ref main --head-ref feature/add-s3</span></div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line term-out">Detecting changed IaC files in diff...</div>
+        <div class="term-line term-out">  <span class="term-add">terraform</span>  → 2 .tf files changed</div>
+        <div class="term-line term-out">  <span class="term-add">k8s</span>       → 1 .yaml file changed</div>
+        <div class="term-line term-out">  <span class="term-add">compose</span>   → docker-compose.yml changed</div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line term-out">Running Terraform scan on 2 changed files...</div>
+        <div class="term-line term-out">Running K8s scan on 1 changed file...</div>
+        <div class="term-line term-out">Running Compose scan on 1 changed file...</div>
+        <div class="term-line term-out">Merging 3 scan results → <span class="term-hl">9 total findings</span></div>
+        <div class="term-line term-out"> </div>
+        <div class="term-line term-out">Publishing unified PR comment... ✓</div>
+        <div class="term-line term-out">Uploading SARIF to Code Scanning... ✓</div>
+        <div class="term-line term-out">Report artifact written: tmac-report.md</div>
+        <div class="term-line"> </div>
+        <div class="term-line term-err">Exit code 1 — 🔴 Critical findings: aws_s3_bucket.new-bucket (public ACL)</div>
+      </div>
+    </div>
+
+    <div class="pr-comment-preview">
+      <div class="pr-comment-header">
+        <span class="pr-avatar">🛡️</span>
+        <span><strong>TMAC</strong> commented · just now</span>
+      </div>
+      <div class="pr-comment-body">
+        <div class="pr-title">🛡️ TMAC Threat Model Analysis</div>
+        <div class="pr-status blocked">🔴 BLOCKED — 2 critical findings</div>
+        <div class="pr-summary">3 threats introduced · 0 resolved · formats: terraform, k8s, compose</div>
+        <div class="pr-finding"><span class="sev-c">🔴</span> <code>aws_s3_bucket.uploads</code> — TMAC-AWS-S3-001 — Public ACL</div>
+        <div class="pr-finding"><span class="sev-h">🟠</span> <code>k8s_deployment.default/api</code> — TMAC-K8S-POD-061 — :latest image</div>
+        <div class="pr-finding"><span class="sev-h">🟠</span> <code>docker_service.db</code> — TMAC-DC-NET-003 — DB port 5432 exposed</div>
+        <div class="pr-report">📎 Full report: <a href="#">tmac-report.md</a></div>
+      </div>
+    </div>
+    <div class="demo-also">One action covers all formats: <code>format: all</code> in your GitHub Actions workflow</div>
+  </div>
+
+</div>
+
+<hr class="divider" />
 <footer>
   <p>
     <strong>TMAC v2.0.1 "Mitla"</strong> — MIT License ·
