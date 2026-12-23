@@ -52,14 +52,12 @@ jobs:
             --dir examples/ecommerce \
             --config /dev/null \
             --report json \
-            --output terraform-ecommerce.sarif \
-            --quiet || true
+            --output terraform-ecommerce.sarif || true
           tmac scan \
             --dir examples/enterprise \
             --config /dev/null \
             --report json \
-            --output terraform-enterprise.sarif \
-            --quiet || true
+            --output terraform-enterprise.sarif || true
 
       # ----------------------------------------------------------------
       # Kubernetes examples
@@ -70,8 +68,7 @@ jobs:
             --dir examples/kubernetes \
             --config /dev/null \
             --report json \
-            --output k8s.sarif \
-            --quiet || true
+            --output k8s.sarif || true
 
       - name: Show K8s findings summary
         run: |
@@ -96,8 +93,7 @@ jobs:
             --dir examples/cloudformation \
             --config /dev/null \
             --report json \
-            --output cfn.sarif \
-            --quiet || true
+            --output cfn.sarif || true
 
       - name: Show CFN findings summary
         run: |
@@ -122,8 +118,7 @@ jobs:
             --dir examples/bicep \
             --config /dev/null \
             --report json \
-            --output bicep.sarif \
-            --quiet || true
+            --output bicep.sarif || true
 
       # ----------------------------------------------------------------
       # Docker Compose examples
@@ -134,8 +129,7 @@ jobs:
             --dir examples/compose \
             --config /dev/null \
             --report json \
-            --output compose.sarif \
-            --quiet || true
+            --output compose.sarif || true
 
       - name: Show Compose findings summary
         run: |
@@ -201,7 +195,7 @@ jobs:
       # Upload SARIF to GitHub Code Scanning
       # ----------------------------------------------------------------
       - name: Upload Terraform SARIF
-        if: always()
+        if: always() && hashFiles('terraform-ecommerce.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: terraform-ecommerce.sarif
@@ -209,7 +203,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload K8s SARIF
-        if: always()
+        if: always() && hashFiles('k8s.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: k8s.sarif
@@ -217,7 +211,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload CFN SARIF
-        if: always()
+        if: always() && hashFiles('cfn.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: cfn.sarif
@@ -225,7 +219,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload Bicep SARIF
-        if: always()
+        if: always() && hashFiles('bicep.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: bicep.sarif
@@ -233,7 +227,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload Compose SARIF
-        if: always()
+        if: always() && hashFiles('compose.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: compose.sarif
