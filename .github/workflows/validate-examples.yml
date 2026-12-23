@@ -177,7 +177,6 @@ jobs:
         run: |
           tmac diagram \
             --dir examples/ecommerce \
-            --config /dev/null \
             --format mermaid \
             --output ecommerce-arch.mmd \
             --simplify || true
