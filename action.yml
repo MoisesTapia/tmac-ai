@@ -1,23 +1,16 @@
 name: 'TMAC – Threat Modeling as Code'
-description: >
-  CI-native STRIDE security analysis for Infrastructure as Code (Terraform,
-  CloudFormation, Kubernetes, Azure Bicep, Docker Compose). Scans only the
-  files changed in the PR, posts a narrative threat-modeling comment, and
-  uploads a SARIF/HTML/Markdown report as an artifact.
+description: 'STRIDE analysis for Terraform, CloudFormation, Kubernetes, Bicep & Compose. Posts PR comments and uploads SARIF reports.'
 author: 'MoisesTapia'
 
 branding:
   icon: 'shield'
   color: 'red'
 
-# Minimal permission set:
-# - pull-requests: write  → publish PR comment
-# - contents: read        → checkout / read IaC files
-# - security-events: write → upload SARIF to GitHub Code Scanning
-permissions:
-  pull-requests: write
-  contents: read
-  security-events: write
+# Required permissions in the CALLING workflow (action.yml cannot set these):
+#   permissions:
+#     pull-requests: write   # post PR comment
+#     contents: read         # checkout / read IaC files
+#     security-events: write # upload SARIF to Code Scanning
 
 inputs:
   dir:
