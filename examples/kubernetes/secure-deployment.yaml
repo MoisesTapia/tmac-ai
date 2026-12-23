@@ -1,0 +1,81 @@
+# ✅ SECURE — hardened deployment that passes all TMAC Pod Security rules
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: webapp-sa
+  namespace: webapp-secure
+  annotations:
+    # Cloud-agnostic: document the IAM role if using IRSA/Workload Identity
+    # eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT:role/webapp-role
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webapp-secure
+  namespace: webapp-secure
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: webapp-secure
+  template:
+    metadata:
+      labels:
+        app: webapp-secure
+    spec:
+      serviceAccountName: webapp-sa
+      automountServiceAccountToken: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 3000
+        fsGroup: 2000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: webapp
+          image: myapp:1.2.3@sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: DB_HOST
+              value: postgres.webapp-secure.svc.cluster.local
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: webapp-secrets
+                  key: secret-key
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

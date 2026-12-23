@@ -1,0 +1,228 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  TMAC test stack — webapp infrastructure with intentional misconfigurations.
+  Expected TMAC-CFN findings: S3-001, S3-002, S3-003, NSG-001, NSG-003,
+  NSG-004, IAM-001, RDS-001, RDS-002, LMD-001, LMD-002
+
+Parameters:
+  Environment:
+    Type: String
+    Default: staging
+    AllowedValues: [staging, production]
+  DBPassword:
+    Type: String
+    NoEcho: true
+
+Resources:
+
+  # ⚠️ S3: public ACL + no HTTPS + TLS 1.0 (S3-001, S3-002, S3-003)
+  InsecureBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "webapp-uploads-${Environment}"
+      AccessControl: PublicRead
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # ✅ Secure S3 bucket
+  SecureBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "webapp-assets-${Environment}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+      VersioningConfiguration:
+        Status: Enabled
+
+  # ⚠️ Security Group: 0.0.0.0/0 + SSH + RDP (NSG-001, NSG-003, NSG-004)
+  InsecureSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "Insecure web tier SG"
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0  # ⚠️ SSH from internet
+        - IpProtocol: tcp
+          FromPort: 3389
+          ToPort: 3389
+          CidrIp: 0.0.0.0/0  # ⚠️ RDP from internet
+
+  # ✅ Secure Security Group
+  SecureSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "Secure web tier SG"
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 10.0.0.0/8  # ✅ Internal only
+
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+
+  # ⚠️ IAM Role with wildcard action (IAM-010)
+  InsecureRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "webapp-insecure-role-${Environment}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InsecurePolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "*"      # ⚠️ wildcard action (TMAC-CFN-IAM-010)
+                Resource: "*"
+
+  # ✅ Least-privilege IAM Role
+  SecureRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "webapp-secure-role-${Environment}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: S3ReadPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !GetAtt SecureBucket.Arn
+                  - !Sub "${SecureBucket.Arn}/*"
+
+  # ⚠️ RDS: not encrypted + public (RDS-001, RDS-003, RDS-006, RDS-007)
+  InsecureDatabase:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Sub "webapp-db-${Environment}"
+      DBInstanceClass: db.t3.micro
+      Engine: mysql
+      MasterUsername: admin
+      MasterUserPassword: !Ref DBPassword
+      AllocatedStorage: "20"
+      StorageEncrypted: false   # ⚠️ no encryption
+      PubliclyAccessible: true  # ⚠️ publicly accessible
+      BackupRetentionPeriod: 0  # ⚠️ no backups (RDS-007)
+      DeletionProtection: false # ⚠️ no deletion protection (RDS-006)
+      MultiAZ: false
+
+  # ✅ Secure RDS
+  SecureDatabase:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Sub "webapp-securedb-${Environment}"
+      DBInstanceClass: db.t3.micro
+      Engine: mysql
+      MasterUsername: dbadmin
+      MasterUserPassword: !Ref DBPassword
+      AllocatedStorage: "20"
+      StorageEncrypted: true
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      DeletionProtection: true
+      MultiAZ: true
+      EnableIAMDatabaseAuthentication: true
+
+  # ⚠️ Lambda: no encryption + latest runtime (LMD-001, LMD-004)
+  InsecureLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "webapp-processor-${Environment}"
+      Runtime: python3.11
+      Handler: index.handler
+      Role: !GetAtt InsecureRole.Arn
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return {"statusCode": 200}
+      Environment:
+        Variables:
+          SECRET_KEY: "hardcoded-secret-value"  # ⚠️ hardcoded secret (LMD-002 pattern)
+          DB_PASSWORD: "my-db-password"
+
+  # ✅ Secure Lambda
+  SecureLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "webapp-processor-secure-${Environment}"
+      Runtime: python3.11
+      Handler: index.handler
+      Role: !GetAtt SecureRole.Arn
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return {"statusCode": 200}
+      KmsKeyArn: !GetAtt LambdaKMSKey.Arn
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+
+  LambdaKMSKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: "Lambda encryption key"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+
+Outputs:
+  InsecureBucketName:
+    Value: !Ref InsecureBucket
+  SecureBucketName:
+    Value: !Ref SecureBucket
+  InsecureDatabaseEndpoint:
+    Value: !GetAtt InsecureDatabase.Endpoint.Address

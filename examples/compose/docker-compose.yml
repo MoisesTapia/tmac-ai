@@ -1,0 +1,64 @@
+# ⚠️ INTENTIONALLY INSECURE — for TMAC testing only
+# Expected findings:
+#   PRIV-001  privileged: true (webapp)
+#   PRIV-004  no cap_drop (all services)
+#   NS-001    network_mode: host (monitor)
+#   VOL-001   docker socket mounted (monitor)
+#   VOL-003   /etc mounted (webapp)
+#   NET-001   port on 0.0.0.0 (webapp, db)
+#   NET-003   database port exposed (db: 5432)
+#   SEC-001   credential in env (db: POSTGRES_PASSWORD)
+#   SEC-010   DB password pattern (db: POSTGRES_PASSWORD=...)
+#   SEC-011   AWS credentials (webapp: AWS_ACCESS_KEY_ID)
+#   IMG-001   :latest image (webapp, monitor)
+#   RES-001   no memory limit (webapp)
+#   CONF-002  logging: none (monitor)
+
+version: "3.9"
+
+services:
+  # ⚠️ Web application — multiple violations
+  webapp:
+    image: myapp:latest
+    privileged: true
+    network_mode: bridge
+    ports:
+      - "0.0.0.0:8080:8080"
+      - "22:22"
+    volumes:
+      - /etc:/host-etc:ro
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      SECRET_KEY: "my-super-secret-key-123"
+      AWS_ACCESS_KEY_ID: "AKIAIOSFODNN7EXAMPLE"
+      AWS_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    depends_on:
+      - db
+    restart: always
+
+  # ⚠️ PostgreSQL — exposed port + plaintext password
+  db:
+    image: postgres:16
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_PASSWORD: "my-insecure-password"
+      POSTGRES_DB: webapp
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # ⚠️ Monitoring agent — docker socket + host network
+  monitor:
+    image: datadog/agent:latest
+    network_mode: host
+    pid: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    logging:
+      driver: none
+    environment:
+      DD_API_KEY: "abc123def456abc123def456abc123def456"
+
+volumes:
+  pgdata:

@@ -14,7 +14,7 @@ from tmac.cli import cli
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 PYPROJECT_PATH = PROJECT_ROOT / "pyproject.toml"
 
-EXPECTED_VERSION = "2.0.0"
+EXPECTED_VERSION = "2.0.1"
 
 
 def test_cli_version_flag_exit_code_and_output() -> None:

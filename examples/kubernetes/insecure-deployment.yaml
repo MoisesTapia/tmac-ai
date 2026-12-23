@@ -1,0 +1,48 @@
+# ⚠️ INTENTIONALLY INSECURE — for TMAC testing only
+# Expected findings:
+#   TMAC-K8S-POD-002  privileged container
+#   TMAC-K8S-POD-011  hostNetwork
+#   TMAC-K8S-POD-021  allowPrivilegeEscalation not disabled
+#   TMAC-K8S-POD-043  capabilities.add ALL
+#   TMAC-K8S-POD-051  no resource limits
+#   TMAC-K8S-POD-061  image:latest
+#   TMAC-K8S-POD-071  automountServiceAccountToken not false
+#   TMAC-K8S-SEC-003  hardcoded secret in env
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webapp-insecure
+  namespace: webapp
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: webapp
+  template:
+    metadata:
+      labels:
+        app: webapp
+    spec:
+      hostNetwork: true
+      automountServiceAccountToken: true
+      containers:
+        - name: webapp
+          image: myapp:latest
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: true
+            capabilities:
+              add: ["ALL"]
+          env:
+            - name: DB_HOST
+              value: postgres.webapp.svc.cluster.local
+            - name: SECRET_KEY
+              value: "super-secret-key-do-not-commit"
+            - name: API_TOKEN
+              value: "sk-prod-abcdefghijklmnop"
+          resources: {}
+        - name: sidecar
+          image: fluentd:latest
+          securityContext:
+            privileged: true

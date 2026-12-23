@@ -1,0 +1,65 @@
+# ⚠️ INTENTIONALLY INSECURE RBAC — for TMAC testing
+# Expected findings:
+#   TMAC-K8S-RBAC-001  wildcard verbs
+#   TMAC-K8S-RBAC-003  wildcard resources
+#   TMAC-K8S-RBAC-005  secrets access
+#   TMAC-K8S-RBAC-007  pods/exec
+#   TMAC-K8S-RB-001    binding to cluster-admin
+#   TMAC-K8S-RB-002    system:anonymous
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: overprivileged-role
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: ["secrets", "pods/exec", "pods/log"]
+    verbs: ["get", "list", "watch", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dangerous-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: webapp
+    namespace: webapp
+  - kind: User
+    name: system:anonymous
+  - kind: Group
+    name: system:unauthenticated
+---
+# ✅ SECURE — least-privilege read-only role
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: webapp-reader
+  namespace: webapp-secure
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: webapp-reader-binding
+  namespace: webapp-secure
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: webapp-reader
+subjects:
+  - kind: ServiceAccount
+    name: webapp-sa
+    namespace: webapp-secure
