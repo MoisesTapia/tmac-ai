@@ -43,6 +43,16 @@ tmac-delta-report.*
 tmac-diagram.*
 tmac-metadata.*
 
+# Demo example generated outputs (keep only .mmd, .png and .md)
+examples/demo/arch.dot
+examples/demo/arch.drawio
+examples/demo/arch.svg
+examples/demo/report.html
+examples/demo/report_nodiag.md
+examples/ecommerce/arch_grouped.mmd
+# Fixture workspace generated outputs
+fixtures/workspace/tmac-report.*
+
 # Misc
 *.log
 mypy_errors.txt
