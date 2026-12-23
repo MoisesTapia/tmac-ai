@@ -34,7 +34,7 @@ jobs:
         with:
           fetch-depth: 0          # required for delta mode
 
-      - uses: MoisesTapia/tmac-ai@v1.6.0
+      - uses: MoisesTapia/tmac-ai@v2.0.2
         with:
           format: all             # scan every IaC format in the diff (default)
           fail-on: high
@@ -55,7 +55,7 @@ jobs:
 | `comment` | `true` | Publish a PR comment with the findings summary. |
 | `report-format` | `md` | Report format: `md`, `html`, `json` (SARIF). |
 | `output` | workspace default | Report output path. |
-| `version` | (latest) | Pin `tmac-stride` version: `1.6.0`. |
+| `version` | (latest) | Pin `tmac-stride` version: `2.0.2`. |
 | `python-version` | `3.11` | Python version for installing tmac-stride. |
 
 The report is always uploaded as a workflow artifact regardless of the exit code.
@@ -100,27 +100,27 @@ For repositories with a single IaC format, use the specific format:
 
 ```yaml
 # Kubernetes only
-- uses: MoisesTapia/tmac-ai@v1.6.0
+- uses: MoisesTapia/tmac-ai@v2.0.2
   with:
     format: k8s
     dir: ./k8s
     fail-on: high
 
 # CloudFormation only
-- uses: MoisesTapia/tmac-ai@v1.6.0
+- uses: MoisesTapia/tmac-ai@v2.0.2
   with:
     format: cfn
     dir: ./stacks
     fail-on: high
 
 # Azure Bicep only
-- uses: MoisesTapia/tmac-ai@v1.6.0
+- uses: MoisesTapia/tmac-ai@v2.0.2
   with:
     format: bicep
     dir: ./azure
 
 # Docker Compose only
-- uses: MoisesTapia/tmac-ai@v1.6.0
+- uses: MoisesTapia/tmac-ai@v2.0.2
   with:
     format: compose
     dir: .
@@ -237,7 +237,7 @@ Add security gates before every commit — each hook is automatically skipped wh
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
-    rev: v1.6.0
+    rev: v2.0.2
     hooks:
       - id: tmac           # Terraform: *.tf, *.tofu
       - id: tmac-cfn       # CloudFormation: *.yaml, *.json

@@ -7,7 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [2.0.0] — "Mitla" — 2026-12-17
+## [2.0.2] — "Mitla" — 2026-12-23
+
+### Fixed
+
+- **pip extras now work correctly** — `pip install "tmac-stride[mcp]"` now installs the `mcp<2`
+  package as expected. Poetry `[tool.poetry.group.*.dependencies]` entries are not exposed as
+  wheel extras; moved `mcp`, `openai`, and `anthropic` to `[tool.poetry.dependencies]` as
+  `optional = true` so they appear as `Provides-Extra` / `Requires-Dist` in the wheel metadata.
+
+- **CI pipeline stability** — `validate-examples.yml` now uses `--no-cache-dir --upgrade` on
+  pip installs, `--config /dev/null` to skip the workspace `.tmac.yaml` on CI runners,
+  and `|| true` on all scan commands that intentionally scan insecure example infrastructure.
+
+---
+
+## [2.0.1] — "Mitla" — 2026-12-23
+
+### Added
+
+- **Example infrastructure for all 5 IaC formats** — `examples/kubernetes/`,
+  `examples/cloudformation/`, `examples/bicep/`, `examples/compose/` with intentionally
+  insecure resources (27–46 findings each) and secure variants that pass Critical/High rules.
+- **`validate-examples.yml`** — CI pipeline that installs `tmac-stride` from PyPI,
+  scans all example directories, tests MCP tools, tests `tmac cfn-plan`, and uploads SARIF
+  to Code Scanning.
+
+---
+
 
 ### Added
 
