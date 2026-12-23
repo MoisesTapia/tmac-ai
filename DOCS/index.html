@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TMAC — Threat Modeling as Code</title>
-  <meta name="description" content="STRIDE-based static security analysis for Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose. 1,325+ rules. Offline. No telemetry." />
+  <meta name="description" content="STRIDE-based static security analysis for Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose. 1,412+ rules. Offline. No telemetry." />
   <meta property="og:title" content="TMAC — Threat Modeling as Code" />
-  <meta property="og:description" content="STRIDE security analysis for every major IaC format. 1,325+ rules, MCP Server, CI/CD agent." />
+  <meta property="og:description" content="STRIDE security analysis for every major IaC format. 1,412+ rules, MCP Server, CI/CD agent." />
   <meta property="og:url" content="https://moisestapia.github.io/tmac-ai/" />
   <style>
     :root {
@@ -275,9 +275,9 @@
 <!-- HERO -->
 <div class="hero">
   <div class="badge-row">
-    <span class="badge"><span class="dot dot-blue"></span> v2.0.0 "Mitla"</span>
+    <span class="badge"><span class="dot dot-blue"></span> v2.0.1 "Mitla"</span>
     <span class="badge"><span class="dot dot-green"></span> Python 3.10+</span>
-    <span class="badge"><span class="dot dot-orange"></span> 1,325+ STRIDE rules</span>
+    <span class="badge"><span class="dot dot-orange"></span> 1,412+ STRIDE rules</span>
     <span class="badge"><span class="dot dot-purple"></span> MIT License</span>
   </div>
 
@@ -294,7 +294,7 @@
 
   <div class="cta-group">
     <a href="https://github.com/MoisesTapia/tmac-ai/releases/latest" class="btn-primary">
-      ⬇ Download v2.0.0
+      ⬇ Download v2.0.1
     </a>
     <a href="https://github.com/MoisesTapia/tmac-ai" class="btn-secondary">
       ☆ Star on GitHub
@@ -305,7 +305,7 @@
     <div class="comment"># Install from PyPI</div>
     <div class="cmd">$ pip install tmac-stride</div>
     <div class="cmd">$ tmac --version</div>
-    <div class="out">TMAC, version 2.0.0</div>
+    <div class="out">TMAC, version 2.0.1</div>
   </div>
 </div>
 
@@ -345,7 +345,7 @@
     <div class="format-card">
       <div class="format-icon">🐳</div>
       <h3>Docker Compose</h3>
-      <p>37 rules · CIS Docker Benchmark</p>
+      <p>60 rules · CIS Docker Benchmark</p>
       <span class="format-cmd">tmac compose</span>
     </div>
   </div>
@@ -357,7 +357,7 @@
 <div class="section" style="text-align:center; padding-top:3rem; padding-bottom:3rem;">
   <div class="stats-row">
     <div class="stat">
-      <div class="stat-num">1,325+</div>
+      <div class="stat-num">1,412+</div>
       <div class="stat-label">STRIDE rules</div>
     </div>
     <div class="stat">
@@ -435,7 +435,7 @@
 
 <!-- MCP -->
 <div class="section" id="mcp">
-  <div class="section-label">v2.0.0 Mitla</div>
+  <div class="section-label">v2.0.0 → v2.0.1 Mitla</div>
   <h2>MCP Server — Conversational Threat Modeling</h2>
   <p class="sub">Expose the entire TMAC engine as MCP tools. Claude, Kiro, Cursor, and any MCP-compatible agent can now invoke TMAC conversationally.</p>
 
@@ -481,7 +481,7 @@
 
   <div class="code-block">
     <div class="comment"># .github/workflows/tmac.yml</div>
-    <div>- <span class="key">uses</span>: <span class="val">MoisesTapia/tmac-ai@v2.0.0</span></div>
+    <div>- <span class="key">uses</span>: <span class="val">MoisesTapia/tmac-ai@v2.0.1</span></div>
     <div>&nbsp;&nbsp;<span class="key">with</span>:</div>
     <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="key">format</span>: <span class="str">all</span> &nbsp;<span class="comment"># terraform + k8s + cfn + bicep + compose</span></div>
     <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="key">fail-on</span>: <span class="str">high</span></div>
@@ -497,7 +497,7 @@
 <!-- FOOTER -->
 <footer>
   <p>
-    <strong>TMAC v2.0.0 "Mitla"</strong> — MIT License ·
+    <strong>TMAC v2.0.1 "Mitla"</strong> — MIT License ·
     <a href="https://github.com/MoisesTapia/tmac-ai">GitHub</a> ·
     <a href="https://github.com/MoisesTapia/tmac-ai/releases">Releases</a> ·
     <a href="https://github.com/MoisesTapia/tmac-ai/blob/main/DOCS/COMMANDS.md">Docs</a> ·
