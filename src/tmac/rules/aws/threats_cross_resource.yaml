@@ -1,0 +1,368 @@
+version: "1.0"
+metadata:
+  cloud: aws
+  framework: STRIDE
+  description: "Cross-resource (dependency graph) STRIDE rules for AWS Terraform — v2.2.0"
+
+# These rules are evaluated by following HCL reference edges in the dependency
+# graph. The primary resource satisfies `check`; then TMAC walks the edge created
+# by `related_check.via_attribute` to the referenced resource and evaluates
+# `related_check.check` there.
+#
+# Example: an aws_instance references aws_security_group via
+# vpc_security_group_ids. TMAC detects that the specific EC2 is exposed because
+# *its* security group has an open rule — something a per-resource rule on the SG
+# alone cannot tell you.
+
+rules:
+
+# ──────────────────────────────────────────────────────────────────────────
+# EC2 → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-EC2-SG-SSH-001
+  name: EC2 instance exposed via security group with unrestricted SSH (port 22)
+  resource_type: aws_instance
+  check:
+    attribute: vpc_security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.from_port
+      condition: equals
+      values: [22]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The EC2 instance references a security group that allows unrestricted SSH
+    access (port 22) from the internet (0.0.0.0/0). An attacker can attempt
+    credential attacks directly against the SSH daemon.
+  mitigation: >
+    Restrict SSH ingress to specific trusted CIDR ranges (bastion IP, VPN
+    gateway). Never expose port 22 to 0.0.0.0/0 in production.
+  references:
+    - https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/authorizing-access-to-an-instance.html
+    - https://attack.mitre.org/techniques/T1021/004/
+  tags: [ec2, security-group, ssh, network-exposure, cross-resource]
+
+- id: TMAC-AWS-CROSS-EC2-SG-RDP-001
+  name: EC2 instance exposed via security group with unrestricted RDP (port 3389)
+  resource_type: aws_instance
+  check:
+    attribute: vpc_security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.from_port
+      condition: equals
+      values: [3389]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Spoofing
+  description: >
+    The EC2 instance references a security group that allows unrestricted RDP
+    access (port 3389) from the internet. Exposed RDP is a primary vector for
+    ransomware and credential brute-force attacks.
+  mitigation: >
+    Remove public RDP access. Use AWS Systems Manager Session Manager or a
+    VPN + bastion host pattern instead of direct RDP to public IPs.
+  references:
+    - https://attack.mitre.org/techniques/T1021/001/
+    - https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html
+  tags: [ec2, security-group, rdp, network-exposure, cross-resource]
+
+- id: TMAC-AWS-CROSS-EC2-SG-ALL-001
+  name: EC2 instance exposed via security group with unrestricted all-traffic ingress
+  resource_type: aws_instance
+  check:
+    attribute: vpc_security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.protocol
+      condition: equals
+      values: ["-1"]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The EC2 instance references a security group with an allow-all ingress rule
+    (-1 protocol, 0.0.0.0/0). The instance accepts traffic on every port from
+    any source, eliminating network-layer defense entirely.
+  mitigation: >
+    Replace the allow-all rule with explicit ingress rules for only the required
+    ports and source CIDRs. Apply the principle of least privilege to network
+    access controls.
+  references:
+    - https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html
+  tags: [ec2, security-group, network-exposure, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# RDS → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-RDS-SG-001
+  name: RDS instance accessible via security group with unrestricted database port
+  resource_type: aws_db_instance
+  check:
+    attribute: vpc_security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.cidr_blocks
+      condition: contains
+      values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Information Disclosure
+  description: >
+    The RDS database instance references a security group that allows inbound
+    connections from the internet (0.0.0.0/0). Any host can attempt to connect
+    to the database engine directly, exposing credentials to brute force and
+    the data to exfiltration.
+  mitigation: >
+    Restrict database security group ingress to the application tier's CIDR
+    or specific security group IDs. Never allow 0.0.0.0/0 inbound to a database.
+  references:
+    - https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.RDSSecurityGroups.html
+  tags: [rds, security-group, database, network-exposure, cross-resource]
+
+- id: TMAC-AWS-CROSS-RDS-SG-SSH-001
+  name: RDS instance accessible via security group with open SSH
+  resource_type: aws_db_instance
+  check:
+    attribute: vpc_security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.from_port
+      condition: equals
+      values: [22]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: High
+  stride: Tampering
+  description: >
+    The RDS security group allows unrestricted SSH access. While RDS does not
+    expose an SSH service, this indicates an overly permissive security group
+    that may also allow database port access from unexpected sources.
+  mitigation: >
+    Audit all ingress rules in the security group attached to this RDS instance.
+    Remove SSH rules — RDS does not need SSH access.
+  references:
+    - https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.RDSSecurityGroups.html
+  tags: [rds, security-group, ssh, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# ELB / ALB → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-ALB-SG-HTTP-001
+  name: Load balancer with security group permitting unrestricted HTTP access
+  resource_type: aws_lb
+  check:
+    attribute: security_groups
+    condition: exists
+  related_check:
+    via_attribute: security_groups
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.from_port
+      condition: equals
+      values: [80]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Medium
+  stride: Tampering
+  description: >
+    The load balancer references a security group that allows unencrypted HTTP
+    (port 80) from the internet. Unencrypted traffic exposes users to
+    man-in-the-middle attacks and credential interception.
+  mitigation: >
+    Redirect HTTP (port 80) to HTTPS (port 443). Configure HTTPS listeners with
+    TLS 1.2+ and remove port 80 from production ingress rules.
+  references:
+    - https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html
+  tags: [alb, elb, security-group, http, tls, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# Lambda → IAM Role
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-LAMBDA-IAM-001
+  name: Lambda function with execution role that grants wildcard resource access
+  resource_type: aws_lambda_function
+  check:
+    attribute: role
+    condition: exists
+  related_check:
+    via_attribute: role
+    resource_type: aws_iam_role
+    check:
+      attribute: inline_policy.policy
+      condition: contains
+      values: ["\"*\""]
+  severity: Critical
+  stride: Elevation of Privilege
+  description: >
+    The Lambda function's IAM execution role contains an inline policy with
+    Resource: "*". This grants the function unrestricted access to all AWS
+    resources in the account, violating the principle of least privilege and
+    enabling lateral movement if the function is compromised.
+  mitigation: >
+    Scope the Lambda execution role to the specific resources it needs
+    (e.g., a single S3 bucket ARN, a specific DynamoDB table ARN).
+    Use resource-level permissions instead of wildcards.
+  references:
+    - https://docs.aws.amazon.com/lambda/latest/dg/lambda-intro-execution-role.html
+    - https://attack.mitre.org/techniques/T1098/
+  tags: [lambda, iam, privilege-escalation, least-privilege, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# ECS Task Definition → IAM Role
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-ECS-IAM-001
+  name: ECS task definition with task role granting wildcard resource access
+  resource_type: aws_ecs_task_definition
+  check:
+    attribute: task_role_arn
+    condition: exists
+  related_check:
+    via_attribute: task_role_arn
+    resource_type: aws_iam_role
+    check:
+      attribute: inline_policy.policy
+      condition: contains
+      values: ["\"*\""]
+  severity: Critical
+  stride: Elevation of Privilege
+  description: >
+    The ECS task definition references an IAM task role with an inline policy
+    granting Resource: "*". Containers running under this task can call any
+    AWS API, enabling lateral movement and data exfiltration if compromised.
+  mitigation: >
+    Scope the ECS task role to only the specific AWS resources the task needs.
+    Prefer managed policies with explicit resource ARNs over wildcard grants.
+  references:
+    - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html
+  tags: [ecs, iam, privilege-escalation, least-privilege, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# S3 Bucket → KMS Key
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-S3-KMS-001
+  name: S3 bucket encrypted with KMS key that has automatic rotation disabled
+  resource_type: aws_s3_bucket_server_side_encryption_configuration
+  check:
+    attribute: rule.apply_server_side_encryption_by_default.kms_master_key_id
+    condition: exists
+  related_check:
+    via_attribute: rule.apply_server_side_encryption_by_default.kms_master_key_id
+    resource_type: aws_kms_key
+    check:
+      attribute: enable_key_rotation
+      condition: equals
+      values: [false]
+  severity: High
+  stride: Information Disclosure
+  description: >
+    The S3 bucket uses a KMS customer-managed key (CMK) for server-side
+    encryption, but automatic key rotation is disabled on that key. Without
+    rotation, a compromised key material gives an attacker indefinite access to
+    the encrypted data.
+  mitigation: >
+    Enable automatic key rotation on all CMKs used for S3 encryption:
+    ``enable_key_rotation = true``. AWS rotates the key material annually with
+    no interruption to existing encrypted objects.
+  references:
+    - https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html
+  tags: [s3, kms, encryption, key-rotation, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# ELB → S3 (access log bucket)
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-ALB-S3-LOG-001
+  name: Load balancer access log bucket is publicly accessible
+  resource_type: aws_lb
+  check:
+    attribute: access_logs.bucket
+    condition: exists
+  related_check:
+    via_attribute: access_logs.bucket
+    resource_type: aws_s3_bucket_acl
+    check:
+      attribute: acl
+      condition: in
+      values: ["public-read", "public-read-write", "authenticated-read"]
+  severity: High
+  stride: Information Disclosure
+  description: >
+    The load balancer is configured to write access logs to an S3 bucket, but
+    that bucket has a public ACL. Load balancer access logs contain source IPs,
+    request paths, and timing data that reveal internal service topology and
+    can aid attacker reconnaissance.
+  mitigation: >
+    Set the access log S3 bucket ACL to ``private`` and use bucket policies to
+    grant read access only to authorized principals (e.g., security tooling or
+    SIEM ingestion role).
+  references:
+    - https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html
+  tags: [alb, elb, s3, access-logs, information-disclosure, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# CloudTrail → S3 (log bucket)
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-CT-S3-001
+  name: CloudTrail logs written to publicly accessible S3 bucket
+  resource_type: aws_cloudtrail
+  check:
+    attribute: s3_bucket_name
+    condition: exists
+  related_check:
+    via_attribute: s3_bucket_name
+    resource_type: aws_s3_bucket_acl
+    check:
+      attribute: acl
+      condition: in
+      values: ["public-read", "public-read-write", "authenticated-read"]
+  severity: Critical
+  stride: Repudiation
+  description: >
+    CloudTrail audit logs are stored in an S3 bucket with a public ACL.
+    Audit logs exposed to the public allow attackers to enumerate API calls,
+    understand account activity, and cover their tracks by understanding what
+    is monitored.
+  mitigation: >
+    Set the CloudTrail log bucket ACL to ``private``. Enable S3 Object Lock
+    (WORM) and MFA delete to prevent log tampering. Restrict bucket access to
+    the CloudTrail service and authorized security principals only.
+  references:
+    - https://docs.aws.amazon.com/awscloudtrail/latest/userguide/create-s3-bucket-policy-for-cloudtrail.html
+  tags: [cloudtrail, s3, audit-logs, repudiation, cross-resource]

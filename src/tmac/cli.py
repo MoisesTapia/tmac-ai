@@ -25,7 +25,7 @@ SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
 @click.group()
-@click.version_option(version="2.0.3", prog_name="TMAC")
+@click.version_option(version="2.1.0", prog_name="TMAC")
 def cli() -> None:
     """TMAC (Threat Modeling as Code) - Static Analysis for IaC."""
     pass

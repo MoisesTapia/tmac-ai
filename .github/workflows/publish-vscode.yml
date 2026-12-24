@@ -1,0 +1,52 @@
+name: Publish VS Code Extension
+
+on:
+  # Trigger manually or on tags like vscode-v0.2.0
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Extension version to publish (must match package.json version)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'vscode-v*'
+
+jobs:
+  publish:
+    name: Package and publish to VS Code Marketplace
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e # v4.3.0
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build extension
+        run: npm run build
+
+      - name: Package extension (.vsix)
+        run: npm run package -- --no-dependencies
+        # Produces tmac-vscode-plugin-<version>.vsix
+
+      - name: Upload .vsix as artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tmac-vscode-extension
+          path: '*.vsix'
+
+      - name: Publish to VS Code Marketplace
+        # Requires VSCE_PAT secret:
+        #   1. Go to https://dev.azure.com → User Settings → Personal Access Tokens
+        #   2. Create a token with scope: Marketplace > Manage
+        #   3. Add it as a GitHub secret named VSCE_PAT
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx vsce publish --pat "$VSCE_PAT" --no-dependencies

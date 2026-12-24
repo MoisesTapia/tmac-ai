@@ -6,9 +6,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from tmac.config import ConfigError, load_config
-from tmac.engine.matcher import Matcher
+from tmac.engine.matcher import Matcher, build_edge_index
 from tmac.engine.rule_loader import RuleLoader
 from tmac.engine.severity import filter_by_min_severity
+from tmac.graph.builder import GraphBuilder, _extractor_for_format
 from tmac.models.finding import ScanIssue, ScanMetadata, ScanResult, ScanStatistics
 from tmac.parsers.base import BaseParser, ParseError
 from tmac.parsers.terraform import TerraformParser
@@ -127,9 +128,46 @@ class Scanner:
         rules = loader.load_rules(extra_dir)
         logger.debug("Loaded %d rules", len(rules))
 
+        # ── v2.2.0: Build dependency graph for cross-resource rule evaluation ──
+        # Only Terraform has a mature edge extractor for HCL interpolation refs.
+        # For other formats the graph is built but will have no cross-resource
+        # rules triggering — the edge_index will simply return empty lists.
+        iac_format = getattr(self.parser, "_iac_format", "terraform")
+        # Heuristic: detect format from parser class name when _iac_format isn't set
+        parser_name = type(self.parser).__name__.lower()
+        if "terraform" in parser_name:
+            iac_format = "terraform"
+        elif "cloudformation" in parser_name or "cfn" in parser_name:
+            iac_format = "cfn"
+        elif "kubernetes" in parser_name:
+            iac_format = "k8s"
+        elif "bicep" in parser_name:
+            iac_format = "bicep"
+        elif "compose" in parser_name:
+            iac_format = "compose"
+
+        graph = GraphBuilder().build(
+            all_resources,
+            edge_extractor=_extractor_for_format(iac_format, all_resources),
+        )
+        logger.debug(
+            "Built dependency graph: %d nodes, %d edges (format=%s)",
+            len(graph.nodes), len(graph.edges), iac_format,
+        )
+        edge_index = build_edge_index(graph.edges)
+        resource_index = {
+            f"{r.resource_type}.{r.name}": r for r in all_resources
+        }
+
         # Match + filter by severity
         matcher = Matcher()
-        findings = matcher.match(all_resources, rules, ignore_map=combined_ignore_map)
+        findings = matcher.match(
+            all_resources,
+            rules,
+            ignore_map=combined_ignore_map,
+            edge_index=edge_index,
+            resource_index=resource_index,
+        )
         findings = filter_by_min_severity(findings, min_severity)
 
         return ScanResult(

@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.0] — "Mitla" — 2026-12-23
+
+### Added — v2.2.0 Dependency Graph + Cross-Resource Rules
+
+- **HCL reference resolution + directed dependency graph** wired into the scan pipeline.
+  `Scanner.run_scan()` now calls `GraphBuilder` after parsing all resources and passes
+  the resulting `edge_index` and `resource_index` to the Matcher. The graph is built for
+  every format; the `TerraformEdgeExtractor` resolves `${type.name.attr}` HCL interpolation
+  strings to directed edges automatically.
+
+- **`RelatedResourceCheck` model** (`src/tmac/models/rule.py`) — new optional field
+  `related_check` on `ThreatRule` for expressing cross-resource conditions in YAML:
+  ```yaml
+  related_check:
+    via_attribute: vpc_security_group_ids   # edge attribute on primary resource
+    resource_type: aws_security_group       # expected type of referenced resource
+    check:                                  # condition on referenced resource
+      attribute: ingress.cidr_blocks
+      condition: contains
+      values: ["0.0.0.0/0"]
+  ```
+
+- **Graph-aware Matcher** — when a rule has `related_check`, the Matcher follows the
+  edge index to the referenced resource and evaluates the secondary condition. If no
+  related resource violates the condition, no finding is produced (safe by default).
+  Single-resource rules are fully backward-compatible.
+
+- **11 cross-resource STRIDE rules** (`src/tmac/rules/aws/threats_cross_resource.yaml`):
+  - `TMAC-AWS-CROSS-EC2-SG-SSH-001` — EC2 exposed via open SSH security group
+  - `TMAC-AWS-CROSS-EC2-SG-RDP-001` — EC2 exposed via open RDP security group
+  - `TMAC-AWS-CROSS-EC2-SG-ALL-001` — EC2 exposed via allow-all security group
+  - `TMAC-AWS-CROSS-RDS-SG-001` — RDS accessible via open security group
+  - `TMAC-AWS-CROSS-RDS-SG-SSH-001` — RDS with open SSH in security group
+  - `TMAC-AWS-CROSS-ALB-SG-HTTP-001` — ALB with HTTP allowed in security group
+  - `TMAC-AWS-CROSS-LAMBDA-IAM-001` — Lambda with wildcard IAM execution role
+  - `TMAC-AWS-CROSS-ECS-IAM-001` — ECS task with wildcard IAM task role
+  - `TMAC-AWS-CROSS-S3-KMS-001` — S3 encrypted with KMS key without rotation
+  - `TMAC-AWS-CROSS-ALB-S3-LOG-001` — ALB access log bucket is public
+  - `TMAC-AWS-CROSS-CT-S3-001` — CloudTrail log bucket is public
+
+- **`Finding.related_resource_type` / `related_resource_name`** — new optional fields
+  surfacing which referenced resource triggered the cross-resource condition. Visible
+  in all report formats.
+
+- **GitHub Actions workflow for VS Code Marketplace** (`.github/workflows/publish-vscode.yml`)
+  — triggered on `vscode-v*` tags or `workflow_dispatch`. Requires `VSCE_PAT` secret.
+
+### Changed
+
+- Total rule count: **1,412 → 1,423** (11 new cross-resource rules)
+
+---
+
 ## [2.0.3] — "Mitla" — 2026-12-23
 
 ### Fixed

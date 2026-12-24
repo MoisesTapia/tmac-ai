@@ -67,6 +67,27 @@ class CheckCondition(BaseModel):
         return self
 
 
+class RelatedResourceCheck(BaseModel):
+    """Cross-resource condition: follow a reference from the primary resource to a related one.
+
+    Example:
+        A Lambda function (primary) references an IAM role via ``role``.
+        The ``RelatedResourceCheck`` walks that edge and evaluates ``check``
+        against the IAM role's attributes.
+
+    Fields:
+        via_attribute:  Attribute on the primary resource that holds the reference
+                        (e.g. ``role``, ``vpc_security_group_ids``).
+        resource_type:  Expected type of the referenced resource.  Only resources
+                        of this type are considered when following the edge.
+        check:          Condition evaluated on the *referenced* resource's attributes.
+    """
+
+    via_attribute: str
+    resource_type: str
+    check: CheckCondition
+
+
 class ThreatRule(BaseModel):
     id: str
     name: str
@@ -78,6 +99,8 @@ class ThreatRule(BaseModel):
     mitigation: str
     references: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    # v2.2.0: optional cross-resource condition
+    related_check: Optional[RelatedResourceCheck] = None
 
     @field_validator("severity", mode="before")
     @classmethod
