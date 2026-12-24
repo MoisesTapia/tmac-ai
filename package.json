@@ -3,7 +3,7 @@
   "displayName": "TMAC — Threat Modeling as Code",
   "description": "Inline STRIDE security threat analysis for Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose using the TMAC CLI.",
   "version": "0.2.0",
-  "publisher": "tmac",
+  "publisher": "moisetapia",
   "license": "MIT",
   "icon": "images/icon.png",
   "repository": {
