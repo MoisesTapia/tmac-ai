@@ -555,6 +555,9 @@
                             <td>
                                 <span class="resource-name">{{ finding.resource_name }}</span>
                                 <span class="resource-type">{{ finding.resource_type }}</span>
+                                {% if finding.related_resource_name %}
+                                <br><span style="font-size:0.75rem;color:var(--text-muted)">↳ via <code style="font-size:0.75rem">{{ finding.matched_attribute }}</code> → <strong>{{ finding.related_resource_name }}</strong> <em>({{ finding.related_resource_type }})</em></span>
+                                {% endif %}
                             </td>
                             <td><strong>{{ finding.rule_id }}</strong></td>
                             <td>
@@ -580,6 +583,18 @@
                                             <h4>Violation Trigger</h4>
                                             <p>Matched attribute: <code>{{ finding.matched_attribute }}</code></p>
                                         </div>
+
+                                        {% if finding.related_resource_name %}
+                                        <div class="detail-block" style="border-left: 3px solid var(--primary); padding-left: 12px;">
+                                            <h4>🔗 Related Resource (Cross-Resource Finding)</h4>
+                                            <p>
+                                                Primary resource <code>{{ finding.resource_type }}.{{ finding.resource_name }}</code>
+                                                references <code>{{ finding.related_resource_type }}.{{ finding.related_resource_name }}</code>
+                                                via attribute <code>{{ finding.matched_attribute }}</code>.
+                                                The threat condition was detected on the referenced resource.
+                                            </p>
+                                        </div>
+                                        {% endif %}
 
                                         <div class="detail-block">
                                             <h4>Recommended Mitigation</h4>

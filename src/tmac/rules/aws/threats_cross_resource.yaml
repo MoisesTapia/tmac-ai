@@ -366,3 +366,390 @@ rules:
   references:
     - https://docs.aws.amazon.com/awscloudtrail/latest/userguide/create-s3-bucket-policy-for-cloudtrail.html
   tags: [cloudtrail, s3, audit-logs, repudiation, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# Lambda → Security Group (VPC config)
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-LAMBDA-SG-SSH-001
+  name: Lambda function in VPC with security group allowing unrestricted SSH
+  resource_type: aws_lambda_function
+  check:
+    attribute: vpc_config.security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_config.security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.from_port
+      condition: equals
+      values: [22]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: High
+  stride: Tampering
+  description: >
+    The Lambda function is deployed inside a VPC and references a security group
+    that allows unrestricted SSH access (port 22) from the internet. Even though
+    Lambda itself does not expose SSH, this overly permissive security group
+    increases the attack surface of all resources sharing the same VPC.
+  mitigation: >
+    Remove port 22 from the security group attached to the Lambda VPC config.
+    Lambda functions should only allow outbound traffic required for their
+    integrations — use separate, tightly scoped security groups per Lambda function.
+  references:
+    - https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html
+  tags: [lambda, security-group, vpc, ssh, cross-resource]
+
+- id: TMAC-AWS-CROSS-LAMBDA-SG-ALL-001
+  name: Lambda function in VPC with security group allowing all inbound traffic
+  resource_type: aws_lambda_function
+  check:
+    attribute: vpc_config.security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_config.security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.protocol
+      condition: equals
+      values: ["-1"]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The Lambda function's VPC security group has an allow-all ingress rule.
+    This negates the network isolation benefit of deploying Lambda inside a VPC.
+  mitigation: >
+    Replace the allow-all security group rule with explicit, minimal ingress rules
+    scoped to the specific ports and source CIDRs the Lambda actually requires.
+  references:
+    - https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html
+  tags: [lambda, security-group, vpc, network-exposure, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# ECS Service → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-ECS-SG-SSH-001
+  name: ECS service with security group allowing unrestricted SSH
+  resource_type: aws_ecs_service
+  check:
+    attribute: network_configuration.security_groups
+    condition: exists
+  related_check:
+    via_attribute: network_configuration.security_groups
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.from_port
+      condition: equals
+      values: [22]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The ECS service's network configuration references a security group that
+    permits unrestricted SSH access from the internet. Containers should never
+    be directly reachable via SSH from the public internet.
+  mitigation: >
+    Remove SSH ingress from ECS security groups. Use AWS Systems Manager
+    ECS Exec for interactive access to containers without exposing SSH.
+  references:
+    - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking.html
+    - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-exec.html
+  tags: [ecs, security-group, ssh, network-exposure, cross-resource]
+
+- id: TMAC-AWS-CROSS-ECS-SG-ALL-001
+  name: ECS service with security group allowing all inbound traffic
+  resource_type: aws_ecs_service
+  check:
+    attribute: network_configuration.security_groups
+    condition: exists
+  related_check:
+    via_attribute: network_configuration.security_groups
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.protocol
+      condition: equals
+      values: ["-1"]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The ECS service uses a security group with an allow-all ingress rule.
+    Any host on the internet can reach the container on any port.
+  mitigation: >
+    Scope ECS service security group to allow inbound traffic only from the
+    load balancer's security group on the specific application port.
+  references:
+    - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking.html
+  tags: [ecs, security-group, network-exposure, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# EKS → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-EKS-SG-SSH-001
+  name: EKS cluster with security group allowing unrestricted SSH to nodes
+  resource_type: aws_eks_cluster
+  check:
+    attribute: vpc_config.security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_config.security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.from_port
+      condition: equals
+      values: [22]
+      and_check:
+        attribute: ingress.cidr_blocks
+        condition: contains
+        values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The EKS cluster's VPC security group allows unrestricted SSH access
+    from the internet. This exposes cluster nodes to brute-force attacks
+    and unauthorized cluster access.
+  mitigation: >
+    Remove public SSH access from the EKS cluster security group. Use
+    AWS Systems Manager Session Manager or a VPN + bastion to access nodes.
+  references:
+    - https://docs.aws.amazon.com/eks/latest/userguide/sec-group-reqs.html
+  tags: [eks, kubernetes, security-group, ssh, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# EKS → IAM Role
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-EKS-IAM-001
+  name: EKS cluster with IAM role granting wildcard resource access
+  resource_type: aws_eks_cluster
+  check:
+    attribute: role_arn
+    condition: exists
+  related_check:
+    via_attribute: role_arn
+    resource_type: aws_iam_role
+    check:
+      attribute: inline_policy.policy
+      condition: contains
+      values: ["\"*\""]
+  severity: Critical
+  stride: Elevation of Privilege
+  description: >
+    The EKS cluster's IAM role contains an inline policy with Resource: "*".
+    This grants the control plane unrestricted access to all AWS APIs, enabling
+    lateral movement across the account if the cluster is compromised.
+  mitigation: >
+    Scope the EKS cluster IAM role to only the permissions required by the
+    Kubernetes control plane. Use managed policies like
+    AmazonEKSClusterPolicy rather than wildcard inline policies.
+  references:
+    - https://docs.aws.amazon.com/eks/latest/userguide/service_IAM_role.html
+  tags: [eks, iam, privilege-escalation, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# ElastiCache → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-ELASTICACHE-SG-001
+  name: ElastiCache cluster with security group allowing unrestricted access
+  resource_type: aws_elasticache_cluster
+  check:
+    attribute: security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.cidr_blocks
+      condition: contains
+      values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Information Disclosure
+  description: >
+    The ElastiCache cluster (Redis/Memcached) is reachable via a security group
+    that permits inbound connections from the internet. Cache nodes are not
+    designed to be internet-facing and may contain sensitive application data.
+  mitigation: >
+    Restrict the ElastiCache security group to allow inbound traffic only from
+    application tier security groups (not 0.0.0.0/0). Deploy ElastiCache in
+    private subnets with no internet gateway route.
+  references:
+    - https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/VPCs.html
+  tags: [elasticache, redis, security-group, database, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# Redshift → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-REDSHIFT-SG-001
+  name: Redshift cluster with security group allowing unrestricted access
+  resource_type: aws_redshift_cluster
+  check:
+    attribute: vpc_security_group_ids
+    condition: exists
+  related_check:
+    via_attribute: vpc_security_group_ids
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.cidr_blocks
+      condition: contains
+      values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Information Disclosure
+  description: >
+    The Redshift data warehouse cluster is accessible via a security group
+    that allows inbound connections from the internet (0.0.0.0/0). An attacker
+    can attempt to connect directly to the database, risking credential theft
+    and large-scale data exfiltration from the warehouse.
+  mitigation: >
+    Restrict Redshift security group ingress to only the IP ranges or security
+    groups of authorized BI tools and ETL pipelines. Never expose Redshift
+    port 5439 to 0.0.0.0/0.
+  references:
+    - https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-security-groups.html
+  tags: [redshift, security-group, database, data-warehouse, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# EC2 → Public Subnet
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-EC2-SUBNET-001
+  name: EC2 instance deployed in a subnet that auto-assigns public IPs
+  resource_type: aws_instance
+  check:
+    attribute: subnet_id
+    condition: exists
+  related_check:
+    via_attribute: subnet_id
+    resource_type: aws_subnet
+    check:
+      attribute: map_public_ip_on_launch
+      condition: equals
+      values: [true]
+  severity: High
+  stride: Spoofing
+  description: >
+    The EC2 instance is placed in a subnet configured to automatically assign
+    public IPv4 addresses. Unless the instance requires direct internet access,
+    this unnecessarily increases the attack surface by giving the instance a
+    routable public IP.
+  mitigation: >
+    Deploy EC2 instances in private subnets (map_public_ip_on_launch = false).
+    Route outbound traffic through a NAT gateway. Use a load balancer or bastion
+    host for any required inbound access.
+  references:
+    - https://docs.aws.amazon.com/vpc/latest/userguide/vpc-ip-addressing.html
+  tags: [ec2, subnet, public-ip, network-exposure, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# RDS → KMS Key
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-RDS-KMS-001
+  name: RDS instance encrypted with KMS key that has automatic rotation disabled
+  resource_type: aws_db_instance
+  check:
+    attribute: kms_key_id
+    condition: exists
+  related_check:
+    via_attribute: kms_key_id
+    resource_type: aws_kms_key
+    check:
+      attribute: enable_key_rotation
+      condition: equals
+      values: [false]
+  severity: High
+  stride: Information Disclosure
+  description: >
+    The RDS database instance uses a customer-managed KMS key (CMK) for
+    encryption at rest, but automatic key rotation is disabled. A compromised
+    CMK without rotation allows indefinite decryption of database snapshots
+    and storage.
+  mitigation: >
+    Enable automatic key rotation (enable_key_rotation = true) on all KMS CMKs
+    used for RDS encryption. AWS rotates the backing key material annually
+    without affecting existing encrypted data.
+  references:
+    - https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html
+    - https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html
+  tags: [rds, kms, encryption, key-rotation, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# CodeBuild → IAM Role
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-CODEBUILD-IAM-001
+  name: CodeBuild project with service role granting wildcard resource access
+  resource_type: aws_codebuild_project
+  check:
+    attribute: service_role
+    condition: exists
+  related_check:
+    via_attribute: service_role
+    resource_type: aws_iam_role
+    check:
+      attribute: inline_policy.policy
+      condition: contains
+      values: ["\"*\""]
+  severity: Critical
+  stride: Elevation of Privilege
+  description: >
+    The CodeBuild project uses an IAM service role with an inline policy
+    granting Resource: "*". A malicious build script or compromised dependency
+    can call any AWS API using the build environment's credentials, enabling
+    full account takeover via the CI/CD pipeline.
+  mitigation: >
+    Scope the CodeBuild service role to the minimum permissions required for
+    the specific build (e.g., read a specific S3 bucket, write to ECR for
+    a specific repository). Never grant wildcard resource access to build roles.
+  references:
+    - https://docs.aws.amazon.com/codebuild/latest/userguide/setting-up.html#setting-up-service-role
+    - https://attack.mitre.org/techniques/T1195/
+  tags: [codebuild, iam, ci-cd, supply-chain, privilege-escalation, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# SageMaker → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS-SAGEMAKER-SG-001
+  name: SageMaker notebook instance with security group allowing unrestricted access
+  resource_type: aws_sagemaker_notebook_instance
+  check:
+    attribute: security_groups
+    condition: exists
+  related_check:
+    via_attribute: security_groups
+    resource_type: aws_security_group
+    check:
+      attribute: ingress.cidr_blocks
+      condition: contains
+      values: ["0.0.0.0/0"]
+  severity: High
+  stride: Information Disclosure
+  description: >
+    The SageMaker notebook instance is associated with a security group that
+    allows inbound connections from 0.0.0.0/0. Notebook environments often
+    contain training data, model weights, and ML pipeline credentials —
+    all at risk if the instance is reachable from the internet.
+  mitigation: >
+    Restrict SageMaker security group ingress to the VPN or corporate IP range.
+    Enable SageMaker Studio with IAM Identity Center instead of notebook
+    instances with public security groups.
+  references:
+    - https://docs.aws.amazon.com/sagemaker/latest/dg/security-vpc.html
+  tags: [sagemaker, security-group, ml, network-exposure, cross-resource]

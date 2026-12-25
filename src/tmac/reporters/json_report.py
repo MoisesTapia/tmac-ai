@@ -46,12 +46,30 @@ class JSONReporter(BaseReporter):
                     }
                 }],
             }
-            if isinstance(finding, DeltaFinding):
+            # Cross-resource findings: surface the related resource in SARIF
+            if finding.related_resource_name:
+                result_entry["relatedLocations"] = [{
+                    "id": 1,
+                    "message": {
+                        "text": (
+                            f"Referenced resource: {finding.related_resource_type}"
+                            f".{finding.related_resource_name} "
+                            f"(via attribute '{finding.matched_attribute}')"
+                        )
+                    },
+                }]
                 result_entry["properties"] = {
+                    "relatedResourceType": finding.related_resource_type,
+                    "relatedResourceName": finding.related_resource_name,
+                    "viaAttribute": finding.matched_attribute,
+                }
+            if isinstance(finding, DeltaFinding):
+                props = result_entry.setdefault("properties", {})
+                props.update({
                     "changeAction": finding.change_action.value,
                     "valueBefore": finding.value_before,
                     "valueAfter": finding.value_after,
-                }
+                })
             results.append(result_entry)
 
         sarif = {

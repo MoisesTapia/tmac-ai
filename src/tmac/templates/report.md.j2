@@ -23,7 +23,10 @@
 ### [{% if finding.severity == 'Critical' %}🔴{% elif finding.severity == 'High' %}🟠{% elif finding.severity == 'Medium' %}🟡{% elif finding.severity == 'Low' %}🟢{% else %}🔵{% endif %} {{ finding.severity }}] {{ finding.rule_name }}
 
 - **Rule ID:** `{{ finding.rule_id }}`
-- **Resource:** `{{ finding.resource_type }}.{{ finding.resource_name }}`
+- **Resource:** `{{ finding.resource_type }}.{{ finding.resource_name }}`{% if finding.related_resource_name %}
+
+- **↳ Via:** `{{ finding.matched_attribute }}` → `{{ finding.related_resource_type }}.{{ finding.related_resource_name }}` *(cross-resource)*{% endif %}
+
 - **File:** `{{ finding.file_path }}`
 - **STRIDE Category:** {{ finding.stride }}
 
