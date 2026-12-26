@@ -291,3 +291,152 @@ class TestMultipleRelatedResources:
         findings = Matcher().match([ec2, sg1, sg2], [rule],
                                    edge_index=edge_index, resource_index=resource_index)
         assert findings == []
+
+
+# ── Multi-hop (3-hop) tests ────────────────────────────────────────────────
+
+class TestMultiHopChain:
+    """A→B→C: ECS Service → Task Definition → IAM Role."""
+
+    def _build_ecs_chain(self, role_policy: str):
+        """Build a 3-resource chain with the given IAM role inline policy."""
+        svc = _resource("aws_ecs_service", "app",
+                        task_definition="${aws_ecs_task_definition.app.arn}")
+        td = _resource("aws_ecs_task_definition", "app",
+                       task_role_arn="${aws_iam_role.task_role.arn}",
+                       execution_role_arn="${aws_iam_role.exec_role.arn}")
+        role = _resource("aws_iam_role", "task_role",
+                         iam_name="task_role",
+                         inline_policy=[{"name": "p", "policy": role_policy}])
+
+        edges = [
+            GraphEdge(source="aws_ecs_service.app",
+                      target="aws_ecs_task_definition.app",
+                      attribute="task_definition"),
+            GraphEdge(source="aws_ecs_task_definition.app",
+                      target="aws_iam_role.task_role",
+                      attribute="task_role_arn"),
+        ]
+        edge_index = build_edge_index(edges)
+        resource_index = {
+            "aws_ecs_service.app": svc,
+            "aws_ecs_task_definition.app": td,
+            "aws_iam_role.task_role": role,
+        }
+        return [svc, td, role], edge_index, resource_index
+
+    def _make_3hop_rule(self):
+        from tmac.models.rule import RelatedResourceCheck
+        return _rule(
+            "TMAC-TEST-3HOP-001",
+            "aws_ecs_service",
+            check=CheckCondition(attribute="task_definition", condition="exists"),
+            related_check=RelatedResourceCheck(
+                via_attribute="task_definition",
+                resource_type="aws_ecs_task_definition",
+                check=CheckCondition(attribute="task_role_arn", condition="exists"),
+                and_then=RelatedResourceCheck(
+                    via_attribute="task_role_arn",
+                    resource_type="aws_iam_role",
+                    check=CheckCondition(
+                        attribute="inline_policy.policy",
+                        condition="contains",
+                        values=['"*"'],
+                    ),
+                ),
+            ),
+        )
+
+    def test_3hop_fires_on_wildcard_role(self):
+        resources, edge_index, resource_index = self._build_ecs_chain(
+            '{"Statement":[{"Effect":"Allow","Action":["*"],"Resource":["*"]}]}'
+        )
+        rule = self._make_3hop_rule()
+        findings = Matcher().match(resources, [rule],
+                                   edge_index=edge_index, resource_index=resource_index)
+
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.resource_type == "aws_ecs_service"
+        assert f.resource_name == "app"
+        # Terminal resource is the IAM role
+        assert f.related_resource_type == "aws_iam_role"
+        assert f.related_resource_name == "task_role"
+
+    def test_3hop_no_finding_when_role_scoped(self):
+        resources, edge_index, resource_index = self._build_ecs_chain(
+            '{"Statement":[{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::my-bucket/*"]}]}'
+        )
+        rule = self._make_3hop_rule()
+        findings = Matcher().match(resources, [rule],
+                                   edge_index=edge_index, resource_index=resource_index)
+        assert findings == []
+
+    def test_3hop_no_finding_without_graph(self):
+        resources, _, _ = self._build_ecs_chain(
+            '{"Statement":[{"Resource":["*"]}]}'
+        )
+        rule = self._make_3hop_rule()
+        # No graph — cross-resource rules must not fire
+        findings = Matcher().match(resources, [rule])
+        assert findings == []
+
+    def test_3hop_intermediate_missing_does_not_crash(self):
+        """Edge to intermediate exists but intermediate missing from resource_index."""
+        from tmac.models.rule import RelatedResourceCheck
+        svc = _resource("aws_ecs_service", "app",
+                        task_definition="${aws_ecs_task_definition.missing.arn}")
+        edges = [GraphEdge(
+            source="aws_ecs_service.app",
+            target="aws_ecs_task_definition.missing",
+            attribute="task_definition",
+        )]
+        edge_index = build_edge_index(edges)
+        # resource_index does NOT contain the task definition
+        resource_index = {"aws_ecs_service.app": svc}
+
+        rule = _rule(
+            "TMAC-TEST-3HOP-MISSING",
+            "aws_ecs_service",
+            check=CheckCondition(attribute="task_definition", condition="exists"),
+            related_check=RelatedResourceCheck(
+                via_attribute="task_definition",
+                resource_type="aws_ecs_task_definition",
+                check=CheckCondition(attribute="task_role_arn", condition="exists"),
+                and_then=RelatedResourceCheck(
+                    via_attribute="task_role_arn",
+                    resource_type="aws_iam_role",
+                    check=CheckCondition(
+                        attribute="inline_policy.policy",
+                        condition="contains",
+                        values=['"*"'],
+                    ),
+                ),
+            ),
+        )
+        # Must not raise — just return no findings
+        findings = Matcher().match([svc], [rule],
+                                   edge_index=edge_index, resource_index=resource_index)
+        assert findings == []
+
+
+class TestMultiHopRulesLoad:
+    """Verify that multi-hop rules load correctly from YAML."""
+
+    def test_multihop_rules_present(self):
+        from tmac.engine.rule_loader import RuleLoader
+        rules = RuleLoader().load_rules()
+        multihop = [r for r in rules if r.related_check and r.related_check.and_then]
+        ids = {r.id for r in multihop}
+        assert "TMAC-AWS-CROSS3-ECS-TASK-ROLE-001" in ids
+        assert "TMAC-AWS-CROSS3-ECS-EXEC-ROLE-001" in ids
+        assert "TMAC-AWS-CROSS3-ASG-LC-SG-SSH-001" in ids
+        assert len(multihop) >= 4
+
+    def test_multihop_rule_has_and_then(self):
+        from tmac.engine.rule_loader import RuleLoader
+        rules = RuleLoader().load_rules()
+        rule = next(r for r in rules if r.id == "TMAC-AWS-CROSS3-ECS-TASK-ROLE-001")
+        assert rule.related_check is not None
+        assert rule.related_check.and_then is not None
+        assert rule.related_check.and_then.resource_type == "aws_iam_role"

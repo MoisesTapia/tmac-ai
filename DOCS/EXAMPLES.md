@@ -16,6 +16,7 @@ Practical examples for every IaC format and integration pattern. For the full op
 - [CI/CD — PR delta scan + comment](#cicd--pr-delta-scan--comment)
 - [Architecture diagrams](#architecture-diagrams)
 - [MCP Server — conversational threat modeling](#mcp-server--conversational-threat-modeling)
+- [AWS Runtime Scan](#aws-runtime-scan)
 - [Suppressing false positives](#suppressing-false-positives)
 - [Custom rules](#custom-rules)
 - [Docker](#docker)
@@ -767,3 +768,168 @@ tmac scan --dir examples/enterprise --report html --diagram --output enterprise-
 # View all findings by severity
 tmac scan --dir examples/enterprise --severity critical --no-color
 ```
+
+---
+
+## AWS Runtime Scan
+
+> **Install first:** `pip install 'tmac-stride[aws]'`
+
+Scan live AWS infrastructure for STRIDE threats — no IaC files needed. Applies the same 1,435+ STRIDE rules used for Terraform/CloudFormation scanning against your real AWS resources.
+
+### Basic runtime scan
+
+```bash
+# Scan your default profile, us-east-1
+tmac aws-scan
+
+# Scan a specific profile and region
+tmac aws-scan --profile prod --region us-east-1
+
+# Only scan EC2 and RDS, fail on Critical
+tmac aws-scan --profile prod --services ec2,rds --fail-on critical
+
+# Cross-account via IAM role assumption
+tmac aws-scan \
+  --role-arn arn:aws:iam::123456789012:role/TmacScanner \
+  --region eu-west-1 \
+  --report html \
+  --output prod-runtime-report.html
+```
+
+### Runtime scan in CI/CD (post-deploy verification)
+
+```yaml
+# .github/workflows/post-deploy.yml
+name: Post-deploy STRIDE verification
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * *'   # Daily at 06:00 UTC
+
+jobs:
+  runtime-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/TmacScanner
+          aws-region: us-east-1
+
+      - name: Install TMAC with AWS support
+        run: pip install 'tmac-stride[aws]'
+
+      - name: Scan live AWS infrastructure
+        run: |
+          tmac aws-scan \
+            --region us-east-1 \
+            --services ec2,s3,rds,iam \
+            --report json \
+            --output runtime.sarif \
+            --fail-on high
+
+      - name: Upload SARIF to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: runtime.sarif
+          category: tmac-aws-runtime
+```
+
+### Drift detection
+
+Detect resources changed manually in AWS that differ from your Terraform code:
+
+```bash
+# Compare ./infra directory against live AWS
+tmac aws-drift --dir ./infra --profile prod
+
+# HTML report with full details
+tmac aws-drift --dir ./infra --profile prod --report html --output drift.html
+
+# Only show High+ security findings on drifted/ghost resources
+tmac aws-drift --dir ./infra --profile prod --severity high
+```
+
+**Sample drift output (Markdown):**
+
+```
+🔀 DRIFT  aws_security_group.web (sg-0abc12345)
+  ingress.cidr_blocks:
+    IaC says:  ["10.0.0.0/8"]
+    AWS says:  ["10.0.0.0/8", "0.0.0.0/0"]  ← port 22 opened manually!
+  Security findings:
+    🔴 TMAC-AWS-SG-SSH-001 — Security group allows unrestricted SSH
+
+👻 GHOST  aws_s3_bucket (arn:aws:s3:::data-backup-2024)
+  Not in Terraform. Last modified: 2024-11-15. Public read: YES
+  Security findings:
+    🔴 TMAC-AWS-S3-001 — Public read access on S3 bucket
+    🟠 TMAC-AWS-S3-002 — Bucket encryption not enabled
+```
+
+### Multi-account Organization scan
+
+```bash
+# Scan entire organization (all accounts)
+tmac aws-org --profile management --role TmacScanner
+
+# Limit to 2 regions, specific services
+tmac aws-org \
+  --profile management \
+  --role TmacScanner \
+  --regions us-east-1,eu-west-1 \
+  --services ec2,s3,rds,iam \
+  --output org-report.html
+
+# Test with first 5 accounts
+tmac aws-org --profile management --max-accounts 5 --services s3,iam
+```
+
+### Runtime scan via MCP (Claude / Kiro)
+
+The MCP server exposes `tmac_runtime_scan` and `tmac_drift_check` tools:
+
+```
+User:  "Scan my prod AWS account for security issues"
+Agent: tmac_runtime_scan(profile="prod", region="us-east-1")
+       → 3 Critical: open SSH SG, public S3 bucket, unencrypted RDS
+       "Found 3 Critical threats in your production account..."
+
+User:  "Has anyone changed security groups manually since last Terraform apply?"
+Agent: tmac_drift_check(profile="prod", region="us-east-1", iac_dir="./infra")
+       → DRIFT on sg-0abc123: port 22 opened to 0.0.0.0/0
+       "Yes — sg-0abc123 has an SSH rule that's not in your Terraform code..."
+```
+
+### Minimum IAM policy (read-only)
+
+Create a dedicated `TmacScanner` role in each account with only read permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "TmacRuntimeScan",
+    "Effect": "Allow",
+    "Action": [
+      "ec2:Describe*",
+      "s3:GetBucket*", "s3:ListAllMyBuckets", "s3:GetPublicAccessBlock",
+      "rds:Describe*",
+      "iam:Get*", "iam:List*",
+      "lambda:Get*", "lambda:List*",
+      "kms:Describe*", "kms:List*", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus",
+      "cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus"
+    ],
+    "Resource": "*"
+  }]
+}
+```
+
+TMAC never writes to or modifies any AWS resource.

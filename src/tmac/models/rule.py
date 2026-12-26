@@ -70,22 +70,40 @@ class CheckCondition(BaseModel):
 class RelatedResourceCheck(BaseModel):
     """Cross-resource condition: follow a reference from the primary resource to a related one.
 
-    Example:
-        A Lambda function (primary) references an IAM role via ``role``.
-        The ``RelatedResourceCheck`` walks that edge and evaluates ``check``
-        against the IAM role's attributes.
+    Supports N-hop chains via `and_then`:
+    - 2-hop (A→B): set `via_attribute`, `resource_type`, `check`.
+    - 3-hop (A→B→C): also set `and_then` on the B node's check.
+
+    Example (3-hop: ECS Service → Task Definition → IAM Role with wildcard):
+        related_check:
+          via_attribute: task_definition
+          resource_type: aws_ecs_task_definition
+          check:
+            attribute: task_role_arn
+            condition: exists
+          and_then:
+            via_attribute: task_role_arn
+            resource_type: aws_iam_role
+            check:
+              attribute: inline_policy.policy
+              condition: contains
+              values: ['"*"']
 
     Fields:
-        via_attribute:  Attribute on the primary resource that holds the reference
-                        (e.g. ``role``, ``vpc_security_group_ids``).
-        resource_type:  Expected type of the referenced resource.  Only resources
-                        of this type are considered when following the edge.
-        check:          Condition evaluated on the *referenced* resource's attributes.
+        via_attribute:  Attribute on the source resource that holds the HCL reference.
+        resource_type:  Expected type of the referenced resource.
+        check:          Condition evaluated on the referenced resource's attributes.
+                        For intermediate hops (when and_then is set), this is a
+                        passthrough condition confirming the intermediate resource has
+                        the attribute needed for the next hop.
+        and_then:       Optional next hop — evaluated against the resource that B
+                        references via B's `via_attribute`.
     """
 
     via_attribute: str
     resource_type: str
     check: CheckCondition
+    and_then: Optional["RelatedResourceCheck"] = None
 
 
 class ThreatRule(BaseModel):

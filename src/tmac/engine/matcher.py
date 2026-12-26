@@ -6,6 +6,10 @@ from tmac.models.rule import ThreatRule
 from tmac.models.finding import Finding
 from tmac.engine.evaluator import Evaluator
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from tmac.models.rule import RelatedResourceCheck
+
 # IgnoreMap: resource_name → ["*"] (global) or ["RULE-ID-1", ...] (per-rule)
 IgnoreMap = Dict[str, List[str]]
 
@@ -63,28 +67,17 @@ class Matcher:
                 if not primary_match:
                     continue
 
-                # ── Cross-resource evaluation (v2.2.0) ──────────────────────
+                # ── Cross-resource evaluation (v2.2.0+) ─────────────────────
                 if rule.related_check:
                     # Cross-resource rules require graph data.
                     # Silently skip if the scanner didn't supply it.
                     if edge_index is None or resource_index is None:
                         continue
 
-                    rc = rule.related_check
-                    targets = edge_index.get((source_id, rc.via_attribute), [])
-
-                    matched_related: Optional[ResourceModel] = None
-                    for target_id in targets:
-                        related = resource_index.get(target_id)
-                        if related is None or related.resource_type != rc.resource_type:
-                            continue
-                        if self.evaluator.evaluate(rc.check, related.attributes):
-                            matched_related = related
-                            break  # first offending related resource is enough
-
-                    if matched_related is None:
-                        # Primary condition matched but no related resource violated
-                        # the secondary condition — not a finding for cross-resource rules.
+                    terminal = self._follow_chain(
+                        resource, rule.related_check, edge_index, resource_index
+                    )
+                    if terminal is None:
                         continue
 
                     findings.append(
@@ -97,13 +90,13 @@ class Matcher:
                             resource_name=resource.name,
                             file_path=resource.source_file,
                             line_number=resource.line_number,
-                            matched_attribute=rc.via_attribute,
+                            matched_attribute=rule.related_check.via_attribute,
                             description=rule.description,
                             mitigation=rule.mitigation,
                             references=rule.references,
                             tags=rule.tags,
-                            related_resource_type=matched_related.resource_type,
-                            related_resource_name=matched_related.name,
+                            related_resource_type=terminal.resource_type,
+                            related_resource_name=terminal.name,
                         )
                     )
 
@@ -129,6 +122,53 @@ class Matcher:
                     )
 
         return findings
+
+    def _follow_chain(
+        self,
+        source: ResourceModel,
+        rc: "RelatedResourceCheck",
+        edge_index: EdgeIndex,
+        resource_index: Dict[str, ResourceModel],
+        _depth: int = 0,
+    ) -> Optional[ResourceModel]:
+        """Recursively follow a RelatedResourceCheck N-hop chain.
+
+        2-hop (no and_then): returns the first related resource whose
+        attributes satisfy rc.check.
+
+        3+-hop (and_then set): rc.check is a passthrough confirming the
+        intermediate has the edge attribute. Then and_then is applied to the
+        next resource. Returns the terminal resource that violates the final
+        condition.
+
+        Returns the terminal ResourceModel, or None if no violation found.
+        """
+        if _depth > 8:
+            return None
+
+        source_id = f"{source.resource_type}.{source.name}"
+        targets = edge_index.get((source_id, rc.via_attribute), [])
+
+        for target_id in targets:
+            related = resource_index.get(target_id)
+            if related is None or related.resource_type != rc.resource_type:
+                continue
+
+            if rc.and_then:
+                # Intermediate hop: passthrough condition must pass before following
+                if not self.evaluator.evaluate(rc.check, related.attributes):
+                    continue
+                terminal = self._follow_chain(
+                    related, rc.and_then, edge_index, resource_index, _depth + 1
+                )
+                if terminal is not None:
+                    return terminal
+            else:
+                # Terminal hop: actual threat condition
+                if self.evaluator.evaluate(rc.check, related.attributes):
+                    return related
+
+        return None
 
 
 def build_edge_index(graph_edges: list) -> EdgeIndex:

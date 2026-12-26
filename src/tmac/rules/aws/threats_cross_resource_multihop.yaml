@@ -1,0 +1,210 @@
+version: "1.0"
+metadata:
+  cloud: aws
+  framework: STRIDE
+  description: "Multi-hop (A→B→C) cross-resource STRIDE rules — v2.3.0"
+
+# 3-hop rules: Primary (A) → Intermediate (B) → Terminal (C)
+# The threat condition is evaluated on C. The finding is reported on A.
+# B's check is a passthrough confirming the edge to C exists.
+#
+# Enabling these patterns:
+#   aws_ecs_service → aws_ecs_task_definition → aws_iam_role
+#   aws_autoscaling_group → aws_launch_configuration → aws_security_group
+
+rules:
+
+# ──────────────────────────────────────────────────────────────────────────
+# ECS Service → Task Definition → IAM Role
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS3-ECS-TASK-ROLE-001
+  name: ECS service uses task definition whose IAM task role has wildcard permissions
+  resource_type: aws_ecs_service
+  check:
+    attribute: task_definition
+    condition: exists
+  related_check:
+    via_attribute: task_definition
+    resource_type: aws_ecs_task_definition
+    check:
+      attribute: task_role_arn
+      condition: exists
+    and_then:
+      via_attribute: task_role_arn
+      resource_type: aws_iam_role
+      check:
+        attribute: inline_policy.policy
+        condition: contains
+        values: ['"*"']
+  severity: Critical
+  stride: Elevation of Privilege
+  description: >
+    The ECS service references a task definition whose IAM task role contains
+    an inline policy with Resource: "*". A compromised container running this
+    task can call any AWS API using the task's credentials, enabling full lateral
+    movement across the account. This 3-hop finding connects the service → task
+    definition → IAM role chain to surface the blast radius.
+  mitigation: >
+    Scope the ECS task role to only the specific AWS resources the task requires
+    (e.g., a specific S3 bucket ARN, a specific DynamoDB table ARN). Never grant
+    Resource: "*" to ECS task roles — this gives containers unrestricted AWS access.
+  references:
+    - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html
+    - https://attack.mitre.org/techniques/T1098/
+  tags: [ecs, iam, privilege-escalation, 3-hop, cross-resource]
+
+- id: TMAC-AWS-CROSS3-ECS-EXEC-ROLE-001
+  name: ECS service uses task definition whose execution role has wildcard permissions
+  resource_type: aws_ecs_service
+  check:
+    attribute: task_definition
+    condition: exists
+  related_check:
+    via_attribute: task_definition
+    resource_type: aws_ecs_task_definition
+    check:
+      attribute: execution_role_arn
+      condition: exists
+    and_then:
+      via_attribute: execution_role_arn
+      resource_type: aws_iam_role
+      check:
+        attribute: inline_policy.policy
+        condition: contains
+        values: ['"*"']
+  severity: Critical
+  stride: Elevation of Privilege
+  description: >
+    The ECS task execution role (used by the ECS agent to pull images and write
+    logs) contains an inline policy with Resource: "*". This grants the ECS agent
+    unrestricted AWS access when launching containers. The 3-hop chain is:
+    ECS service → task definition → execution role with wildcard.
+  mitigation: >
+    Use the AWS-managed policy AmazonECSTaskExecutionRolePolicy instead of a
+    custom wildcard policy. Only add specific permissions beyond the managed
+    policy when strictly required.
+  references:
+    - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_execution_IAM_role.html
+  tags: [ecs, iam, privilege-escalation, 3-hop, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# Auto Scaling Group → Launch Configuration → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS3-ASG-LC-SG-SSH-001
+  name: Auto Scaling group uses launch configuration with open SSH security group
+  resource_type: aws_autoscaling_group
+  check:
+    attribute: launch_configuration
+    condition: exists
+  related_check:
+    via_attribute: launch_configuration
+    resource_type: aws_launch_configuration
+    check:
+      attribute: security_groups
+      condition: exists
+    and_then:
+      via_attribute: security_groups
+      resource_type: aws_security_group
+      check:
+        attribute: ingress.from_port
+        condition: equals
+        values: [22]
+        and_check:
+          attribute: ingress.cidr_blocks
+          condition: contains
+          values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The Auto Scaling Group uses a launch configuration that references a security
+    group allowing unrestricted SSH access from the internet. Every instance
+    launched by this ASG inherits the open SSH rule, exposing the entire fleet.
+    The 3-hop chain is: ASG → launch configuration → security group with open port 22.
+  mitigation: >
+    Remove the open SSH ingress rule from the launch configuration's security group.
+    Use AWS Systems Manager Session Manager for instance access instead of SSH.
+    Restrict any necessary SSH access to a bastion host IP range.
+  references:
+    - https://docs.aws.amazon.com/autoscaling/ec2/userguide/create-launch-config.html
+    - https://attack.mitre.org/techniques/T1021/004/
+  tags: [autoscaling, launch-configuration, security-group, ssh, 3-hop, cross-resource]
+
+- id: TMAC-AWS-CROSS3-ASG-LC-SG-RDP-001
+  name: Auto Scaling group uses launch configuration with open RDP security group
+  resource_type: aws_autoscaling_group
+  check:
+    attribute: launch_configuration
+    condition: exists
+  related_check:
+    via_attribute: launch_configuration
+    resource_type: aws_launch_configuration
+    check:
+      attribute: security_groups
+      condition: exists
+    and_then:
+      via_attribute: security_groups
+      resource_type: aws_security_group
+      check:
+        attribute: ingress.from_port
+        condition: equals
+        values: [3389]
+        and_check:
+          attribute: ingress.cidr_blocks
+          condition: contains
+          values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Spoofing
+  description: >
+    The Auto Scaling Group uses a launch configuration with a security group
+    that permits unrestricted RDP (port 3389) from the internet. Every instance
+    launched by the ASG is exposed to brute-force and ransomware attacks.
+    The 3-hop chain is: ASG → launch configuration → security group with open port 3389.
+  mitigation: >
+    Remove public RDP access from the security group. Use AWS Systems Manager
+    Session Manager for Windows instances and prohibit direct RDP to public IPs.
+  references:
+    - https://attack.mitre.org/techniques/T1021/001/
+  tags: [autoscaling, launch-configuration, security-group, rdp, 3-hop, cross-resource]
+
+# ──────────────────────────────────────────────────────────────────────────
+# Auto Scaling Group → Launch Template → Security Group
+# ──────────────────────────────────────────────────────────────────────────
+
+- id: TMAC-AWS-CROSS3-ASG-LT-SG-SSH-001
+  name: Auto Scaling group uses launch template with open SSH security group
+  resource_type: aws_autoscaling_group
+  check:
+    attribute: launch_template.id
+    condition: exists
+  related_check:
+    via_attribute: launch_template.id
+    resource_type: aws_launch_template
+    check:
+      attribute: vpc_security_group_ids
+      condition: exists
+    and_then:
+      via_attribute: vpc_security_group_ids
+      resource_type: aws_security_group
+      check:
+        attribute: ingress.from_port
+        condition: equals
+        values: [22]
+        and_check:
+          attribute: ingress.cidr_blocks
+          condition: contains
+          values: ["0.0.0.0/0"]
+  severity: Critical
+  stride: Tampering
+  description: >
+    The Auto Scaling Group uses a launch template that references a security group
+    allowing unrestricted SSH from the internet. Every instance the ASG launches
+    inherits this exposure. The 3-hop chain is:
+    ASG → launch template → security group with open port 22.
+  mitigation: >
+    Remove the open SSH rule from the security group referenced in the launch template.
+    Replace SSH-based access with Systems Manager Session Manager.
+  references:
+    - https://docs.aws.amazon.com/autoscaling/ec2/userguide/create-launch-template.html
+  tags: [autoscaling, launch-template, security-group, ssh, 3-hop, cross-resource]

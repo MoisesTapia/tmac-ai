@@ -16,6 +16,9 @@ tmac [--version] [--help] <command> [options]
 | [`tmac plan`](#tmac-plan) | Terraform | Risk delta analysis over a `tfplan.json` or `tofu show -json` output. |
 | [`tmac ci`](#tmac-ci) | **All formats** | Native CI/CD agent: delta scan of changed IaC files and unified PR/MR comment. |
 | [`tmac diagram`](#tmac-diagram) | All formats | Architecture diagram from the dependency graph. |
+| [`tmac aws-scan`](#tmac-aws-scan) | **Live AWS** | Scan real AWS infrastructure via boto3 (no IaC files needed). |
+| [`tmac aws-drift`](#tmac-aws-drift) | **Live AWS** | Detect drift between IaC declarations and live AWS state. |
+| [`tmac aws-org`](#tmac-aws-org) | **Live AWS** | Scan all accounts in an AWS Organization. |
 
 See [DOCS/EXAMPLES.md](EXAMPLES.md) for step-by-step usage examples.
 
@@ -245,3 +248,135 @@ tmac diagram --iac-format compose --dir . --format mermaid --group
 | `--verbose` | `-v` | Enable debug logging. | `False` |
 
 PNG/SVG/PDF output requires [Graphviz](https://graphviz.org/) (`brew install graphviz` / `apt install graphviz`).
+
+---
+
+## tmac aws-scan
+
+> **Requires:** `pip install 'tmac-stride[aws]'` (boto3 optional dependency)
+
+Connects to live AWS infrastructure via the AWS API and applies the full 1,435+ STRIDE rule catalog against real resources — no IaC files needed. Detects resources created via the console, other tools, or by other teams that IaC scanning would never see.
+
+```bash
+tmac aws-scan --profile prod --region us-east-1
+tmac aws-scan --profile dev --services ec2,rds --fail-on critical --report html
+tmac aws-scan --role-arn arn:aws:iam::123456789012:role/TmacScanner --region eu-west-1
+```
+
+### Options
+
+| Option | Short | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `--profile` | `-p` | AWS profile from `~/.aws/credentials`. | (env / instance profile) |
+| `--region` | `-r` | AWS region to scan. | `us-east-1` |
+| `--role-arn` | | IAM role ARN to assume (cross-account). | — |
+| `--external-id` | | External ID for role assumption. | — |
+| `--services` | `-s` | Comma-separated services: `ec2,s3,rds,iam,lambda,kms,cloudtrail`. | all 7 |
+| `--report` | | Output format: `html`, `md`, `json` (SARIF). | `html` |
+| `--output` | `-o` | Output file path. | `tmac-aws-report.[fmt]` |
+| `--fail-on` | | Severity threshold for exit 1. | `high` |
+| `--severity` | | Minimum severity to include. | `all` |
+| `--quiet` | `-q` | Suppress terminal output. | `False` |
+| `--verbose` | `-v` | Enable debug logging. | `False` |
+
+### Services scanned
+
+| Service | Resources fetched |
+| :--- | :--- |
+| `ec2` | EC2 instances, Security groups, Subnets |
+| `s3` | Buckets (ACL, encryption, logging, public access block) |
+| `rds` | RDS DB instances |
+| `iam` | IAM roles (inline + managed policies), IAM users |
+| `lambda` | Lambda functions (VPC config, URL auth, tracing) |
+| `kms` | Customer-managed KMS keys (rotation status, policy) |
+| `cloudtrail` | CloudTrail trails (logging, validation, encryption) |
+
+### IAM permissions required (read-only)
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "ec2:Describe*",
+    "s3:GetBucket*", "s3:ListAllMyBuckets", "s3:GetPublicAccessBlock",
+    "rds:Describe*",
+    "iam:Get*", "iam:List*",
+    "lambda:Get*", "lambda:List*",
+    "kms:Describe*", "kms:List*", "kms:GetKey*",
+    "cloudtrail:Describe*", "cloudtrail:Get*"
+  ],
+  "Resource": "*"
+}
+```
+
+---
+
+## tmac aws-drift
+
+> **Requires:** `pip install 'tmac-stride[aws]'`
+
+Compares IaC-declared Terraform resources against the live AWS state and reports security-relevant discrepancies. Identifies three drift types:
+
+| Type | Meaning |
+| :--- | :--- |
+| 🔀 **DRIFT** | Attribute changed in AWS but not in Terraform code (e.g. port 22 opened manually). |
+| 👻 **GHOST** | Resource exists in AWS but is not declared in any `.tf` file. |
+| 🗑️ **ORPHAN** | Resource declared in IaC but was not found in AWS. |
+
+```bash
+tmac aws-drift --dir ./infra --profile prod
+tmac aws-drift --dir ./infra --profile prod --report html --output drift.html
+tmac aws-drift --dir ./infra --role-arn arn:aws:iam::123:role/TmacScanner --severity high
+```
+
+### Options
+
+| Option | Short | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `--dir` | `-d` | Terraform workspace directory. | `.` |
+| `--profile` | `-p` | AWS profile. | (env / instance profile) |
+| `--region` | `-r` | AWS region. | `us-east-1` |
+| `--role-arn` | | IAM role ARN to assume. | — |
+| `--services` | `-s` | Services to compare. | all 7 |
+| `--report` | | Report format: `html`, `md`, `json`. | `md` |
+| `--output` | `-o` | Output file path. | `tmac-drift-report.[fmt]` |
+| `--severity` | | Min severity for security findings on drifted/ghost resources. | `high` |
+| `--quiet` | `-q` | Suppress terminal output. | `False` |
+
+### How drift matching works
+
+Resources are matched by **normalized name**: the Terraform `aws_security_group.web` is matched to the AWS security group named `web` (via the `Name` tag). Ghost resources are those with no matching IaC declaration.
+
+---
+
+## tmac aws-org
+
+> **Requires:** `pip install 'tmac-stride[aws]'`
+
+Scans all active accounts in an AWS Organization. Discovers accounts via `organizations:ListAccounts`, assumes the specified role in each account, runs `aws-scan` per account and region, and produces a consolidated report.
+
+```bash
+tmac aws-org --profile management --role TmacScanner
+tmac aws-org --profile management --regions us-east-1,eu-west-1 --max-accounts 10
+tmac aws-org --profile management --services s3,iam --output org-report.html
+```
+
+### Options
+
+| Option | Description | Default |
+| :--- | :--- | :--- |
+| `--profile` | Management account AWS profile. | (env) |
+| `--role` | Role name to assume in each member account. | `OrganizationAccountAccessRole` |
+| `--regions` | Comma-separated regions to scan. | `us-east-1` |
+| `--services` | Comma-separated services. | `ec2,s3,rds,iam` |
+| `--output` | Output HTML report path. | `tmac-org-report.html` |
+| `--fail-on` | Severity threshold for exit 1. | `critical` |
+| `--max-accounts` | Limit accounts scanned (0 = all). | `0` (all) |
+| `--quiet` | Suppress terminal output. | `False` |
+
+### Required permissions on the management account
+
+```
+organizations:ListAccounts
+sts:AssumeRole  (to assume TmacScanner in each member account)
+```

@@ -558,6 +558,193 @@ def tmac_plan(plan_file: str, fail_on: str = "critical") -> str:
     }, indent=2)
 
 
+@mcp.tool()
+def tmac_runtime_scan(
+    profile: str = "",
+    region: str = "us-east-1",
+    services: str = "ec2,s3,rds,iam,lambda,kms,cloudtrail",
+    role_arn: str = "",
+    fail_on: str = "high",
+) -> str:
+    """Scan live AWS infrastructure for STRIDE threats (requires boto3).
+
+    Connects to AWS via boto3 and applies the full 1,435+ STRIDE rule catalog
+    against real resources. Detects threats in resources created outside Terraform
+    (console, CLI, other tools) that IaC scanning can never see.
+
+    Install boto3 first:  pip install 'tmac-stride[aws]'
+
+    Args:
+        profile:  AWS profile name from ~/.aws/credentials. Empty = env/instance profile.
+        region:   AWS region to scan (default: us-east-1).
+        services: Comma-separated services to scan: ec2,s3,rds,iam,lambda,kms,cloudtrail.
+        role_arn: IAM role ARN to assume for cross-account scanning.
+        fail_on:  Severity threshold for the status field.
+
+    Returns:
+        JSON with status, finding counts, top findings, and resources scanned.
+    """
+    try:
+        from tmac.runtime.fetcher import RuntimeFetcher
+    except ImportError as e:
+        return json.dumps({
+            "error": str(e),
+            "hint": "Install with: pip install 'tmac-stride[aws]'",
+        })
+
+    svc_list = [s.strip() for s in services.split(",") if s.strip()]
+
+    try:
+        fetcher = RuntimeFetcher(
+            profile=profile or None,
+            region=region,
+            role_arn=role_arn or None,
+            services=svc_list,
+        )
+        all_resources = fetcher.fetch()
+    except Exception as e:
+        return json.dumps({"error": f"AWS fetch failed: {e}"})
+
+    from tmac.engine.matcher import Matcher, build_edge_index
+    from tmac.engine.rule_loader import RuleLoader
+    from tmac.engine.severity import SEVERITY_LEVELS
+    from tmac.graph.builder import GraphBuilder, _extractor_for_format
+
+    rules = RuleLoader().load_rules()
+    graph = GraphBuilder().build(
+        all_resources,
+        edge_extractor=_extractor_for_format("terraform", all_resources),
+    )
+    edge_index = build_edge_index(graph.edges)
+    resource_index = {f"{r.resource_type}.{r.name}": r for r in all_resources}
+    findings = Matcher().match(
+        all_resources, rules,
+        edge_index=edge_index,
+        resource_index=resource_index,
+    )
+
+    sev_order = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
+    findings_sorted = sorted(
+        findings,
+        key=lambda f: sev_order.get(f.severity.lower(), 0),
+        reverse=True,
+    )
+
+    max_sev = sev_order.get(findings_sorted[0].severity.lower(), 0) if findings_sorted else -1
+    threshold = SEVERITY_LEVELS.get(fail_on.lower(), 3)
+    if max_sev >= SEVERITY_LEVELS.get("critical", 4):
+        status = "blocked"
+    elif max_sev >= threshold:
+        status = "warning"
+    else:
+        status = "approved"
+
+    critical = sum(1 for f in findings if f.severity.lower() == "critical")
+    high = sum(1 for f in findings if f.severity.lower() == "high")
+    medium = sum(1 for f in findings if f.severity.lower() == "medium")
+    low = sum(1 for f in findings if f.severity.lower() == "low")
+
+    return json.dumps({
+        "status": status,
+        "total_findings": len(findings),
+        "by_severity": {"critical": critical, "high": high, "medium": medium, "low": low},
+        "top_findings": [_finding_to_dict(f) for f in findings_sorted[:10]],
+        "resources_fetched": len(all_resources),
+        "services_scanned": svc_list,
+        "region": region,
+        "profile": profile or "(env/instance-profile)",
+    }, indent=2)
+
+
+@mcp.tool()
+def tmac_drift_check(
+    iac_dir: str,
+    profile: str = "",
+    region: str = "us-east-1",
+    services: str = "ec2,s3,rds,iam,lambda,kms,cloudtrail",
+    role_arn: str = "",
+) -> str:
+    """Compare IaC declarations against live AWS state (drift detection).
+
+    Finds three types of discrepancies:
+    - DRIFT:  Resource exists in both IaC and AWS but security attributes differ
+              (e.g. someone opened port 22 manually in the console).
+    - GHOST:  Resource exists in AWS but is not declared in Terraform code.
+    - ORPHAN: Resource declared in Terraform but not found in AWS.
+
+    Install boto3 first:  pip install 'tmac-stride[aws]'
+
+    Args:
+        iac_dir:  Path to the Terraform workspace directory containing .tf files.
+        profile:  AWS profile name. Empty = env/instance profile.
+        region:   AWS region to compare against.
+        services: Comma-separated AWS services to compare.
+        role_arn: IAM role ARN to assume for cross-account comparison.
+
+    Returns:
+        JSON summary with drift counts and security findings on drifted/ghost resources.
+    """
+    try:
+        from tmac.runtime.fetcher import RuntimeFetcher
+        from tmac.runtime.drift import DriftDetector
+    except ImportError as e:
+        return json.dumps({
+            "error": str(e),
+            "hint": "Install with: pip install 'tmac-stride[aws]'",
+        })
+
+    iac_dir = os.path.expanduser(iac_dir)
+    svc_list = [s.strip() for s in services.split(",") if s.strip()]
+
+    try:
+        fetcher = RuntimeFetcher(
+            profile=profile or None,
+            region=region,
+            role_arn=role_arn or None,
+            services=svc_list,
+        )
+        detector = DriftDetector(fetcher=fetcher)
+        report = detector.detect(iac_dir)
+    except Exception as e:
+        return json.dumps({"error": f"Drift check failed: {e}"})
+
+    total = report.drift_count + report.ghost_count + report.orphan_count
+    critical = sum(1 for f in report.security_findings if f.severity.lower() == "critical")
+    high = sum(1 for f in report.security_findings if f.severity.lower() == "high")
+
+    drift_summary = []
+    for d in report.drift_findings[:20]:
+        entry: dict = {
+            "kind": d.kind.value,
+            "resource_type": d.resource_type,
+            "resource_name": d.resource_name,
+            "message": d.message,
+        }
+        if d.attribute_diffs:
+            entry["diffs"] = [
+                {"attribute": diff.attribute, "iac": diff.iac_value, "aws": diff.aws_value}
+                for diff in d.attribute_diffs
+            ]
+        if d.security_findings:
+            entry["security_findings"] = [_finding_to_dict(f) for f in d.security_findings]
+        drift_summary.append(entry)
+
+    return json.dumps({
+        "total_drift_items": total,
+        "drift_count": report.drift_count,
+        "ghost_count": report.ghost_count,
+        "orphan_count": report.orphan_count,
+        "security_findings_on_drift": len(report.security_findings),
+        "critical_on_drift": critical,
+        "high_on_drift": high,
+        "iac_resources": report.total_iac_resources,
+        "aws_resources": report.total_aws_resources,
+        "drift_items": drift_summary,
+        "region": region,
+        "iac_dir": os.path.abspath(iac_dir),
+    }, indent=2)
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
