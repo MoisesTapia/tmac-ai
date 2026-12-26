@@ -1,0 +1,5 @@
+apiVersion: v2
+name: insecure-chart
+description: Intentionally insecure chart for TMAC testing
+version: 0.1.0
+appVersion: "1.0.0"

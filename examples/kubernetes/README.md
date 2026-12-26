@@ -1,4 +1,4 @@
-# Kubernetes Example — TMAC v2.2.0
+# Kubernetes Example — TMAC v2.3.0
 
 A multi-tier web application with intentionally insecure and secure variants.
 

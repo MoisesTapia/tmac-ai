@@ -25,13 +25,13 @@ class Finding(BaseModel):
     mitigation: str
     references: List[str] = Field(default_factory=list)
     tags: List[str] = Field(default_factory=list)
-    # v2.2.0: populated for cross-resource (graph) findings
+    # v2.3.0: populated for cross-resource (graph) findings
     related_resource_type: Optional[str] = None
     related_resource_name: Optional[str] = None
 
 class ScanMetadata(BaseModel):
     tool_name: str = "TMAC"
-    version: str = "2.2.0"
+    version: str = "2.3.0"
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
     scanned_directory: str
     execution_time_seconds: float = 0.0

@@ -1,0 +1,24 @@
+replicaCount: 1
+
+image:
+  repository: nginx
+  tag: latest
+  pullPolicy: Always
+
+service:
+  type: LoadBalancer
+  port: 80
+
+# Security settings (intentionally insecure for testing)
+securityContext:
+  privileged: true
+  runAsUser: 0
+  allowPrivilegeEscalation: true
+
+resources:
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+nameOverride: ""
+fullnameOverride: ""

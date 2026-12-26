@@ -63,7 +63,7 @@ Add TMAC as a hook in your repository to scan `.tf` files before each commit:
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
-    rev: v2.2.0
+    rev: v2.3.0
     hooks:
       - id: tmac           # Terraform / OpenTofu (*.tf, *.tofu)
       - id: tmac-cfn       # CloudFormation (*.yaml, *.json, *.template)

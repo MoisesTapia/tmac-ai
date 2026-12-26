@@ -7,9 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.3.0] — "Mitla" — 2026-12-23
+
+### Added — Helm Charts support + MCP runtime tools + multi-hop graph
+
+#### `tmac helm` — Helm chart template scanning
+
+```bash
+pip install tmac-stride   # no extra deps needed
+tmac helm --dir ./charts/my-app
+tmac helm --dir ./charts --values prod-values.yaml --fail-on critical
+```
+
+A new `HelmParser` detects Helm charts by the presence of `Chart.yaml`.
+Renders templates using the `helm` CLI (if available) or a built-in
+Go template renderer, then applies all 85+ Kubernetes STRIDE rules.
+
+Supported Go template patterns: variable substitution (`.Values.*`,
+`.Release.*`, `.Chart.*`), `default`, `required`, `quote`, `if/else/end`,
+`range/end`, `include`, `toYaml | nindent`, arbitrary `{{ }}` stripping.
+
+#### `tmac_runtime_scan` and `tmac_drift_check` — MCP tools
+
+Two new MCP server tools so Claude/Kiro/Cursor can scan live AWS infrastructure
+and detect drift conversationally:
+
+```
+User:  "Scan my prod AWS account for security issues"
+Agent: tmac_runtime_scan(profile="prod", region="us-east-1")
+
+User:  "Has anyone changed security groups manually since last Terraform apply?"
+Agent: tmac_drift_check(iac_dir="./infra", profile="prod", region="us-east-1")
+```
+
+#### Multi-hop graph A→B→C (`and_then` on `RelatedResourceCheck`)
+
+`RelatedResourceCheck` gains an optional `and_then` field enabling N-hop rule
+chains in YAML. The `Matcher._follow_chain()` method follows the chain recursively
+(max 8 hops) and reports the terminal resource in the finding.
+
+5 new 3-hop rules:
+- `TMAC-AWS-CROSS3-ECS-TASK-ROLE-001` — ECS service → task def → IAM task role (wildcard)
+- `TMAC-AWS-CROSS3-ECS-EXEC-ROLE-001` — ECS service → task def → IAM execution role (wildcard)
+- `TMAC-AWS-CROSS3-ASG-LC-SG-SSH-001` — ASG → LaunchConfiguration → open SSH SG
+- `TMAC-AWS-CROSS3-ASG-LC-SG-RDP-001` — ASG → LaunchConfiguration → open RDP SG
+- `TMAC-AWS-CROSS3-ASG-LT-SG-SSH-001` — ASG → LaunchTemplate → open SSH SG
+
+#### COMMANDS.md + EXAMPLES.md
+
+New sections documenting `tmac aws-scan`, `tmac aws-drift`, `tmac aws-org`
+and `tmac helm` with full option tables, examples, CI/CD YAML, and IAM policies.
+
+### Changed
+
+- Total rule count: **1,435 → 1,440** (5 new 3-hop cross-resource rules)
+- `tmac helm` added to the CLI command table
+
+---
+
 ## [2.2.0] — "Mitla" — 2026-12-23
 
-### Added — AWS Runtime Scan (v1.7.0 / v2.2.0)
+### Added — AWS Runtime Scan (v1.7.0 / v2.3.0)
 
 Three new CLI commands that connect to live AWS infrastructure via boto3,
 apply the full 1,435+ STRIDE rule engine, and produce the same HTML/MD/SARIF
@@ -75,7 +133,7 @@ account, and produces a consolidated report across the entire organization.
 
 ## [2.1.0] — "Mitla" — 2026-12-23
 
-### Added — v2.2.0 Dependency Graph + Cross-Resource Rules
+### Added — v2.3.0 Dependency Graph + Cross-Resource Rules
 
 - **HCL reference resolution + directed dependency graph** wired into the scan pipeline.
   `Scanner.run_scan()` now calls `GraphBuilder` after parsing all resources and passes

@@ -25,7 +25,7 @@ SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
 @click.group()
-@click.version_option(version="2.2.0", prog_name="TMAC")
+@click.version_option(version="2.3.0", prog_name="TMAC")
 def cli() -> None:
     """TMAC (Threat Modeling as Code) - Static Analysis for IaC."""
     pass
@@ -410,6 +410,98 @@ def plan(
     _exit_with_code(result.findings, threshold)
 
 
+@cli.command(name="helm")
+@click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="Directory containing one or more Helm charts (detected by Chart.yaml).")
+@click.option("--values", "-f", "values_files", multiple=True, type=click.Path(exists=True), help="Additional values file (repeatable, like helm -f). Later files override earlier ones.")
+@click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), default="html", show_default=True)
+@click.option("--output", "-o", type=click.Path(), default=None)
+@click.option("--rules-dir", type=click.Path(exists=True))
+@click.option("--config", type=click.Path(), default=".tmac.yaml")
+@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="high", show_default=True)
+@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]), default="all", show_default=True)
+@click.option("--quiet", "-q", is_flag=True)
+@click.option("--exclude", "-e", "exclude", multiple=True, type=click.STRING)
+@click.option("--no-color", "no_color", is_flag=True)
+@click.option("--verbose", "-v", is_flag=True)
+def helm_scan(
+    directory: str,
+    values_files: tuple,
+    report: str,
+    output: str,
+    rules_dir: str,
+    config: str,
+    fail_on: str,
+    severity: str,
+    quiet: bool,
+    exclude: tuple,
+    no_color: bool,
+    verbose: bool,
+) -> None:
+    """Scan Helm chart templates for STRIDE security threats.
+
+    Detects Helm charts by the presence of Chart.yaml in the directory tree.
+    Renders templates using the helm CLI (if available) or the built-in
+    Go template renderer, then applies all Kubernetes STRIDE rules.
+
+    \b
+    Examples:
+        tmac helm --dir ./charts/my-app
+        tmac helm --dir ./charts --values prod-values.yaml --fail-on critical
+        tmac helm --dir . --report html --output helm-report.html
+    """
+    import logging as _logging
+    from pathlib import Path as _Path
+    if verbose:
+        _logging.basicConfig(level=_logging.DEBUG, format="%(levelname)s: %(message)s")
+    if no_color:
+        os.environ["NO_COLOR"] = "1"
+
+    from tmac.parsers.helm import HelmParser
+    from tmac.scanner import Scanner, ScanError
+
+    parser = HelmParser()
+    _extra_values = list(values_files)
+
+    if _extra_values:
+        _orig_parse = parser._parse_chart
+
+        def _parse_with_values(fp):
+            chart_dir = str(_Path(fp).parent)
+            return parser._parse_chart(chart_dir, fp, extra_values=_extra_values)
+
+        parser.parse = _parse_with_values
+        parser.parse_strict = _parse_with_values
+
+    fmt = report or "html"
+    out_file = output or f"tmac-helm-report.{fmt}"
+    threshold = (fail_on or "high").lower()
+    min_sev = severity or "all"
+
+    try:
+        result = Scanner(parser=parser).run_scan(
+            directory=directory,
+            rules_dir=rules_dir,
+            exclude_patterns=list(exclude),
+            min_severity=min_sev,
+            verbose=verbose,
+        )
+    except ScanError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(3)
+
+    reporter: BaseReporter = get_reporter(fmt)
+    with open(out_file, "w", encoding="utf-8") as fh:
+        fh.write(reporter.generate(result))
+
+    if not quiet:
+        click.echo(
+            f"Helm scan complete: {result.statistics.total_findings} findings "
+            f"across {result.files_scanned} chart(s). Report saved to {out_file}"
+        )
+
+    _exit_with_code(result.findings, threshold)
+
+
 @cli.command(name="cfn-plan")
 @click.option("--template", "-t", required=True, type=click.Path(exists=True), help="Path to the CloudFormation template file (YAML or JSON).")
 @click.option("--change-set", "-c", "change_set_file", required=True, type=click.Path(exists=True), help="Path to the change set JSON (from: aws cloudformation describe-change-set --output json > file.json).")
@@ -497,8 +589,7 @@ def cfn_plan(
 
 @cli.command()
 @click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="IaC directory to analyze.")
-@click.option("--iac-format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose"]), default="terraform", help="IaC format to diagram (default: terraform).")
-@click.option("--format", "-f", "diagram_format", type=click.Choice(["mermaid", "dot", "drawio", "png", "svg", "pdf"]), default="mermaid", help="Diagram output format.")
+@click.option("--iac-format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose"]), default="terraform", help="IaC format to diagram (default: terraform).")@click.option("--format", "-f", "diagram_format", type=click.Choice(["mermaid", "dot", "drawio", "png", "svg", "pdf"]), default="mermaid", help="Diagram output format.")
 @click.option("--output", "-o", type=click.Path(), help="Output file path.")
 @click.option("--metadata", "metadata_flag", is_flag=True, help="Also generate a document with the configuration of each resource.")
 @click.option("--metadata-format", type=click.Choice(["md", "json"]), default="md", help="Metadata document format.")
@@ -714,7 +805,7 @@ if __name__ == "__main__":
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# AWS Runtime Scan commands (v2.2.0)
+# AWS Runtime Scan commands (v2.3.0)
 # ─────────────────────────────────────────────────────────────────────────────
 
 @cli.command(name="aws-scan")
