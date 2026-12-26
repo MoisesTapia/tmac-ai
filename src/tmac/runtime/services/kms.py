@@ -34,8 +34,8 @@ def fetch_keys(kms_client: Any) -> List[ResourceModel]:
                 try:
                     rot_resp = kms_client.get_key_rotation_status(KeyId=key_id)
                     rotation_enabled = rot_resp.get("KeyRotationEnabled", False)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("Skipped: %s", _e)
 
                 # Key policy (check for public access)
                 policy_allows_all = False
@@ -43,8 +43,8 @@ def fetch_keys(kms_client: Any) -> List[ResourceModel]:
                     policy_resp = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
                     policy_str = policy_resp.get("Policy", "{}")
                     policy_allows_all = '"Principal": "*"' in policy_str or '"AWS": "*"' in policy_str
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("Skipped: %s", _e)
 
                 alias = meta.get("KeyId", key_id)
                 try:
@@ -53,8 +53,8 @@ def fetch_keys(kms_client: Any) -> List[ResourceModel]:
                         if not a["AliasName"].startswith("alias/aws/"):
                             alias = a["AliasName"].replace("alias/", "")
                             break
-                except Exception:
-                    pass
+                except Exception as _e:
+                    logger.debug("Skipped: %s", _e)
 
                 resources.append(ResourceModel(
                     resource_type="aws_kms_key",

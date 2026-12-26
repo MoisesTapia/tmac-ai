@@ -12,7 +12,7 @@ from tmac.engine.severity import filter_by_min_severity
 from tmac.graph.builder import GraphBuilder, _extractor_for_format
 from tmac.models.finding import ScanIssue, ScanMetadata, ScanResult, ScanStatistics
 from tmac.parsers.base import BaseParser, ParseError
-from tmac.parsers.terraform import TerraformParser
+from tmac.parsers.terraform import TerraformParser, merge_ignores
 
 logger = logging.getLogger(__name__)
 
@@ -116,10 +116,9 @@ class Scanner:
                 issues.append(ScanIssue(kind="parse", file_path=str(file), message=str(e)))
                 continue
             all_resources.extend(resources)
-            # Merge per-file ignore maps
+            # Merge per-file ignore maps (merge_ignores imported at module level)
             for res_name, rules_list in self.parser.get_ignore_map(str(file)).items():
                 existing = combined_ignore_map.get(res_name, [])
-                from tmac.parsers.terraform import merge_ignores
                 combined_ignore_map[res_name] = merge_ignores(existing, rules_list)
 
         # Load rules

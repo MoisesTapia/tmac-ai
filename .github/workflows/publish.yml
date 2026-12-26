@@ -44,13 +44,13 @@ jobs:
 
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
         with:
           name: dist
           path: dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@76f52abb44abc48a0ee2b166d7b7f6a4a2afbc1b # release/v1
         # Uses OIDC (Trusted Publisher) — no PYPI_TOKEN needed
         # Configure the Trusted Publisher at:
         # https://pypi.org/manage/project/tmac-stride/settings/publishing/

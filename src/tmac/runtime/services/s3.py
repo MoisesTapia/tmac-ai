@@ -32,8 +32,8 @@ def fetch_buckets(s3_client: Any) -> List[ResourceModel]:
                 if "AllUsers" in uri and permission in ("READ", "WRITE", "FULL_CONTROL"):
                     acl = "public-read" if permission == "READ" else "public-read-write"
                     break
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("Skipped: %s", _e)
 
         # --- Encryption ---
         encryption: dict = {}
@@ -50,24 +50,24 @@ def fetch_buckets(s3_client: Any) -> List[ResourceModel]:
                         }
                     }]
                 }
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("Skipped: %s", _e)
 
         # --- Logging ---
         logging_enabled = False
         try:
             log_resp = s3_client.get_bucket_logging(Bucket=name)
             logging_enabled = "LoggingEnabled" in log_resp
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("Skipped: %s", _e)
 
         # --- Versioning ---
         versioning = "Disabled"
         try:
             ver_resp = s3_client.get_bucket_versioning(Bucket=name)
             versioning = ver_resp.get("Status", "Disabled")
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("Skipped: %s", _e)
 
         # --- Public Access Block ---
         public_access_block: dict = {}
@@ -80,8 +80,8 @@ def fetch_buckets(s3_client: Any) -> List[ResourceModel]:
                 "ignore_public_acls": cfg.get("IgnorePublicAcls", False),
                 "restrict_public_buckets": cfg.get("RestrictPublicBuckets", False),
             }
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("Skipped: %s", _e)
 
         # Main bucket resource
         resources.append(ResourceModel(

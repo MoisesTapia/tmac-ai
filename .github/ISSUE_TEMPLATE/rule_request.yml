@@ -1,0 +1,87 @@
+name: 📋 Rule Request
+description: Suggest a new STRIDE threat rule or report a false positive/negative
+title: "[rule]: "
+labels: ["rule", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to request a new STRIDE rule, report a false positive,
+        or report a false negative (missed threat).
+
+  - type: dropdown
+    id: type
+    attributes:
+      label: Request type
+      options:
+        - New rule (missed threat / false negative)
+        - False positive (rule fires incorrectly)
+        - Rule improvement (better description / mitigation)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: format
+    attributes:
+      label: IaC format
+      options:
+        - Terraform / OpenTofu
+        - CloudFormation
+        - Kubernetes
+        - Azure Bicep / ARM
+        - Docker Compose
+        - Helm Charts
+        - Cross-resource (multi-hop graph)
+    validations:
+      required: true
+
+  - type: input
+    id: resource_type
+    attributes:
+      label: Resource type
+      description: The Terraform/K8s/CFN resource type the rule should apply to
+      placeholder: "aws_lambda_function / k8s_deployment / AWS::S3::Bucket"
+
+  - type: dropdown
+    id: stride
+    attributes:
+      label: STRIDE category
+      options:
+        - Spoofing
+        - Tampering
+        - Repudiation
+        - Information Disclosure
+        - Denial of Service
+        - Elevation of Privilege
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Threat description
+      description: What security threat does this rule detect? What can an attacker do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: Example IaC that should trigger the rule
+      render: hcl
+      placeholder: |
+        resource "aws_lambda_function" "example" {
+          # insecure configuration...
+        }
+
+  - type: textarea
+    id: mitigation
+    attributes:
+      label: Recommended mitigation
+      description: How should a developer fix this finding?
+
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Links to AWS/K8s/Azure docs, OWASP, CIS Benchmark, CVE, etc.

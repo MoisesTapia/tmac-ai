@@ -39,12 +39,16 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pass ref values via env vars — never interpolate directly into shell
+          # (prevents expression injection via crafted branch names)
+          TMAC_BASE_REF: ${{ github.base_ref }}
+          TMAC_HEAD_REF: ${{ github.head_ref }}
         run: |
           tmac ci \
             --format all \
             --dir . \
-            --base-ref ${{ github.base_ref }} \
-            --head-ref ${{ github.head_ref }} \
+            --base-ref "$TMAC_BASE_REF" \
+            --head-ref "$TMAC_HEAD_REF" \
             --comment \
             --fail-on high \
             --report json \

@@ -589,7 +589,8 @@ def cfn_plan(
 
 @cli.command()
 @click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="IaC directory to analyze.")
-@click.option("--iac-format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose"]), default="terraform", help="IaC format to diagram (default: terraform).")@click.option("--format", "-f", "diagram_format", type=click.Choice(["mermaid", "dot", "drawio", "png", "svg", "pdf"]), default="mermaid", help="Diagram output format.")
+@click.option("--iac-format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose"]), default="terraform", help="IaC format to diagram (default: terraform).")
+@click.option("--format", "-f", "diagram_format", type=click.Choice(["mermaid", "dot", "drawio", "png", "svg", "pdf"]), default="mermaid", help="Diagram output format.")
 @click.option("--output", "-o", type=click.Path(), help="Output file path.")
 @click.option("--metadata", "metadata_flag", is_flag=True, help="Also generate a document with the configuration of each resource.")
 @click.option("--metadata-format", type=click.Choice(["md", "json"]), default="md", help="Metadata document format.")
@@ -782,22 +783,21 @@ def _build_diagram(directory: str, parser, iac_format: str, exclude_patterns: li
 
 
 def _exit_with_code(findings: list, threshold: str) -> None:
-    """Determine and apply exit code based on findings and threshold."""
+    """Determine and apply exit code based on findings and threshold.
+
+    Exit codes:
+      0 = no findings at or above threshold
+      1 = findings at or above threshold (severity-independent)
+      2 = reserved (matches CIRunner._compute_exit_code for high-only)
+      3 = execution error (set directly at call sites)
+    """
     threshold_val = SEVERITY_LEVELS.get(threshold, SEVERITY_LEVELS["critical"])
     max_sev = max((SEVERITY_LEVELS.get(f.severity.lower(), -1) for f in findings), default=-1)
 
     if max_sev < threshold_val:
         sys.exit(0)
-
-    has_critical = any(f.severity.lower() == "critical" for f in findings)
-    has_high = any(f.severity.lower() == "high" for f in findings)
-
-    if has_critical:
-        sys.exit(1)
-    elif has_high:
-        sys.exit(2)
-    else:
-        sys.exit(1)
+    # Any finding at or above threshold → exit 1
+    sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,41 @@
+name: 🚀 Feature Request
+description: Suggest a new feature or improvement
+title: "[feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What problem does this feature solve? Why is it valuable?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the feature you'd like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds you've tried?
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Which component?
+      options:
+        - CLI (new command or flag)
+        - Rule engine / evaluator
+        - AWS Runtime Scan
+        - MCP server
+        - VS Code extension
+        - GitHub Action
+        - Helm / new IaC format
+        - Reporting (HTML/MD/SARIF)
+        - Other

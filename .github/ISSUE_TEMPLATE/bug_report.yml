@@ -1,0 +1,73 @@
+name: 🐛 Bug Report
+description: Report a bug in TMAC CLI, extension, or rules
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please fill in as much detail as possible.
+        
+        **Security issues:** Do NOT use this form. See [SECURITY.md](../SECURITY.md) for private reporting.
+
+  - type: input
+    id: version
+    attributes:
+      label: TMAC version
+      description: Output of `tmac --version`
+      placeholder: "TMAC, version 2.3.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI (tmac scan / cfn / k8s / bicep / compose / helm)
+        - AWS Runtime (tmac aws-scan / aws-drift / aws-org)
+        - CI agent (tmac ci)
+        - MCP server
+        - VS Code extension
+        - Rule engine / false positive/negative
+        - GitHub Action
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug description
+      description: Clear description of what happened vs. what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. Run `tmac scan --dir ./infra`
+        2. See error: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / error output
+      description: Paste any error output here. Run with `--verbose` for more detail.
+      render: shell
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Python version, OS, relevant config
+      placeholder: |
+        - OS: macOS 14.0 / Ubuntu 22.04 / Windows 11
+        - Python: 3.11.5
+        - Shell: zsh / bash / PowerShell

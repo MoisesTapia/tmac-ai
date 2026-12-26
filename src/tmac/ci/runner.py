@@ -266,13 +266,14 @@ def _build_gitlab_context(
 # ---------------------------------------------------------------------------
 
 
-def _parser_for_format(iac_format: str):
+def _parser_for_format(iac_format: str) -> "BaseParser":
     """Return the appropriate BaseParser instance for the given IaC format name."""
     from tmac.parsers.terraform import TerraformParser
     from tmac.parsers.cloudformation import CloudFormationParser
     from tmac.parsers.kubernetes import KubernetesParser
     from tmac.parsers.bicep import BicepParser
     from tmac.parsers.compose import DockerComposeParser
+    from tmac.parsers.base import BaseParser
 
     _map = {
         "terraform": TerraformParser,

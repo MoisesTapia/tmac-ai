@@ -112,24 +112,24 @@ def fetch_users(iam_client: Any) -> List[ResourceModel]:
                 has_console = True
             except iam_client.exceptions.NoSuchEntityException:
                 pass
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("Skipped: %s", _e)
 
             # MFA devices
             mfa_devices: list = []
             try:
                 mfa_resp = iam_client.list_mfa_devices(UserName=uname)
                 mfa_devices = mfa_resp.get("MFADevices", [])
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("Skipped: %s", _e)
 
             # Access keys
             access_keys: list = []
             try:
                 ak_resp = iam_client.list_access_keys(UserName=uname)
                 access_keys = ak_resp.get("AccessKeyMetadata", [])
-            except Exception:
-                pass
+            except Exception as _e:
+                logger.debug("Skipped: %s", _e)
 
             resources.append(ResourceModel(
                 resource_type="aws_iam_user",
