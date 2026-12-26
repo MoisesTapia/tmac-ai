@@ -156,7 +156,7 @@ export class SidebarProviderImpl implements SidebarProvider {
       case 'unavailable': {
         const unavailableNode: StatusNode = {
           kind: 'status',
-          message: '$(circle-slash) TMAC not found. Run: pip install tmac',
+          message: '$(circle-slash) TMAC not found. Run: pip install tmac-stride',
         };
         return [unavailableNode];
       }

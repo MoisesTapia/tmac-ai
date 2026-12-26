@@ -119,13 +119,13 @@ export class CommandRegistryImpl implements CommandRegistry {
     // Requirement 8.5: unavailable guard
     if (state === 'unavailable') {
       const action = await vscode.window.showWarningMessage(
-        'TMAC CLI is not installed. Install it with: pip install tmac',
+        'TMAC CLI is not installed. Install it with: pip install tmac-stride',
         'Open Installation Docs',
       );
       if (action === 'Open Installation Docs') {
         await vscode.commands.executeCommand(
           'vscode.open',
-          vscode.Uri.parse('https://pypi.org/project/tmac/'),
+          vscode.Uri.parse('https://pypi.org/project/tmac-stride/'),
         );
       }
       return;

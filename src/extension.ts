@@ -133,13 +133,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Requirement 1.2: tmac not on PATH
       outputChannel.appendLine('[TMAC] tmac CLI not found on PATH.');
       const action = await vscode.window.showWarningMessage(
-        'TMAC: CLI not found. Install it with: pip install tmac',
+        'TMAC: CLI not found. Install it with: pip install tmac-stride',
         'View Installation Docs',
       );
       if (action === 'View Installation Docs') {
         await vscode.commands.executeCommand(
           'vscode.open',
-          vscode.Uri.parse('https://pypi.org/project/tmac/'),
+          vscode.Uri.parse('https://pypi.org/project/tmac-stride/'),
         );
       }
     }

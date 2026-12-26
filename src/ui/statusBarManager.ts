@@ -25,7 +25,7 @@ export interface StatusBarManager {
 // ---------------------------------------------------------------------------
 
 const INSTALL_INSTRUCTIONS =
-  'TMAC CLI not found. Install it with: pip install tmac';
+  'TMAC CLI not found. Install it with: pip install tmac-stride';
 
 // ---------------------------------------------------------------------------
 // Implementation
