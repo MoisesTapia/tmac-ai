@@ -55,7 +55,7 @@ jobs:
 | `comment` | `true` | Publish a PR comment with the findings summary. |
 | `report-format` | `md` | Report format: `md`, `html`, `json` (SARIF). |
 | `output` | workspace default | Report output path. |
-| `version` | (latest) | Pin `tmac-stride` version: `2.2.0`. |
+| `version` | (latest) | Pin `tmac-stride` version: `2.3.0`. |
 | `python-version` | `3.11` | Python version for installing tmac-stride. |
 
 The report is always uploaded as a workflow artifact regardless of the exit code.

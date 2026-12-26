@@ -2,7 +2,7 @@ version: "1.0"
 metadata:
   cloud: aws
   framework: STRIDE
-  description: "Cross-resource (dependency graph) STRIDE rules for AWS Terraform — v2.2.0"
+  description: "Cross-resource (dependency graph) STRIDE rules for AWS Terraform — v2.3.0"
 
 # These rules are evaluated by following HCL reference edges in the dependency
 # graph. The primary resource satisfies `check`; then TMAC walks the edge created

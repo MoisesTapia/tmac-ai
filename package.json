@@ -1,8 +1,8 @@
 {
   "name": "tmac-vscode-plugin",
   "displayName": "TMAC — Threat Modeling as Code",
-  "description": "Inline STRIDE security threat analysis for Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose using the TMAC CLI.",
-  "version": "0.2.0",
+  "description": "STRIDE security analysis for Terraform, CloudFormation, Kubernetes, Bicep, Compose and Helm using the TMAC CLI.",
+  "version": "0.3.0",
   "publisher": "moisetapia",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -22,6 +22,7 @@
     "bicep",
     "docker",
     "compose",
+    "helm",
     "security",
     "threat-modeling",
     "sarif",
@@ -54,7 +55,8 @@
     "workspaceContains:**/docker-compose.yml",
     "workspaceContains:**/docker-compose.yaml",
     "workspaceContains:**/compose.yml",
-    "workspaceContains:**/compose.yaml"
+    "workspaceContains:**/compose.yaml",
+    "workspaceContains:**/Chart.yaml"
   ],
   "main": "./out/extension.js",
   "contributes": {

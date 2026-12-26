@@ -1,5 +1,5 @@
 name: 'TMAC – Threat Modeling as Code'
-description: 'STRIDE analysis for Terraform, CloudFormation, Kubernetes, Bicep & Compose. Posts PR comments and uploads SARIF reports.'
+description: 'STRIDE analysis for Terraform, CloudFormation, Kubernetes, Bicep, Compose & Helm. Posts PR comments, uploads SARIF.'
 author: 'MoisesTapia'
 
 branding:

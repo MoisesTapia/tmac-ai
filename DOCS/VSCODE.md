@@ -28,7 +28,7 @@ The TMAC VSCode Plugin brings threat analysis directly into your editor. It shel
 
 ```bash
 pip install tmac-stride
-tmac --version   # should print: TMAC, version 2.2.0
+tmac --version   # should print: TMAC, version 2.3.0
 ```
 
 The extension does **not** bundle the Python engine. You must have `tmac` accessible on your system `PATH` (or configure `tmac.executablePath`).
@@ -259,3 +259,31 @@ Check `tmac.scanOnSave` — if set to `false`, scans only run manually via `tmac
 ### Custom tmac binary path not recognized
 
 Ensure the path in `tmac.executablePath` is absolute and points to the executable directly (not a wrapper script), e.g. `/Users/you/.venv/bin/tmac`, not `~/.venv/bin/tmac`.
+
+---
+
+## Planned Features (v0.3.0+)
+
+### Helm Chart Support (v0.3.0)
+
+The extension will automatically detect `Chart.yaml` in the workspace and
+trigger `tmac helm` to scan Helm chart templates. Findings from rendered
+Kubernetes YAML will appear as inline diagnostics, just like `.tf` and `.yaml` files.
+
+### AWS Live Scan (v0.4.0)
+
+The extension will gain a manual command **TMAC: Scan AWS Account** in the
+command palette that calls `tmac aws-scan` against a live AWS account. Results
+appear in the TMAC Threats sidebar panel alongside IaC findings.
+
+Planned VS Code settings:
+
+| Setting | Description | Default |
+| :--- | :--- | :--- |
+| `tmac.awsProfile` | AWS profile to use for `aws-scan` / `aws-drift`. | `""` (env / instance profile) |
+| `tmac.awsRegion` | AWS region for live scanning. | `us-east-1` |
+| `tmac.awsScanOnStartup` | Run `aws-scan` automatically when the workspace opens. | `false` |
+
+**Note:** `aws-scan`, `aws-drift`, and `aws-org` are currently CLI-only and
+available via the [MCP server](MCP.md) for AI-assisted threat modeling.
+They do not trigger on file save (there are no files to watch for live AWS infrastructure).

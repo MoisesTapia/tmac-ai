@@ -52,6 +52,9 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 | `tmac k8s` | Kubernetes | `*.yaml`, `*.yml` | 85 |
 | `tmac bicep` | Azure Bicep / ARM | `*.bicep`, `*.json` | 88 |
 | `tmac compose` | Docker Compose | `docker-compose.yml`, `compose.yml` | 60 |
+| `tmac helm` | **Helm Charts** | `Chart.yaml` (renders templates) | 85 (K8s rules) |
+| `tmac aws-scan` | **Live AWS** | boto3 (no IaC files needed) | 1,440+ |
+| `tmac aws-drift` | **IaC ↔ AWS** | Detects drift, ghosts, orphans | — |
 | `tmac ci --format all` | **All formats** | Auto-detected from PR diff | **1,440+** |
 
 

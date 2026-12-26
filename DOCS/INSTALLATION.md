@@ -106,6 +106,6 @@ choco install graphviz
 ## Verify the installation
 
 ```bash
-tmac --version   # should print: TMAC, version 2.2.0
+tmac --version   # should print: TMAC, version 2.3.0
 tmac --help      # lists subcommands: scan, cfn, k8s, bicep, compose, plan, ci, diagram
 ```

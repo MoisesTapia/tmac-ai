@@ -7,6 +7,61 @@ The roadmap is structured into six phases: Foundation → CI/CD Native → Platf
 
 ---
 
+## Current Release Status (v2.3.0 "Mitla")
+
+| Feature | Status | Version |
+|---|---|---|
+| Terraform / OpenTofu scan | ✅ Released | v1.0.0 |
+| Risk delta (tfplan) | ✅ Released | v1.1.0 |
+| CloudFormation scan | ✅ Released | v1.2.0 |
+| Kubernetes scan | ✅ Released | v1.3.0 |
+| Azure Bicep/ARM scan | ✅ Released | v1.4.0 |
+| Docker Compose scan | ✅ Released | v1.5.0 |
+| GitHub/GitLab CI agent (PR comments) | ✅ Released | v1.6.0 |
+| AI auto-remediation (OpenAI/Anthropic/Ollama) | ✅ Released | v1.9.0 |
+| MCP Server (Claude/Kiro/Cursor) | ✅ Released | v2.0.0 |
+| Dependency graph + cross-resource rules (23 rules, 2-hop) | ✅ Released | v2.1.0 |
+| AWS Runtime Scan (`tmac aws-scan`, `aws-drift`, `aws-org`) | ✅ Released | v2.2.0 |
+| Helm chart scanning (`tmac helm`) | ✅ Released | v2.3.0 |
+| Multi-hop graph A→B→C (5 rules, 3-hop) | ✅ Released | v2.3.0 |
+| MCP runtime tools (`tmac_runtime_scan`, `tmac_drift_check`) | ✅ Released | v2.3.0 |
+| VS Code Extension (Marketplace, all 5 IaC formats + Helm) | ✅ Released | v0.3.0 |
+| GitHub Marketplace Action | ✅ Released | v2.3.0 |
+| **GCP rules** (Google Cloud) | 🔜 Planned | v2.4.0 |
+| **VS Code AWS Runtime Scan** | 🔜 Planned | v0.4.0 |
+| **Dashboard (FastAPI + HTMX multi-repo)** | 🔜 Planned | v2.5.0 |
+| **Azure Runtime Scan** | 🔜 Planned | v2.4.0 |
+| **STRIDE over DFD flows** | 🔜 Planned | v3.0.0 |
+
+---
+
+## VS Code Extension Planned Features
+
+### v0.4.0 — AWS Live Scan in VS Code
+
+The extension will gain a manual command **TMAC: Scan AWS Account** in the
+VS Code command palette. When triggered:
+
+1. Calls `tmac aws-scan` with the configured AWS profile and region
+2. Displays findings in the TMAC Threats sidebar panel alongside IaC findings
+3. Shows a summary notification with Critical/High counts
+
+New settings to be added in v0.4.0:
+
+```json
+{
+  "tmac.awsProfile": "",
+  "tmac.awsRegion": "us-east-1",
+  "tmac.awsScanOnStartup": false
+}
+```
+
+**Note:** `aws-scan`, `aws-drift`, and `aws-org` are currently CLI-only (and
+available via the MCP server for AI agents). They do not trigger on file save
+since there are no IaC files to watch for live AWS infrastructure.
+
+---
+
 ## Comparison with the competition
 
 | Capability | ThreatMitigator | TMAC v1.x | TMAC v2.x | TMAC v3.x |
@@ -18,7 +73,9 @@ The roadmap is structured into six phases: Foundation → CI/CD Native → Platf
 | **Agent in PR — comments threats** | ❌ | ✅ (v1.6) | ✅ | ✅ |
 | **Multi-repo web dashboard** | ❌ | ✅ (v1.8) | ✅ | ✅ |
 | **MCP Server — conversational agent** | ❌ | ❌ | ✅ (v2.0) | ✅ |
-| **IaC dependency graph** | ❌ | ❌ | ✅ (v2.2) | ✅ |
+| **IaC dependency graph** | ❌ | ❌ | ✅ (v2.1) | ✅ |
+| **Live AWS Runtime Scan** | ❌ | ❌ | ✅ (v2.2) | ✅ |
+| **Helm chart scanning** | ❌ | ❌ | ✅ (v2.3) | ✅ |
 | **STRIDE over DFD flows** | ❌ | ❌ | ❌ | ✅ (v3.0) |
 | **Complete automated TM** | ❌ | ❌ | ❌ | ✅ (v3.5) |
 
