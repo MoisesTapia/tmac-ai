@@ -1,0 +1,182 @@
+"""RuntimeFetcher — orchestrates boto3 calls and returns List[ResourceModel].
+
+The fetched resources use the same ResourceModel schema as the Terraform
+parser, so the existing STRIDE rule engine works without modifications.
+
+Install the AWS extra before using:
+    pip install tmac-stride[aws]
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Dict, List, Optional
+
+from tmac.models.resource import ResourceModel
+
+logger = logging.getLogger(__name__)
+
+# Services available for scanning
+AVAILABLE_SERVICES = ["ec2", "s3", "rds", "iam", "lambda", "kms", "cloudtrail"]
+
+
+def _require_boto3() -> Any:
+    """Import boto3 or raise a clear error if not installed."""
+    try:
+        import boto3  # type: ignore
+        return boto3
+    except ImportError as e:
+        raise ImportError(
+            "boto3 is required for AWS Runtime Scan. "
+            "Install it with: pip install 'tmac-stride[aws]'"
+        ) from e
+
+
+class RuntimeFetcher:
+    """Fetches live AWS infrastructure and converts it to ResourceModel objects.
+
+    Args:
+        profile:    AWS profile name (from ~/.aws/credentials).
+        region:     AWS region to scan.
+        role_arn:   IAM role ARN to assume (cross-account / least-privilege).
+        external_id: External ID for role assumption.
+        services:   List of AWS services to scan. Defaults to all available.
+    """
+
+    def __init__(
+        self,
+        profile: Optional[str] = None,
+        region: str = "us-east-1",
+        role_arn: Optional[str] = None,
+        external_id: Optional[str] = None,
+        services: Optional[List[str]] = None,
+    ) -> None:
+        self._boto3 = _require_boto3()
+        self.profile = profile
+        self.region = region
+        self.role_arn = role_arn
+        self.external_id = external_id
+        self.services = services or AVAILABLE_SERVICES
+        self._session: Any = None
+
+    def _get_session(self) -> Any:
+        """Create or reuse a boto3 Session, with optional role assumption."""
+        if self._session is not None:
+            return self._session
+
+        boto3 = self._boto3
+        session = boto3.Session(
+            profile_name=self.profile,
+            region_name=self.region,
+        )
+
+        if self.role_arn:
+            sts = session.client("sts")
+            assume_kwargs: dict = {
+                "RoleArn": self.role_arn,
+                "RoleSessionName": "tmac-runtime-scan",
+            }
+            if self.external_id:
+                assume_kwargs["ExternalId"] = self.external_id
+            creds = sts.assume_role(**assume_kwargs)["Credentials"]
+            session = boto3.Session(
+                aws_access_key_id=creds["AccessKeyId"],
+                aws_secret_access_key=creds["SecretAccessKey"],
+                aws_session_token=creds["SessionToken"],
+                region_name=self.region,
+            )
+
+        self._session = session
+        return session
+
+    def _client(self, service: str) -> Any:
+        """Create a boto3 client for the given service."""
+        return self._get_session().client(service, region_name=self.region)
+
+    def fetch(self) -> List[ResourceModel]:
+        """Fetch all configured AWS services and return a flat list of ResourceModel.
+
+        Returns:
+            List of ResourceModel objects ready for the STRIDE rule engine.
+        """
+        all_resources: List[ResourceModel] = []
+        fetched_counts: Dict[str, int] = {}
+
+        service_map = {
+            "ec2": self._fetch_ec2,
+            "s3": self._fetch_s3,
+            "rds": self._fetch_rds,
+            "iam": self._fetch_iam,
+            "lambda": self._fetch_lambda,
+            "kms": self._fetch_kms,
+            "cloudtrail": self._fetch_cloudtrail,
+        }
+
+        for svc in self.services:
+            if svc not in service_map:
+                logger.warning("Unknown service '%s' — skipping", svc)
+                continue
+            try:
+                start = time.time()
+                resources = service_map[svc]()
+                elapsed = time.time() - start
+                fetched_counts[svc] = len(resources)
+                all_resources.extend(resources)
+                logger.info("%-12s %3d resources (%.2fs)", svc, len(resources), elapsed)
+            except Exception as e:
+                logger.warning("Failed to fetch service '%s': %s", svc, e)
+                fetched_counts[svc] = 0
+
+        total = sum(fetched_counts.values())
+        logger.info(
+            "Runtime fetch complete: %d resources from %s (region: %s)",
+            total, self.region, ", ".join(f"{s}={c}" for s, c in fetched_counts.items()),
+        )
+        return all_resources
+
+    # ── Per-service fetchers ───────────────────────────────────────────────
+
+    def _fetch_ec2(self) -> List[ResourceModel]:
+        from tmac.runtime.services.ec2 import (
+            fetch_instances,
+            fetch_security_groups,
+            fetch_subnets,
+        )
+        client = self._client("ec2")
+        resources: List[ResourceModel] = []
+        resources.extend(fetch_security_groups(client))
+        resources.extend(fetch_instances(client))
+        resources.extend(fetch_subnets(client))
+        return resources
+
+    def _fetch_s3(self) -> List[ResourceModel]:
+        from tmac.runtime.services.s3 import fetch_buckets
+        # S3 is global — always use us-east-1 for the client
+        client = self._get_session().client("s3", region_name="us-east-1")
+        return fetch_buckets(client)
+
+    def _fetch_rds(self) -> List[ResourceModel]:
+        from tmac.runtime.services.rds import fetch_db_instances
+        return fetch_db_instances(self._client("rds"))
+
+    def _fetch_iam(self) -> List[ResourceModel]:
+        from tmac.runtime.services.iam import fetch_roles, fetch_users
+        # IAM is global
+        client = self._get_session().client("iam", region_name="us-east-1")
+        resources: List[ResourceModel] = []
+        resources.extend(fetch_roles(client))
+        resources.extend(fetch_users(client))
+        return resources
+
+    def _fetch_lambda(self) -> List[ResourceModel]:
+        from tmac.runtime.services.lambda_svc import fetch_functions
+        return fetch_functions(self._client("lambda"))
+
+    def _fetch_kms(self) -> List[ResourceModel]:
+        from tmac.runtime.services.kms import fetch_keys
+        return fetch_keys(self._client("kms"))
+
+    def _fetch_cloudtrail(self) -> List[ResourceModel]:
+        from tmac.runtime.services.cloudtrail import fetch_trails
+        return fetch_trails(self._client("cloudtrail"))

@@ -1,4 +1,4 @@
-# Architecture — TMAC v2.1.0 "Mitla"
+# Architecture — TMAC v2.2.0 "Mitla"
 
 ## Project layout
 
@@ -9,7 +9,7 @@ src/tmac/
 ├── scanner.py          # Scan pipeline orchestrator — format-agnostic since v1.5.0
 │                       # Scanner(parser=...) accepts any BaseParser
 │                       # discover_files() shared with DiagramService
-├── cfn_plan.py         # CFNPlanScanner — CloudFormation change set risk delta (v2.1.0)
+├── cfn_plan.py         # CFNPlanScanner — CloudFormation change set risk delta (v2.2.0)
 ├── config.py           # .tmac.yaml loading and validation
 │
 ├── models/             # Pydantic models
@@ -47,7 +47,7 @@ src/tmac/
 │   ├── builder.py      # GraphBuilder + EdgeExtractor protocol + 5 format implementations
 │   │                   # TerraformEdgeExtractor, CloudFormationEdgeExtractor,
 │   │                   # KubernetesEdgeExtractor, BicepEdgeExtractor, ComposeEdgeExtractor
-│   ├── service.py      # DiagramService(parser, iac_format) — format-agnostic since v2.1.0
+│   ├── service.py      # DiagramService(parser, iac_format) — format-agnostic since v2.2.0
 │   ├── diagrams.py     # MermaidRenderer, DotRenderer, DrawioRenderer + render_image()
 │   ├── filters.py      # filter_graph(), DEFAULT_NOISE_TYPES
 │   ├── grouping.py     # group_by_name() heuristic
@@ -71,7 +71,7 @@ src/tmac/
 │   ├── publisher.py    # GitHubCommentPublisher, GitLabCommentPublisher
 │   └── runner.py       # CIRunner(iac_format) — multi-format orchestration
 │
-└── mcp/                # MCP Server (v2.1.0)
+└── mcp/                # MCP Server (v2.2.0)
     ├── __init__.py
     ├── __main__.py     # python -m tmac.mcp entry point
     └── server.py       # 7 MCP tools: tmac_scan, tmac_summary, tmac_get_findings,
@@ -162,7 +162,7 @@ CIRunner._run_all_formats():
 
 ---
 
-## EdgeExtractor protocol (v2.1.0)
+## EdgeExtractor protocol (v2.2.0)
 
 The `tmac diagram` command now supports all 5 formats. Format-specific edge detection:
 
@@ -182,7 +182,7 @@ default is `TerraformEdgeExtractor` for backward compatibility.
 
 ---
 
-## CloudFormation Change Set Risk Delta (v2.1.0)
+## CloudFormation Change Set Risk Delta (v2.2.0)
 
 `tmac cfn-plan` is the CloudFormation equivalent of `tmac plan`:
 
@@ -198,7 +198,7 @@ CFNPlanScanner.run(change_set_file, template_file):
 
 ---
 
-## MCP Server (v2.1.0)
+## MCP Server (v2.2.0)
 
 Exposes the TMAC engine as 7 Model Context Protocol tools via FastMCP:
 

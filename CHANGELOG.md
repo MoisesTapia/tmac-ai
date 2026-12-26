@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.0] — "Mitla" — 2026-12-23
+
+### Added — AWS Runtime Scan (v1.7.0 / v2.2.0)
+
+Three new CLI commands that connect to live AWS infrastructure via boto3,
+apply the full 1,435+ STRIDE rule engine, and produce the same HTML/MD/SARIF
+reports as the IaC scanners. This is the first STRIDE threat-modeling tool
+to analyze real (live) cloud infrastructure, not just code.
+
+#### `tmac aws-scan` — Live infrastructure scan
+
+```bash
+pip install tmac-stride[aws]
+tmac aws-scan --profile prod --region us-east-1
+tmac aws-scan --role-arn arn:aws:iam::123:role/TmacScanner --services ec2,rds
+```
+
+Scans 7 AWS services: EC2 (instances + security groups + subnets), S3 (buckets,
+ACL, encryption, public access block), RDS, IAM (roles + policies + users),
+Lambda, KMS (customer-managed keys), CloudTrail.
+
+Detects resources created outside Terraform (via console, CLI, other tools)
+that the IaC scanner can never see.
+
+#### `tmac aws-drift` — Drift detection
+
+```bash
+tmac aws-drift --dir ./infra --profile prod
+```
+
+Compares IaC-declared Terraform resources against the live AWS state and reports:
+- **DRIFT** — attribute changed in AWS but not in code (e.g. port 22 opened manually)
+- **GHOST** — resource exists in AWS but not in any `.tf` file
+- **ORPHAN** — resource in IaC but not found in AWS
+
+#### `tmac aws-org` — Multi-account AWS Organization scan
+
+```bash
+tmac aws-org --profile management --role TmacScanner --regions us-east-1,eu-west-1
+```
+
+Discovers accounts via AWS Organizations API, assumes the specified role in each
+account, and produces a consolidated report across the entire organization.
+
+#### `src/tmac/runtime/` — New package
+
+- `fetcher.py` — `RuntimeFetcher` orchestrator with per-service boto3 clients
+- `drift.py` — `DriftDetector` with IaC parsing + AWS comparison + SECURITY_ATTRIBUTES map
+- `models.py` — `RuntimeScanResult`, `DriftReport`, `DriftFinding`, `DriftKind`, `AttributeDiff`
+- `services/ec2.py` — EC2 instances, security groups, subnets
+- `services/s3.py` — S3 buckets with ACL, encryption, logging, public access block
+- `services/rds.py` — RDS DB instances
+- `services/iam.py` — IAM roles (inline + managed policies) and users
+- `services/lambda_svc.py` — Lambda functions with VPC config and URL auth
+- `services/kms.py` — Customer-managed KMS keys with rotation status
+- `services/cloudtrail.py` — CloudTrail trails
+
+**Install:** `pip install 'tmac-stride[aws]'` (boto3 is an optional dependency)
+
+### Changed
+
+- `pyproject.toml`: added `boto3 = ">=1.34,<2"` optional dependency + `[aws]` extra
+- All version references bumped from 2.1.x → 2.2.0
+
+---
+
 ## [2.1.0] — "Mitla" — 2026-12-23
 
 ### Added — v2.2.0 Dependency Graph + Cross-Resource Rules

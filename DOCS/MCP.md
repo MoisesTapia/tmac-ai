@@ -1,4 +1,4 @@
-# TMAC MCP Server — v2.1.0 Mitla
+# TMAC MCP Server — v2.2.0 Mitla
 
 The TMAC MCP (Model Context Protocol) server exposes the TMAC threat-modeling engine as
 structured tools that any MCP-compatible agent can invoke conversationally.

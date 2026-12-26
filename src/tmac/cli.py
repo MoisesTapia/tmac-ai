@@ -25,7 +25,7 @@ SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
 @click.group()
-@click.version_option(version="2.1.0", prog_name="TMAC")
+@click.version_option(version="2.2.0", prog_name="TMAC")
 def cli() -> None:
     """TMAC (Threat Modeling as Code) - Static Analysis for IaC."""
     pass
@@ -711,3 +711,436 @@ def _exit_with_code(findings: list, threshold: str) -> None:
 
 if __name__ == "__main__":
     cli()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AWS Runtime Scan commands (v2.2.0)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@cli.command(name="aws-scan")
+@click.option("--profile", "-p", default=None, help="AWS profile name (~/.aws/credentials).")
+@click.option("--region", "-r", default="us-east-1", show_default=True, help="AWS region to scan.")
+@click.option("--role-arn", default=None, help="IAM role ARN to assume (cross-account).")
+@click.option("--external-id", default=None, help="External ID for role assumption.")
+@click.option(
+    "--services", "-s", default=",".join(["ec2", "s3", "rds", "iam", "lambda", "kms", "cloudtrail"]),
+    show_default=True,
+    help="Comma-separated list of AWS services to scan.",
+)
+@click.option("--report", type=click.Choice(["html", "json", "md"]), default="html", show_default=True, help="Output format.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Output file path.")
+@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="high", show_default=True)
+@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]), default="all", show_default=True)
+@click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
+@click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+def aws_scan(
+    profile: str,
+    region: str,
+    role_arn: str,
+    external_id: str,
+    services: str,
+    report: str,
+    output: str,
+    fail_on: str,
+    severity: str,
+    quiet: bool,
+    verbose: bool,
+) -> None:
+    """Scan live AWS infrastructure for STRIDE threats (requires boto3).
+
+    Connects to AWS via boto3 and applies the same 1,435+ STRIDE rules used
+    for Terraform/CloudFormation scanning against your real infrastructure.
+
+    \b
+    Examples:
+        tmac aws-scan --profile prod --region us-east-1
+        tmac aws-scan --profile dev --services ec2,rds --fail-on critical
+        tmac aws-scan --role-arn arn:aws:iam::123:role/TmacScanner
+    """
+    import logging, time
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
+
+    try:
+        from tmac.runtime.fetcher import RuntimeFetcher
+    except ImportError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(3)
+
+    svc_list = [s.strip() for s in services.split(",") if s.strip()]
+    fetcher = RuntimeFetcher(
+        profile=profile,
+        region=region,
+        role_arn=role_arn,
+        external_id=external_id,
+        services=svc_list,
+    )
+
+    if not quiet:
+        click.echo(f"🔍 Scanning AWS account (region: {region}, services: {', '.join(svc_list)})...")
+
+    start = time.time()
+    try:
+        all_resources = fetcher.fetch()
+    except Exception as e:
+        click.echo(f"Error fetching AWS resources: {e}", err=True)
+        sys.exit(3)
+
+    # Run the standard scan pipeline on the fetched resources
+    from tmac.engine.matcher import Matcher, build_edge_index
+    from tmac.engine.rule_loader import RuleLoader
+    from tmac.engine.severity import filter_by_min_severity
+    from tmac.graph.builder import GraphBuilder, _extractor_for_format
+    from tmac.models.finding import ScanMetadata, ScanStatistics
+
+    rules = RuleLoader().load_rules()
+    graph = GraphBuilder().build(
+        all_resources,
+        edge_extractor=_extractor_for_format("terraform", all_resources),
+    )
+    edge_index = build_edge_index(graph.edges)
+    resource_index = {f"{r.resource_type}.{r.name}": r for r in all_resources}
+
+    findings = Matcher().match(
+        all_resources, rules,
+        edge_index=edge_index,
+        resource_index=resource_index,
+    )
+    findings = filter_by_min_severity(findings, severity)
+
+    from tmac.models.finding import ScanResult
+    result = ScanResult(
+        metadata=ScanMetadata(
+            scanned_directory=f"aws://{region}",
+            execution_time_seconds=time.time() - start,
+        ),
+        statistics=ScanStatistics.from_findings(findings, total_resources=len(all_resources)),
+        findings=findings,
+        files_scanned=len(svc_list),
+        rules_loaded=len(rules),
+    )
+
+    ext = {"html": "html", "json": "sarif", "md": "md"}[report]
+    out_file = output or f"tmac-aws-report.{ext}"
+    reporter: BaseReporter = get_reporter(report)
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(reporter.generate(result))
+
+    if not quiet:
+        click.echo(
+            f"AWS scan complete: {len(all_resources)} resources, "
+            f"{result.statistics.total_findings} findings. "
+            f"Report: {out_file}"
+        )
+
+    _exit_with_code(findings, fail_on)
+
+
+@cli.command(name="aws-drift")
+@click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="Terraform workspace directory.")
+@click.option("--profile", "-p", default=None, help="AWS profile name.")
+@click.option("--region", "-r", default="us-east-1", show_default=True, help="AWS region.")
+@click.option("--role-arn", default=None, help="IAM role ARN to assume.")
+@click.option("--external-id", default=None, help="External ID for role assumption.")
+@click.option(
+    "--services", "-s",
+    default=",".join(["ec2", "s3", "rds", "iam", "lambda", "kms", "cloudtrail"]),
+    show_default=True,
+    help="Comma-separated list of AWS services to compare.",
+)
+@click.option("--report", type=click.Choice(["html", "md", "json"]), default="md", show_default=True)
+@click.option("--output", "-o", type=click.Path(), default=None, help="Output file path.")
+@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]), default="high", show_default=True)
+@click.option("--quiet", "-q", is_flag=True)
+@click.option("--verbose", "-v", is_flag=True)
+def aws_drift(
+    directory: str,
+    profile: str,
+    region: str,
+    role_arn: str,
+    external_id: str,
+    services: str,
+    report: str,
+    output: str,
+    severity: str,
+    quiet: bool,
+    verbose: bool,
+) -> None:
+    """Compare IaC declarations against live AWS state (drift detection).
+
+    Finds three types of discrepancies:
+    - DRIFT:  Resource exists in both IaC and AWS but security attributes differ.
+    - GHOST:  Resource exists in AWS but not in your Terraform files.
+    - ORPHAN: Resource declared in IaC but not found in AWS.
+
+    \b
+    Examples:
+        tmac aws-drift --dir ./infra --profile prod
+        tmac aws-drift --dir ./infra --profile prod --report html --output drift.html
+    """
+    import logging
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
+
+    try:
+        from tmac.runtime.fetcher import RuntimeFetcher
+        from tmac.runtime.drift import DriftDetector
+    except ImportError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(3)
+
+    svc_list = [s.strip() for s in services.split(",") if s.strip()]
+    fetcher = RuntimeFetcher(
+        profile=profile,
+        region=region,
+        role_arn=role_arn,
+        external_id=external_id,
+        services=svc_list,
+    )
+
+    if not quiet:
+        click.echo(f"🔍 Detecting drift: {directory} ↔ AWS {region}...")
+
+    try:
+        detector = DriftDetector(fetcher=fetcher, min_severity=severity)
+        drift_report = detector.detect(directory)
+    except Exception as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(3)
+
+    # Render drift report
+    ext = {"html": "html", "md": "md", "json": "json"}[report]
+    out_file = output or f"tmac-drift-report.{ext}"
+    _render_drift_report(drift_report, out_file, report)
+
+    if not quiet:
+        total_drift = drift_report.drift_count + drift_report.ghost_count + drift_report.orphan_count
+        click.echo(
+            f"Drift detection complete: "
+            f"{drift_report.drift_count} drifts, "
+            f"{drift_report.ghost_count} ghosts, "
+            f"{drift_report.orphan_count} orphans. "
+            f"Security findings: {len(drift_report.security_findings)}. "
+            f"Report: {out_file}"
+        )
+
+    if drift_report.security_findings:
+        _exit_with_code(drift_report.security_findings, "high")
+
+
+@cli.command(name="aws-org")
+@click.option("--profile", "-p", default=None, help="AWS management account profile.")
+@click.option("--role", default="OrganizationAccountAccessRole", show_default=True, help="Role to assume in each member account.")
+@click.option("--regions", default="us-east-1", show_default=True, help="Comma-separated regions to scan.")
+@click.option("--services", "-s", default="ec2,s3,rds,iam", show_default=True, help="Comma-separated services to scan.")
+@click.option("--output", "-o", type=click.Path(), default="tmac-org-report.html", show_default=True)
+@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="critical", show_default=True)
+@click.option("--max-accounts", default=0, help="Max accounts to scan (0 = all).")
+@click.option("--quiet", "-q", is_flag=True)
+@click.option("--verbose", "-v", is_flag=True)
+def aws_org(
+    profile: str,
+    role: str,
+    regions: str,
+    services: str,
+    output: str,
+    fail_on: str,
+    max_accounts: int,
+    quiet: bool,
+    verbose: bool,
+) -> None:
+    """Scan all accounts in an AWS Organization for STRIDE threats.
+
+    Discovers member accounts via AWS Organizations API, assumes the specified
+    role in each account, and runs STRIDE scanning across all accounts and regions.
+
+    \b
+    Examples:
+        tmac aws-org --profile management --role TmacScanner
+        tmac aws-org --profile management --regions us-east-1,eu-west-1 --max-accounts 10
+    """
+    import logging, time
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
+
+    try:
+        from tmac.runtime.fetcher import RuntimeFetcher
+        import boto3  # type: ignore
+    except ImportError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(3)
+
+    region_list = [r.strip() for r in regions.split(",") if r.strip()]
+    svc_list = [s.strip() for s in services.split(",") if s.strip()]
+
+    # Discover accounts
+    session = boto3.Session(profile_name=profile, region_name="us-east-1")
+    org_client = session.client("organizations")
+
+    accounts = []
+    try:
+        paginator = org_client.get_paginator("list_accounts")
+        for page in paginator.paginate():
+            for acct in page.get("Accounts", []):
+                if acct.get("Status") == "ACTIVE":
+                    accounts.append(acct)
+    except Exception as e:
+        click.echo(f"Error listing organization accounts: {e}", err=True)
+        sys.exit(3)
+
+    if max_accounts and max_accounts > 0:
+        accounts = accounts[:max_accounts]
+
+    if not quiet:
+        click.echo(f"🌍 Scanning {len(accounts)} accounts × {len(region_list)} region(s)...")
+
+    all_findings = []
+    account_summaries = []
+
+    start = time.time()
+    for acct in accounts:
+        acct_id = acct["Id"]
+        acct_name = acct.get("Name", acct_id)
+        role_arn = f"arn:aws:iam::{acct_id}:role/{role}"
+        acct_findings = []
+
+        for rgn in region_list:
+            try:
+                fetcher = RuntimeFetcher(
+                    profile=profile,
+                    region=rgn,
+                    role_arn=role_arn,
+                    services=svc_list,
+                )
+                resources = fetcher.fetch()
+                from tmac.engine.matcher import Matcher, build_edge_index
+                from tmac.engine.rule_loader import RuleLoader
+                from tmac.graph.builder import GraphBuilder, _extractor_for_format
+                rules = RuleLoader().load_rules()
+                graph = GraphBuilder().build(resources, edge_extractor=_extractor_for_format("terraform", resources))
+                edge_index = build_edge_index(graph.edges)
+                resource_index = {f"{r.resource_type}.{r.name}": r for r in resources}
+                findings = Matcher().match(resources, rules, edge_index=edge_index, resource_index=resource_index)
+                for f in findings:
+                    # Tag finding with account/region context
+                    f_copy = f.model_copy(update={
+                        "file_path": f"aws://{acct_id}/{rgn}/{f.file_path}",
+                    })
+                    acct_findings.append(f_copy)
+                if not quiet:
+                    click.echo(f"  ✓ {acct_name} ({acct_id}) / {rgn}: {len(resources)} resources, {len(findings)} findings")
+            except Exception as e:
+                if not quiet:
+                    click.echo(f"  ✗ {acct_name} ({acct_id}) / {rgn}: {e}", err=True)
+
+        all_findings.extend(acct_findings)
+        account_summaries.append({
+            "id": acct_id,
+            "name": acct_name,
+            "findings": len(acct_findings),
+        })
+
+    # Write consolidated report
+    from tmac.models.finding import ScanMetadata, ScanResult, ScanStatistics
+    result = ScanResult(
+        metadata=ScanMetadata(
+            scanned_directory=f"aws-org://all ({len(accounts)} accounts)",
+            execution_time_seconds=time.time() - start,
+        ),
+        statistics=ScanStatistics.from_findings(all_findings),
+        findings=all_findings,
+        files_scanned=len(accounts) * len(region_list),
+        rules_loaded=0,
+    )
+    reporter: BaseReporter = get_reporter("html")
+    with open(output, "w", encoding="utf-8") as f:
+        f.write(reporter.generate(result))
+
+    if not quiet:
+        click.echo(
+            f"\n🌍 Organization scan complete: {len(accounts)} accounts, "
+            f"{result.statistics.total_findings} total findings. Report: {output}"
+        )
+        click.echo(
+            f"   🔴 Critical: {result.statistics.critical}  "
+            f"🟠 High: {result.statistics.high}  "
+            f"🟡 Medium: {result.statistics.medium}"
+        )
+
+    _exit_with_code(all_findings, fail_on)
+
+
+def _render_drift_report(drift_report: "DriftReport", out_file: str, fmt: str) -> None:
+    """Render a DriftReport to Markdown, HTML, or JSON."""
+    import json
+
+    if fmt == "json":
+        with open(out_file, "w", encoding="utf-8") as f:
+            json.dump(drift_report.model_dump(), f, indent=2, default=str)
+        return
+
+    emoji = {"DRIFT": "🔀", "GHOST": "👻", "ORPHAN": "🗑️"}
+    lines = [
+        "# 🔀 TMAC Drift Report",
+        "",
+        f"**Generated:** {drift_report.metadata.timestamp}  ",
+        f"**IaC Directory:** `{drift_report.metadata.scanned_directory}`  ",
+        f"**Execution Time:** {drift_report.metadata.execution_time_seconds:.2f}s",
+        "",
+        "## Summary",
+        "",
+        f"| Type | Count |",
+        f"|------|-------|",
+        f"| 🔀 Drift (attr changed in AWS) | **{drift_report.drift_count}** |",
+        f"| 👻 Ghost (exists in AWS, not in IaC) | **{drift_report.ghost_count}** |",
+        f"| 🗑️ Orphan (in IaC, not in AWS) | **{drift_report.orphan_count}** |",
+        f"| 🔴 Security findings on drifted/ghost resources | **{len(drift_report.security_findings)}** |",
+        "",
+        "---",
+        "",
+        "## Findings",
+        "",
+    ]
+
+    for d in drift_report.drift_findings:
+        icon = emoji.get(d.kind.value, "•")
+        lines.append(f"### {icon} {d.kind.value}  `{d.resource_type}.{d.resource_name}`")
+        lines.append("")
+        lines.append(d.message)
+        if d.source_file:
+            lines.append(f"- **IaC file:** `{d.source_file}:{d.line_number}`")
+        if d.resource_id and d.resource_id != d.resource_name:
+            lines.append(f"- **AWS ID:** `{d.resource_id}`")
+        if d.attribute_diffs:
+            lines.append("")
+            lines.append("**Security attribute differences:**")
+            lines.append("")
+            lines.append("| Attribute | IaC says | AWS says |")
+            lines.append("|-----------|----------|----------|")
+            for diff in d.attribute_diffs:
+                lines.append(f"| `{diff.attribute}` | `{diff.iac_value}` | `{diff.aws_value}` |")
+        if d.security_findings:
+            lines.append("")
+            lines.append(f"**Security findings ({len(d.security_findings)}):**")
+            for sf in d.security_findings:
+                sev_emoji = {"Critical": "🔴", "High": "🟠", "Medium": "🟡", "Low": "🟢"}.get(sf.severity, "🔵")
+                lines.append(f"- {sev_emoji} `{sf.rule_id}` — {sf.rule_name}")
+        lines.append("")
+        lines.append("---")
+        lines.append("")
+
+    content = "\n".join(lines)
+
+    if fmt == "html":
+        # Wrap in a minimal HTML page
+        content = f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>TMAC Drift Report</title>
+<style>body{{font-family:sans-serif;max-width:1100px;margin:40px auto;padding:0 20px}}
+code{{background:#f4f4f4;padding:2px 6px;border-radius:3px}}
+table{{border-collapse:collapse;width:100%}}
+th,td{{border:1px solid #ddd;padding:8px;text-align:left}}
+th{{background:#f7f7f7}}</style></head>
+<body><pre style="white-space:pre-wrap">{content}</pre></body></html>"""
+
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(content)

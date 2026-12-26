@@ -1,4 +1,4 @@
-# Usage Examples — TMAC v2.1.0
+# Usage Examples — TMAC v2.2.0
 
 Practical examples for every IaC format and integration pattern. For the full option reference see [COMMANDS.md](COMMANDS.md); for CI/CD pipeline templates see [CICD.md](CICD.md).
 
@@ -378,7 +378,7 @@ tmac ci --format all --dir . --no-delta-only --no-comment --fail-on high
 
 ```yaml
 # .github/workflows/tmac.yml
-- uses: MoisesTapia/tmac-ai@v2.1.0
+- uses: MoisesTapia/tmac-ai@v2.2.0
   with:
     format: all         # auto-detect Terraform, K8s, CFN, Bicep, Compose
     fail-on: high
@@ -688,7 +688,7 @@ Add security gates for all IaC formats — each hook runs only when matching fil
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
-    rev: v2.1.0
+    rev: v2.2.0
     hooks:
       - id: tmac           # Terraform: *.tf, *.tofu
         args: [--fail-on, high]
@@ -739,7 +739,7 @@ In GitHub Actions (requires `security-events: write`):
 Or use the official action which does this automatically:
 
 ```yaml
-- uses: MoisesTapia/tmac-ai@v2.1.0
+- uses: MoisesTapia/tmac-ai@v2.2.0
   with:
     format: all
     report-format: json   # enables SARIF upload
