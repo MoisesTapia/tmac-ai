@@ -62,6 +62,7 @@ class CloudFormationParser(BaseParser):
       LogicalId (YAML), or resource Metadata `tmac: {ignore: [...]}` (YAML and JSON).
     """
 
+    iac_format: str = "cfn"
     file_patterns = ("*.yaml", "*.yml", "*.json", "*.template")
 
     def can_parse(self, file_path: str) -> bool:

@@ -230,6 +230,7 @@ class HelmParser(BaseParser):
     ``templates/*.yaml`` files and returns the K8s ResourceModel list.
     """
 
+    iac_format: str = "k8s"  # Helm renders to K8s YAML
     file_patterns: tuple = ("Chart.yaml",)
 
     def can_parse(self, file_path: str) -> bool:

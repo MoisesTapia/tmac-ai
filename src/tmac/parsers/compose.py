@@ -42,6 +42,7 @@ class DockerComposeParser(BaseParser):
     ResourceModels — only services are. This may be extended in a future version.
     """
 
+    iac_format: str = "compose"
     file_patterns = (
         "docker-compose.yml",
         "docker-compose.yaml",

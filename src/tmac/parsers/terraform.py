@@ -34,6 +34,9 @@ _HCL_OPTIONS = SerializationOptions(
 class TerraformParser(BaseParser):
     """Parser for Terraform HCL format (.tf files) and OpenTofu (.tofu files)."""
 
+    iac_format: str = "terraform"
+    """Parser for Terraform HCL format (.tf files) and OpenTofu (.tofu files)."""
+
     file_patterns: tuple = ("*.tf", "*.tofu")
 
     def can_parse(self, file_path: str) -> bool:

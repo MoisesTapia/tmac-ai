@@ -77,6 +77,7 @@ class KubernetesParser(BaseParser):
     - Suppressions via annotation: `tmac/ignore: "RULE-ID"` or `tmac/ignore: "*"`.
     """
 
+    iac_format: str = "k8s"
     file_patterns = ("*.yaml", "*.yml")
 
     def can_parse(self, file_path: str) -> bool:

@@ -13,6 +13,10 @@ class BaseParser(ABC):
     # Glob patterns for files this parser handles (e.g. ("*.tf",) or ("*.yaml", "*.yml")).
     file_patterns: tuple = ("*",)
 
+    # IaC format name used by the Scanner and CIRunner for edge extraction
+    # and format-specific logic. Must match the keys in FORMAT_PATTERNS.
+    iac_format: str = "terraform"
+
     def can_parse(self, file_path: str) -> bool:
         """Return True if this parser should handle the given file.
 

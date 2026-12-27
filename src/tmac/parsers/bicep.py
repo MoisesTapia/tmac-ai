@@ -47,6 +47,7 @@ class BicepParser(BaseParser):
     - ARM expressions are stored as plain strings (not resolved).
     """
 
+    iac_format: str = "bicep"
     file_patterns = ("*.bicep", "*.json", "*.jsonc", "*.template")
 
     def can_parse(self, file_path: str) -> bool:

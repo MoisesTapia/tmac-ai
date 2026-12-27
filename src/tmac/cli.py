@@ -37,6 +37,89 @@ def cli() -> None:
     pass
 
 
+# ---------------------------------------------------------------------------
+# Shared scan command implementation — eliminates ~200 lines of duplication
+# and wires the --config flag to Scanner.run_scan() (P3 audit refactor).
+# ---------------------------------------------------------------------------
+
+def _run_scan_command(
+    parser: "BaseParser",
+    report_prefix: str,
+    directory: str,
+    report: str,
+    output: str,
+    rules_dir: str,
+    config_path: str,
+    fail_on: str,
+    severity: str,
+    quiet: bool,
+    exclude: tuple,
+    no_color: bool,
+    with_diagram: bool,
+    verbose: bool,
+) -> None:
+    """Shared implementation for all IaC format scan commands (DRY / P3 refactor).
+
+    Handles: logging setup, config loading (--config now WIRED), scanner execution,
+    report generation, summary output, and exit code determination.
+
+    Args:
+        parser:        Parser instance for the target IaC format.
+        report_prefix: Default output filename prefix (e.g. 'tmac-report').
+        config_path:   Path to .tmac.yaml config file (from --config flag).
+                       Previously this flag was silently ignored — now it is
+                       loaded and passed to Scanner.run_scan() as a pre-loaded
+                       config dict.
+        (other args):  Direct pass-through from Click option values.
+    """
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
+    if no_color:
+        os.environ["NO_COLOR"] = "1"
+
+    fmt = report or "html"
+    out_file = output or f"{report_prefix}.{fmt}"
+    threshold = (fail_on or "critical").lower()
+    min_sev = severity or "all"
+
+    # Wire --config flag: load the specified config file and pass it to run_scan.
+    # Previously this flag was declared but silently ignored (audit bug B1).
+    from tmac.config import load_config, ConfigError
+    try:
+        cfg = load_config(config_path) if config_path else {}
+    except ConfigError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(3)
+
+    try:
+        result = Scanner(parser=parser).run_scan(
+            directory=directory,
+            rules_dir=rules_dir,
+            exclude_patterns=list(exclude),
+            min_severity=min_sev,
+            verbose=verbose,
+            config=cfg,  # ← config is now forwarded from --config flag
+        )
+    except ScanError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(3)
+
+    iac_fmt = getattr(type(parser), "iac_format", "terraform")
+    diagram_src = (
+        _build_diagram(directory, parser, iac_fmt, list(exclude))
+        if with_diagram and fmt in ("html", "md")
+        else None
+    )
+    reporter: BaseReporter = get_reporter(fmt)
+    with open(out_file, "w", encoding="utf-8") as fh:
+        fh.write(reporter.generate(result, diagram=diagram_src))
+
+    if not quiet:
+        click.echo(f"Scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
+
+    _exit_with_code(result.findings, threshold)
+
+
 @cli.command()
 @click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="Directory to scan.")
 @click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), help="Output format.")
@@ -64,51 +147,15 @@ def scan(
     with_diagram: bool,
     verbose: bool,
 ) -> None:
-    """Scan infrastructure code for security threats."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
-    if no_color:
-        os.environ["NO_COLOR"] = "1"
-
-    fmt = report or "html"
-    out_file = output or f"tmac-report.{fmt}"
-    threshold = (fail_on or "critical").lower()
-    min_sev = severity or "all"
-
-    try:
-        result = Scanner().run_scan(
-            directory=directory,
-            rules_dir=rules_dir,
-            exclude_patterns=list(exclude),
-            min_severity=min_sev,
-            verbose=verbose,
-        )
-    except ScanError as exc:
-        click.echo(str(exc), err=True)
-        sys.exit(3)
-
-    # Build the architecture diagram only when requested and for HTML/MD reports.
-    diagram_src: str | None = None
-    if with_diagram and fmt in ("html", "md"):
-        from tmac.parsers.terraform import TerraformParser as _TFP
-        diagram_src = _build_diagram(directory, _TFP(), "terraform", list(exclude))
-
-    reporter: BaseReporter
-    if fmt == "html":
-        reporter = HTMLReporter()
-    elif fmt == "md":
-        reporter = MarkdownReporter()
-    else:
-        reporter = JSONReporter()
-
-    report_content = reporter.generate(result, diagram=diagram_src)
-    with open(out_file, "w", encoding="utf-8") as f:
-        f.write(report_content)
-
-    if not quiet:
-        click.echo(f"Scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
-
-    _exit_with_code(result.findings, threshold)
+    """Scan Terraform / OpenTofu infrastructure code for STRIDE security threats."""
+    _run_scan_command(
+        parser=Scanner().parser,  # TerraformParser (default)
+        report_prefix="tmac-report",
+        directory=directory, report=report, output=output,
+        rules_dir=rules_dir, config_path=config, fail_on=fail_on,
+        severity=severity, quiet=quiet, exclude=exclude,
+        no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+    )
 
 
 @cli.command()
@@ -139,39 +186,14 @@ def cfn(
     verbose: bool,
 ) -> None:
     """Scan AWS CloudFormation templates (YAML/JSON) for security threats."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
-    if no_color:
-        os.environ["NO_COLOR"] = "1"
-
-    fmt = report or "html"
-    out_file = output or f"tmac-cfn-report.{fmt}"
-    threshold = (fail_on or "critical").lower()
-    min_sev = severity or "all"
-    parser = CloudFormationParser()
-
-    try:
-        result = Scanner(parser=parser).run_scan(
-            directory=directory,
-            rules_dir=rules_dir,
-            exclude_patterns=list(exclude),
-            min_severity=min_sev,
-            verbose=verbose,
-        )
-    except ScanError as exc:
-        click.echo(str(exc), err=True)
-        sys.exit(3)
-
-    diagram_src = _build_diagram(directory, parser, "cfn", list(exclude)) if with_diagram and fmt in ("html", "md") else None
-    reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result, diagram=diagram_src)
-    with open(out_file, "w", encoding="utf-8") as f:
-        f.write(report_content)
-
-    if not quiet:
-        click.echo(f"CFN scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
-
-    _exit_with_code(result.findings, threshold)
+    _run_scan_command(
+        parser=CloudFormationParser(),
+        report_prefix="tmac-cfn-report",
+        directory=directory, report=report, output=output,
+        rules_dir=rules_dir, config_path=config, fail_on=fail_on,
+        severity=severity, quiet=quiet, exclude=exclude,
+        no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+    )
 
 
 @cli.command()
@@ -202,38 +224,14 @@ def k8s(
     verbose: bool,
 ) -> None:
     """Scan Kubernetes YAML manifests for STRIDE security threats."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
-    if no_color:
-        os.environ["NO_COLOR"] = "1"
-
-    fmt = report or "html"
-    out_file = output or f"tmac-k8s-report.{fmt}"
-    threshold = (fail_on or "critical").lower()
-    min_sev = severity or "all"
-
-    try:
-        result = Scanner(parser=KubernetesParser()).run_scan(
-            directory=directory,
-            rules_dir=rules_dir,
-            exclude_patterns=list(exclude),
-            min_severity=min_sev,
-            verbose=verbose,
-        )
-    except ScanError as exc:
-        click.echo(str(exc), err=True)
-        sys.exit(3)
-
-    diagram_src = _build_diagram(directory, KubernetesParser(), "k8s", list(exclude)) if with_diagram and fmt in ("html", "md") else None
-    reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result, diagram=diagram_src)
-    with open(out_file, "w", encoding="utf-8") as f:
-        f.write(report_content)
-
-    if not quiet:
-        click.echo(f"K8s scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
-
-    _exit_with_code(result.findings, threshold)
+    _run_scan_command(
+        parser=KubernetesParser(),
+        report_prefix="tmac-k8s-report",
+        directory=directory, report=report, output=output,
+        rules_dir=rules_dir, config_path=config, fail_on=fail_on,
+        severity=severity, quiet=quiet, exclude=exclude,
+        no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+    )
 
 
 @cli.command()
@@ -264,38 +262,14 @@ def bicep(
     verbose: bool,
 ) -> None:
     """Scan Azure Bicep (.bicep) and ARM templates (.json) for STRIDE security threats."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
-    if no_color:
-        os.environ["NO_COLOR"] = "1"
-
-    fmt = report or "html"
-    out_file = output or f"tmac-azure-report.{fmt}"
-    threshold = (fail_on or "critical").lower()
-    min_sev = severity or "all"
-
-    try:
-        result = Scanner(parser=BicepParser()).run_scan(
-            directory=directory,
-            rules_dir=rules_dir,
-            exclude_patterns=list(exclude),
-            min_severity=min_sev,
-            verbose=verbose,
-        )
-    except ScanError as exc:
-        click.echo(str(exc), err=True)
-        sys.exit(3)
-
-    diagram_src = _build_diagram(directory, BicepParser(), "bicep", list(exclude)) if with_diagram and fmt in ("html", "md") else None
-    reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result, diagram=diagram_src)
-    with open(out_file, "w", encoding="utf-8") as f:
-        f.write(report_content)
-
-    if not quiet:
-        click.echo(f"Azure scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
-
-    _exit_with_code(result.findings, threshold)
+    _run_scan_command(
+        parser=BicepParser(),
+        report_prefix="tmac-azure-report",
+        directory=directory, report=report, output=output,
+        rules_dir=rules_dir, config_path=config, fail_on=fail_on,
+        severity=severity, quiet=quiet, exclude=exclude,
+        no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+    )
 
 
 @cli.command()
@@ -326,38 +300,14 @@ def compose(
     verbose: bool,
 ) -> None:
     """Scan Docker Compose files for STRIDE security threats."""
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
-    if no_color:
-        os.environ["NO_COLOR"] = "1"
-
-    fmt = report or "html"
-    out_file = output or f"tmac-compose-report.{fmt}"
-    threshold = (fail_on or "critical").lower()
-    min_sev = severity or "all"
-
-    try:
-        result = Scanner(parser=DockerComposeParser()).run_scan(
-            directory=directory,
-            rules_dir=rules_dir,
-            exclude_patterns=list(exclude),
-            min_severity=min_sev,
-            verbose=verbose,
-        )
-    except ScanError as exc:
-        click.echo(str(exc), err=True)
-        sys.exit(3)
-
-    diagram_src = _build_diagram(directory, DockerComposeParser(), "compose", list(exclude)) if with_diagram and fmt in ("html", "md") else None
-    reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result, diagram=diagram_src)
-    with open(out_file, "w", encoding="utf-8") as f:
-        f.write(report_content)
-
-    if not quiet:
-        click.echo(f"Compose scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
-
-    _exit_with_code(result.findings, threshold)
+    _run_scan_command(
+        parser=DockerComposeParser(),
+        report_prefix="tmac-compose-report",
+        directory=directory, report=report, output=output,
+        rules_dir=rules_dir, config_path=config, fail_on=fail_on,
+        severity=severity, quiet=quiet, exclude=exclude,
+        no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+    )
 
 
 @cli.command()

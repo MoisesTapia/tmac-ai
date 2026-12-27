@@ -209,25 +209,25 @@ class Scanner:
         logger.debug("Loaded %d rules", len(rules))
 
         # ── v2.2.0: Build dependency graph for cross-resource rule evaluation ──
-        # Only Terraform has a mature edge extractor for HCL interpolation refs.
-        # For other formats the graph is built but will have no cross-resource
-        # rules triggering — the edge_index will simply return empty lists.
-        iac_format = getattr(self.parser, "_iac_format", "terraform")
-        # Heuristic: detect format from parser class name when _iac_format isn't set
-        parser_name = type(self.parser).__name__.lower()
-        if "terraform" in parser_name:
-            iac_format = "terraform"
-        elif "cloudformation" in parser_name or "cfn" in parser_name:
-            iac_format = "cfn"
-        elif "kubernetes" in parser_name:
-            iac_format = "k8s"
-        elif "helm" in parser_name:
-            # Helm produces K8s resources — use the K8s edge extractor
-            iac_format = "k8s"
-        elif "bicep" in parser_name:
-            iac_format = "bicep"
-        elif "compose" in parser_name:
-            iac_format = "compose"
+        # Use the parser's declared iac_format class attribute (clean and reliable).
+        # Falls back to string-matching heuristic only for custom/unknown parsers.
+        iac_format = getattr(type(self.parser), "iac_format",
+                             getattr(self.parser, "iac_format", None))
+        if not iac_format:
+            # Heuristic fallback for custom parsers that predate iac_format attribute
+            parser_name = type(self.parser).__name__.lower()
+            if "terraform" in parser_name:
+                iac_format = "terraform"
+            elif "cloudformation" in parser_name or "cfn" in parser_name:
+                iac_format = "cfn"
+            elif "kubernetes" in parser_name or "helm" in parser_name:
+                iac_format = "k8s"
+            elif "bicep" in parser_name:
+                iac_format = "bicep"
+            elif "compose" in parser_name:
+                iac_format = "compose"
+            else:
+                iac_format = "terraform"
 
         graph = GraphBuilder().build(
             all_resources,
