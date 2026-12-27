@@ -9,6 +9,7 @@ Suppressions: annotations key `tmac/ignore` (space-separated rule IDs, or "*").
 """
 
 import logging
+import os
 import re
 from typing import Any
 
@@ -100,7 +101,6 @@ class KubernetesParser(BaseParser):
 
     def parse_strict(self, file_path: str) -> list[ResourceModel]:
         """Parse all documents in a Kubernetes YAML file, raising ParseError on failure."""
-        import os
         try:
             if os.path.getsize(file_path) > MAX_MANIFEST_BYTES:
                 raise ParseError(f"Failed to parse {file_path}: file exceeds {MAX_MANIFEST_BYTES} bytes")

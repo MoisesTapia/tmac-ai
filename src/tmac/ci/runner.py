@@ -694,16 +694,8 @@ class CIRunner:
     @staticmethod
     def _build_reporter(fmt: str) -> BaseReporter:
         """Return the reporter matching the requested format."""
-        from tmac.reporters.html import HTMLReporter
-        from tmac.reporters.json_report import JSONReporter
-        from tmac.reporters.markdown import MarkdownReporter
-
-        fmt = fmt.lower()
-        if fmt == "html":
-            return HTMLReporter()
-        elif fmt == "json":
-            return JSONReporter()
-        return MarkdownReporter()
+        from tmac.reporters import get_reporter
+        return get_reporter(fmt)
 
     @staticmethod
     def _build_publisher(ctx: CIContext, token: str) -> CommentPublisher | None:
@@ -724,14 +716,24 @@ class CIRunner:
             def request(
                 self, method: str, url: str, headers: dict[str, str], body: bytes | None
             ) -> HttpResponse:
+                import urllib.error as _err
                 import urllib.request as _req
 
                 req = _req.Request(url, data=body, headers=headers or {}, method=method)
-                # Errors propagate so the publisher can map HTTP codes.
-                with _req.urlopen(req) as resp:
+                try:
+                    with _req.urlopen(req) as resp:
+                        return HttpResponse(
+                            status=resp.status,
+                            body=resp.read().decode("utf-8", errors="replace"),
+                        )
+                except _err.HTTPError as exc:
+                    # urllib raises HTTPError for 4xx/5xx — convert to HttpResponse
+                    # so the publisher can inspect the status code and raise the
+                    # appropriate PublishPermissionError / PublishError.
+                    body_bytes = exc.read() if exc.fp else b""
                     return HttpResponse(
-                        status=resp.status,
-                        body=resp.read().decode("utf-8", errors="replace"),
+                        status=exc.code,
+                        body=body_bytes.decode("utf-8", errors="replace"),
                     )
 
         transport = _StdlibHttpTransport()
