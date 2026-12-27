@@ -389,14 +389,7 @@ def plan(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
-    reporter: BaseReporter
-    if fmt == "html":
-        reporter = HTMLReporter()
-    elif fmt == "md":
-        reporter = MarkdownReporter()
-    else:
-        reporter = JSONReporter()
-
+    reporter: BaseReporter = get_reporter(fmt)
     report_content = reporter.generate(result)
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(report_content)
@@ -449,10 +442,9 @@ def helm_scan(
         tmac helm --dir ./charts --values prod-values.yaml --fail-on critical
         tmac helm --dir . --report html --output helm-report.html
     """
-    import logging as _logging
     from pathlib import Path as _Path
     if verbose:
-        _logging.basicConfig(level=_logging.DEBUG, format="%(levelname)s: %(message)s")
+        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
     if no_color:
         os.environ["NO_COLOR"] = "1"
 

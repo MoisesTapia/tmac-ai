@@ -1,4 +1,4 @@
-"""TMAC MCP Server — v2.0.0 Mitla.
+"""TMAC MCP Server — v2.3.0 Mitla.
 
 Exposes the TMAC threat-modeling engine as Model Context Protocol (MCP) tools
 so any MCP-compatible agent (Claude Desktop, Kiro, Cursor, Continue, etc.)
@@ -12,6 +12,8 @@ Exposed tools:
   tmac_diagram       — Generate an architecture diagram
   tmac_plan          — Analyze the risk delta of a Terraform plan file
   tmac_summary       — High-level summary of a scan (for quick overviews)
+  tmac_runtime_scan  — Scan live AWS infrastructure via boto3 (requires [aws] extra)
+  tmac_drift_check   — Compare IaC declarations against live AWS state
 
 Usage:
     # Run as a stdio MCP server (the standard way)
@@ -54,9 +56,11 @@ mcp = FastMCP(
         "TMAC is a STRIDE-based static security analysis engine for Infrastructure as Code. "
         "Use tmac_scan to analyze a directory, tmac_get_findings to filter results, "
         "tmac_explain to understand a specific finding, tmac_list_rules to explore the "
-        "rule catalog, tmac_diagram to visualize resource dependencies, and tmac_plan to "
-        "analyze the risk delta of a Terraform plan. "
-        "All tools are offline — no data is sent to external APIs."
+        "rule catalog, tmac_diagram to visualize resource dependencies, tmac_plan to "
+        "analyze the risk delta of a Terraform plan, tmac_runtime_scan to scan live AWS "
+        "infrastructure, and tmac_drift_check to compare IaC code against real AWS state. "
+        "All IaC analysis tools are offline — no data is sent to external APIs. "
+        "Runtime tools require boto3 (pip install tmac-stride[aws])."
     ),
 )
 

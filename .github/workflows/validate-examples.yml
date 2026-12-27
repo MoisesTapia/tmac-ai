@@ -196,7 +196,7 @@ jobs:
       # ----------------------------------------------------------------
       - name: Upload Terraform SARIF
         if: always() && hashFiles('terraform-ecommerce.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
         with:
           sarif_file: terraform-ecommerce.sarif
           category: tmac-terraform-ecommerce
@@ -204,7 +204,7 @@ jobs:
 
       - name: Upload K8s SARIF
         if: always() && hashFiles('k8s.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
         with:
           sarif_file: k8s.sarif
           category: tmac-kubernetes-examples
@@ -212,7 +212,7 @@ jobs:
 
       - name: Upload CFN SARIF
         if: always() && hashFiles('cfn.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
         with:
           sarif_file: cfn.sarif
           category: tmac-cloudformation-examples
@@ -220,7 +220,7 @@ jobs:
 
       - name: Upload Bicep SARIF
         if: always() && hashFiles('bicep.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
         with:
           sarif_file: bicep.sarif
           category: tmac-bicep-examples
@@ -228,7 +228,7 @@ jobs:
 
       - name: Upload Compose SARIF
         if: always() && hashFiles('compose.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
         with:
           sarif_file: compose.sarif
           category: tmac-compose-examples
