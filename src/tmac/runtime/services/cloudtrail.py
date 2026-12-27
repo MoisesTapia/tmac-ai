@@ -25,8 +25,8 @@ def fetch_trails(ct_client: Any) -> List[ResourceModel]:
         try:
             status = ct_client.get_trail_status(Name=trail.get("TrailARN", name))
             is_logging = status.get("IsLogging", False)
-        except Exception:
-            pass
+        except Exception as _e:
+            logger.debug("Could not get trail status for %s: %s", name, _e)
 
         resources.append(ResourceModel(
             resource_type="aws_cloudtrail",

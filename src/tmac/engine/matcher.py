@@ -1,12 +1,11 @@
 from collections import defaultdict
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from tmac.models.resource import ResourceModel
 from tmac.models.rule import ThreatRule
 from tmac.models.finding import Finding
 from tmac.engine.evaluator import Evaluator
 
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tmac.models.rule import RelatedResourceCheck
 

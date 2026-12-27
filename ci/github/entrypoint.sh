@@ -63,12 +63,17 @@ case "${report_format_lower}" in
 esac
 
 # ---------------------------------------------------------------------------
-# 4. Validate format input and select the tmac subcommand
+# 4. Validate format input (tmac ci --format handles all values)
 # ---------------------------------------------------------------------------
 
 format_lower="$(echo "${INPUT_FORMAT}" | tr '[:upper:]' '[:lower:]')"
 
 case "${format_lower}" in
+  all)
+    # 'all' is the default and recommended value: tmac ci auto-detects
+    # every IaC format in the PR diff (Terraform + K8s + CFN + Bicep + Compose)
+    TMAC_CMD="ci"
+    ;;
   terraform|tf|tofu|opentofu)
     TMAC_CMD="ci"       # Full CI: delta diff + PR comment
     ;;
@@ -86,13 +91,13 @@ case "${format_lower}" in
     ;;
   *)
     echo "Error: invalid value for input 'format': '${INPUT_FORMAT}'." \
-         "Accepted values: terraform, cfn, k8s, bicep, compose." >&2
+         "Accepted values: all (recommended), terraform, cfn, k8s, bicep, compose." >&2
     exit 3
     ;;
 esac
 
 # ---------------------------------------------------------------------------
-# 4. Determine output path (R5.7)
+# 5. Determine output path (R5.7)
 # ---------------------------------------------------------------------------
 
 if [ -n "${INPUT_OUTPUT}" ]; then
@@ -108,7 +113,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Build delta-only / comment flags
+# 6. Build delta-only / comment flags
 # ---------------------------------------------------------------------------
 
 delta_only_lower="$(echo "${INPUT_DELTA_ONLY}" | tr '[:upper:]' '[:lower:]')"
@@ -132,7 +137,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Build base/head refs for delta mode
+# 7. Build base/head refs for delta mode
 # ---------------------------------------------------------------------------
 
 BASE_REF_FLAG=""
@@ -148,7 +153,7 @@ if [ "${delta_only_lower}" = "true" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 7. Invoke tmac ci with --format for all IaC types (full delta + comment)
+# 8. Invoke tmac ci with --format for all IaC types (full delta + comment)
 # ---------------------------------------------------------------------------
 
 set +e
