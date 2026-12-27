@@ -342,7 +342,8 @@ def compose(
 @click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), help="Output format.")
 @click.option("--output", "-o", type=click.Path(), help="Output file path.")
 @click.option("--rules-dir", type=click.Path(exists=True), help="Additional rules directory.")
-@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), help="Severity threshold for exit 1.")
+@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="critical", show_default=True, help="Severity threshold for exit 1 (evaluated on introduced findings).")
+@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]), default="all", show_default=True, help="Minimum severity to show in the report (does not affect exit code).")
 @click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
@@ -352,11 +353,25 @@ def plan(
     output: str,
     rules_dir: str,
     fail_on: str,
+    severity: str,
     quiet: bool,
     no_color: bool,
     verbose: bool,
 ) -> None:
-    """Analyze a tfplan.json to detect the STRIDE risk delta."""
+    """Analyze a tfplan.json to detect the STRIDE risk delta.
+
+    Answers: 'what new threats does this Terraform plan introduce?'
+
+    \b
+    Generate the plan file:
+        terraform plan -out=plan.bin
+        terraform show -json plan.bin > tfplan.json
+        # or for OpenTofu:
+        tofu show -json plan.bin > tfplan.json
+
+    Then analyze:
+        tmac plan --plan-file tfplan.json
+    """
     if verbose:
         logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
     if no_color:
@@ -365,25 +380,46 @@ def plan(
     fmt = report or "html"
     out_file = output or f"tmac-delta-report.{fmt}"
     threshold = (fail_on or "critical").lower()
+    min_sev = severity or "all"
 
     try:
-        result = DeltaScanner().run(plan_file=plan_file, rules_dir=rules_dir, verbose=verbose)
+        result = DeltaScanner().run(
+            plan_file=plan_file,
+            rules_dir=rules_dir,
+            verbose=verbose,
+            min_severity="all",   # always fetch all; filter below for display (F-5 fix)
+        )
     except DeltaScanError as exc:
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    # Exit code from ALL introduced findings (before display filter)
+    all_introduced = result.findings
+
+    # Apply --severity filter for display/report only
+    from tmac.engine.severity import filter_by_min_severity as _filter_sev
+    display_findings = _filter_sev(all_introduced, min_sev)
+    from tmac.models.finding import ScanStatistics as _SS
+    result = result.model_copy(update={
+        "findings": display_findings,
+        "statistics": _SS.from_findings(display_findings, total_resources=result.statistics.total_resources),
+        "findings_introduced": len(display_findings),
+    })
+
     reporter: BaseReporter = get_reporter(fmt)
-    report_content = reporter.generate(result)
     with open(out_file, "w", encoding="utf-8") as f:
-        f.write(report_content)
+        f.write(reporter.generate(result))
 
     if not quiet:
+        net = len(all_introduced) - result.findings_resolved
+        sign = "+" if net >= 0 else ""
         click.echo(
-            f"Delta scan complete: {result.findings_introduced} threats introduced, "
-            f"{result.findings_resolved} resolved. Report saved to {out_file}"
+            f"Delta scan: {len(all_introduced)} introduced, "
+            f"{result.findings_resolved} resolved (net: {sign}{net}). "
+            f"Report saved to {out_file}"
         )
 
-    _exit_with_code(result.findings, threshold)
+    _exit_with_code(all_introduced, threshold)
 
 
 @cli.command(name="helm")
