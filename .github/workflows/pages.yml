@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'DOCS/index.html'
+      - 'src/tmac/rules/**'
+      - 'scripts/generate_rules_manifest.py'
+      - 'pyproject.toml'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -25,9 +28,50 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2f  # v5.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Determine version
+        id: version
+        run: |
+          VERSION=$(python -c "
+          import re, pathlib
+          content = pathlib.Path('pyproject.toml').read_text()
+          m = re.search(r'version\s*=\s*\"([^\"]+)\"', content)
+          print(m.group(1) if m else '0.0.0')
+          ")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Generate rules manifest
+        run: |
+          python scripts/generate_rules_manifest.py --version "${{ steps.version.outputs.version }}"
 
       - name: Prepare site
+        run: |
+          mkdir -p _site/rules
+          cp DOCS/index.html _site/index.html
+          cp DOCS/rules/manifest.json _site/rules/manifest.json
+          cp DOCS/rules/threats_remote.yaml _site/rules/threats_remote.yaml
+
+      - name: Setup Pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745  # v5.0.0
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
+
         run: |
           mkdir -p _site
           cp DOCS/index.html _site/index.html

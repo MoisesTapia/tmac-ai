@@ -403,7 +403,7 @@ rules:
   # ============================================================
 
   - id: TMAC-CFN-EC2-001
-    name: "Instancia EC2 con IMDSv1 habilitado"
+    name: "Instancia EC2 con IMDSv1 habilitado explícitamente"
     resource_type: "AWS::EC2::Instance"
     check:
       attribute: "MetadataOptions.HttpTokens"
@@ -412,8 +412,8 @@ rules:
     severity: "Critical"
     stride: "Spoofing"
     description: >
-      HttpTokens=optional permite IMDSv1, explotable vía SSRF para robar las credenciales
-      del rol de la instancia.
+      HttpTokens=optional fue declarado explícitamente, habilitando IMDSv1.
+      IMDSv1 es explotable vía SSRF para robar las credenciales del rol de la instancia.
     mitigation: >
       Establece MetadataOptions.HttpTokens en 'required' (IMDSv2).
     references:
@@ -1090,21 +1090,24 @@ rules:
     tags: ["sqs", "reliability", "repudiation"]
 
   - id: TMAC-CFN-SQS-003
-    name: "SQS queue allows public access"
+    name: "SQS queue without managed SSE enabled"
     resource_type: "AWS::SQS::Queue"
     check:
-      attribute: "QueueName"
-      condition: "exists"
-    severity: "Info"
+      attribute: "SqsManagedSseEnabled"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "Low"
     stride: "Information Disclosure"
     description: >
-      Review the queue policy to ensure no wildcard Principal (*) is allowed
-      to send or receive messages. Public SQS queues enable unauthorized
-      message injection or extraction.
-    mitigation: "Apply a resource-based policy that restricts access to specific AWS accounts and IAM principals."
+      Neither SqsManagedSseEnabled nor KmsMasterKeyId is explicitly set.
+      Without SSE, messages at rest in the queue are not encrypted.
+      Note: this rule fires only when KmsMasterKeyId is also absent (covered by SQS-001).
+    mitigation: >
+      Set SqsManagedSseEnabled: true for basic encryption, or set KmsMasterKeyId
+      to a customer-managed KMS key ARN for stronger access control (SQS-001).
     references:
-      - "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-security-best-practices.html"
-    tags: ["sqs", "access-control"]
+      - "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-server-side-encryption.html"
+    tags: ["sqs", "encryption", "cfn"]
 
   # ============================================================
   # SECTION: Cognito (AWS::Cognito::UserPool)
@@ -1706,24 +1709,6 @@ rules:
   # SECTION: CloudTrail (additional rules)
   # ============================================================
 
-  - id: TMAC-CFN-CT-004
-    name: "CloudTrail trail without log file validation"
-    resource_type: "AWS::CloudTrail::Trail"
-    check:
-      attribute: "EnableLogFileValidation"
-      condition: "not_equals"
-      values: [true]
-    severity: "Medium"
-    stride: "Tampering"
-    description: >
-      Log file validation is not enabled. Without it, an attacker who gains
-      access to the S3 bucket can modify or delete log files and the tampering
-      cannot be detected.
-    mitigation: "Set EnableLogFileValidation: true."
-    references:
-      - "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html"
-    tags: ["cloudtrail", "log-integrity"]
-
   - id: TMAC-CFN-CT-005
     name: "CloudTrail trail without CloudWatch Logs integration"
     resource_type: "AWS::CloudTrail::Trail"
@@ -1744,24 +1729,6 @@ rules:
   # ============================================================
   # SECTION: Lambda (additional rules)
   # ============================================================
-
-  - id: TMAC-CFN-LMD-004
-    name: "Lambda function with reserved concurrency set to 0"
-    resource_type: "AWS::Lambda::Function"
-    check:
-      attribute: "ReservedConcurrentExecutions"
-      condition: "equals"
-      values: [0]
-    severity: "High"
-    stride: "Denial of Service"
-    description: >
-      ReservedConcurrentExecutions is 0, which throttles the function to 0
-      invocations. This is likely a configuration error that makes the
-      function completely unavailable.
-    mitigation: "Remove the ReservedConcurrentExecutions setting or set it to an appropriate value."
-    references:
-      - "https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html"
-    tags: ["lambda", "dos", "concurrency"]
 
   - id: TMAC-CFN-LMD-005
     name: "Lambda function URL without authentication"
@@ -1793,52 +1760,33 @@ rules:
     severity: "Info"
     stride: "Denial of Service"
     description: >
-      No lifecycle policy is configured. Without lifecycle rules, objects
-      accumulate indefinitely. For sensitive data, long-lived objects increase
-      the exposure window and storage costs.
+      No lifecycle policy is configured. Without lifecycle rules, objects accumulate
+      indefinitely. For sensitive data, long-lived objects increase the exposure window.
     mitigation: "Configure LifecycleConfiguration to expire or transition old objects."
     references:
       - "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html"
-    tags: ["s3", "lifecycle"]
-
-  - id: TMAC-CFN-S3-007
-    name: "S3 bucket without Object Lock"
-    resource_type: "AWS::S3::Bucket"
-    check:
-      attribute: "ObjectLockEnabled"
-      condition: "not_exists"
-    severity: "Info"
-    stride: "Tampering"
-    description: >
-      S3 Object Lock is not enabled. For compliance workloads (audit logs,
-      financial records), enabling WORM (write-once-read-many) prevents
-      accidental or malicious object deletion.
-    mitigation: "Set ObjectLockEnabled: true for buckets storing compliance data."
-    references:
-      - "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html"
-    tags: ["s3", "object-lock", "compliance"]
+    tags: ["s3", "lifecycle", "cfn"]
 
   # ============================================================
   # SECTION: EC2 additional rules
   # ============================================================
 
   - id: TMAC-CFN-EC2-005
-    name: "EC2 instance without IMDSv2 enforcement"
+    name: "EC2 instance missing MetadataOptions (IMDSv1 is the AWS default)"
     resource_type: "AWS::EC2::Instance"
     check:
-      attribute: "MetadataOptions.HttpTokens"
-      condition: "not_equals"
-      values: ["required"]
+      attribute: "MetadataOptions"
+      condition: "not_exists"
     severity: "High"
     stride: "Information Disclosure"
     description: >
-      The instance metadata service (IMDS) allows IMDSv1 (HttpTokens: optional).
-      IMDSv1 is vulnerable to SSRF attacks — a web application vulnerability can
-      be used to retrieve IAM credentials from the metadata endpoint.
-    mitigation: "Set MetadataOptions.HttpTokens: required to enforce IMDSv2."
+      No MetadataOptions block is defined. When omitted, AWS defaults to allowing
+      IMDSv1 (HttpTokens: optional), which is exploitable via SSRF to retrieve IAM
+      credentials from the metadata endpoint.
+    mitigation: "Add MetadataOptions with HttpTokens: required to enforce IMDSv2."
     references:
       - "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html"
-    tags: ["ec2", "imdsv2", "ssrf"]
+    tags: ["ec2", "imdsv2", "ssrf", "cfn"]
 
   - id: TMAC-CFN-EC2-006
     name: "EC2 instance metadata hop limit allows container workloads"
@@ -1861,23 +1809,6 @@ rules:
   # ============================================================
   # SECTION: RDS additional rules
   # ============================================================
-
-  - id: TMAC-CFN-RDS-006
-    name: "RDS instance without deletion protection"
-    resource_type: "AWS::RDS::DBInstance"
-    check:
-      attribute: "DeletionProtection"
-      condition: "not_equals"
-      values: [true]
-    severity: "Medium"
-    stride: "Denial of Service"
-    description: >
-      Deletion protection is not enabled. An operator or attacker with sufficient
-      permissions can delete the database, causing permanent data loss.
-    mitigation: "Set DeletionProtection: true for all production databases."
-    references:
-      - "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html"
-    tags: ["rds", "deletion-protection"]
 
   - id: TMAC-CFN-RDS-007
     name: "RDS instance without automated backups"

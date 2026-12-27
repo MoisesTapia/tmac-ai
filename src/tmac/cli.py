@@ -20,6 +20,7 @@ from tmac.parsers.cloudformation import CloudFormationParser
 from tmac.parsers.kubernetes import KubernetesParser
 from tmac.parsers.bicep import BicepParser
 from tmac.parsers.compose import DockerComposeParser
+from tmac.parsers.terraform import TerraformParser
 from tmac.cfn_plan import CFNPlanError, CFNPlanScanner
 
 SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
@@ -34,7 +35,12 @@ class _SecureGroup(SecureCLI, click.Group):
 @click.version_option(version="2.3.1", prog_name="TMAC")
 def cli() -> None:
     """TMAC (Threat Modeling as Code) - Static Analysis for IaC."""
-    pass
+    # Auto-check for updates in the background (fail-safe, cached 24h).
+    # Skipped in CI/CD environments via TMAC_NO_UPDATE_CHECK=1.
+    from tmac.updater import check_for_update, print_update_notice
+    latest = check_for_update()
+    if latest:
+        print_update_notice(latest)
 
 
 # ---------------------------------------------------------------------------
@@ -57,6 +63,7 @@ def _run_scan_command(
     no_color: bool,
     with_diagram: bool,
     verbose: bool,
+    remote_rules: bool = False,
 ) -> None:
     """Shared implementation for all IaC format scan commands (DRY / P3 refactor).
 
@@ -70,6 +77,8 @@ def _run_scan_command(
                        Previously this flag was silently ignored — now it is
                        loaded and passed to Scanner.run_scan() as a pre-loaded
                        config dict.
+        remote_rules:  When True, fetch newer rules from GitHub Pages if available
+                       and append them to the scan.
         (other args):  Direct pass-through from Click option values.
     """
     if verbose:
@@ -99,15 +108,23 @@ def _run_scan_command(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    # Wire remote rules: if --remote-rules flag is set (or config enables it),
+    # attempt to fetch a newer rules version from GitHub Pages. Use it as the
+    # extra rules_dir when available (supplements / overrides built-in rules).
+    effective_rules_dir = rules_dir
+    if remote_rules and not effective_rules_dir:
+        from tmac.remote_rules import get_remote_rules_dir as _get_remote
+        remote_dir = _get_remote()
+        if remote_dir:
+            effective_rules_dir = remote_dir
+            if not quiet:
+                click.echo(f"Using remote rules from cache: {remote_dir}", err=True)
+
     # F-5 fix: run scan with min_severity="all" so ALL findings are returned.
-    # Exit code is computed from unfiltered findings (--fail-on threshold).
-    # The --severity filter is applied only for DISPLAY (what goes into the report).
-    # This prevents the false negative where --severity critical + --fail-on high
-    # would silently suppress 5 High findings and exit 0.
     try:
         result = Scanner(parser=parser).run_scan(
             directory=directory,
-            rules_dir=rules_dir,
+            rules_dir=effective_rules_dir,
             exclude_patterns=list(exclude),
             min_severity="all",   # always fetch all findings; filter below for display
             verbose=verbose,
@@ -160,6 +177,7 @@ def _run_scan_command(
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+@click.option("--remote-rules", "remote_rules", is_flag=True, help="Download latest rules from GitHub Pages when available.")
 def scan(
     directory: str,
     report: str,
@@ -173,15 +191,17 @@ def scan(
     no_color: bool,
     with_diagram: bool,
     verbose: bool,
+    remote_rules: bool,
 ) -> None:
     """Scan Terraform / OpenTofu infrastructure code for STRIDE security threats."""
     _run_scan_command(
-        parser=Scanner().parser,  # TerraformParser (default)
+        parser=TerraformParser(),  # direct instantiation — no need to create a full Scanner
         report_prefix="tmac-report",
         directory=directory, report=report, output=output,
         rules_dir=rules_dir, config_path=config, fail_on=fail_on,
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+        remote_rules=remote_rules,
     )
 
 
@@ -198,6 +218,7 @@ def scan(
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+@click.option("--remote-rules", "remote_rules", is_flag=True, help="Download latest rules from GitHub Pages when available.")
 def cfn(
     directory: str,
     report: str,
@@ -211,6 +232,7 @@ def cfn(
     no_color: bool,
     with_diagram: bool,
     verbose: bool,
+    remote_rules: bool,
 ) -> None:
     """Scan AWS CloudFormation templates (YAML/JSON) for security threats."""
     _run_scan_command(
@@ -220,6 +242,7 @@ def cfn(
         rules_dir=rules_dir, config_path=config, fail_on=fail_on,
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+        remote_rules=remote_rules,
     )
 
 
@@ -236,6 +259,7 @@ def cfn(
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
 @click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
+@click.option("--remote-rules", "remote_rules", is_flag=True, help="Download latest rules from GitHub Pages when available.")
 def k8s(
     directory: str,
     report: str,
@@ -249,6 +273,7 @@ def k8s(
     no_color: bool,
     with_diagram: bool,
     verbose: bool,
+    remote_rules: bool,
 ) -> None:
     """Scan Kubernetes YAML manifests for STRIDE security threats."""
     _run_scan_command(
@@ -258,6 +283,7 @@ def k8s(
         rules_dir=rules_dir, config_path=config, fail_on=fail_on,
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+        remote_rules=remote_rules,
     )
 
 
@@ -274,6 +300,7 @@ def k8s(
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
 @click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
+@click.option("--remote-rules", "remote_rules", is_flag=True, help="Download latest rules from GitHub Pages when available.")
 def bicep(
     directory: str,
     report: str,
@@ -287,6 +314,7 @@ def bicep(
     no_color: bool,
     with_diagram: bool,
     verbose: bool,
+    remote_rules: bool,
 ) -> None:
     """Scan Azure Bicep (.bicep) and ARM templates (.json) for STRIDE security threats."""
     _run_scan_command(
@@ -296,6 +324,7 @@ def bicep(
         rules_dir=rules_dir, config_path=config, fail_on=fail_on,
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+        remote_rules=remote_rules,
     )
 
 
@@ -312,6 +341,7 @@ def bicep(
 @click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
 @click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
 @click.option("--diagram", "with_diagram", is_flag=True, help="Embed an architecture diagram (Mermaid) in HTML/MD reports.")
+@click.option("--remote-rules", "remote_rules", is_flag=True, help="Download latest rules from GitHub Pages when available.")
 def compose(
     directory: str,
     report: str,
@@ -325,6 +355,7 @@ def compose(
     no_color: bool,
     with_diagram: bool,
     verbose: bool,
+    remote_rules: bool,
 ) -> None:
     """Scan Docker Compose files for STRIDE security threats."""
     _run_scan_command(
@@ -334,6 +365,7 @@ def compose(
         rules_dir=rules_dir, config_path=config, fail_on=fail_on,
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
+        remote_rules=remote_rules,
     )
 
 
@@ -486,17 +518,31 @@ def helm_scan(
     threshold = (fail_on or "high").lower()
     min_sev = severity or "all"
 
+    # F-5 fix: run with min_severity="all" so ALL findings are returned.
+    # Exit code is computed from unfiltered findings. --severity filter applies to display only.
     try:
         result = Scanner(parser=parser).run_scan(
             directory=directory,
             rules_dir=rules_dir,
             exclude_patterns=list(exclude),
-            min_severity=min_sev,
+            min_severity="all",   # always fetch all; filter below for display
             verbose=verbose,
         )
     except ScanError as exc:
         click.echo(str(exc), err=True)
         sys.exit(3)
+
+    # Compute exit code from ALL findings (before display filter) — F-5 fix.
+    all_findings = result.findings
+
+    # Apply --severity filter for display/report only.
+    from tmac.engine.severity import filter_by_min_severity as _filter_sev
+    display_findings = _filter_sev(all_findings, min_sev)
+    from tmac.models.finding import ScanStatistics as _SS
+    result = result.model_copy(update={
+        "findings": display_findings,
+        "statistics": _SS.from_findings(display_findings, total_resources=result.statistics.total_resources),
+    })
 
     reporter: BaseReporter = get_reporter(fmt)
     with open(out_file, "w", encoding="utf-8") as fh:
@@ -508,7 +554,7 @@ def helm_scan(
             f"across {result.files_scanned} chart(s). Report saved to {out_file}"
         )
 
-    _exit_with_code(result.findings, threshold)
+    _exit_with_code(all_findings, threshold)
 
 
 @cli.command(name="cfn-plan")
@@ -1244,3 +1290,90 @@ th{{background:#f7f7f7}}</style></head>
 
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(content)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Version check and remote rules commands (v2.3.2)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@cli.command(name="version-check")
+@click.option("--force", "-f", is_flag=True, help="Bypass the 24-hour cache and always query PyPI.")
+def version_check(force: bool) -> None:
+    """Check whether a newer version of TMAC is available on PyPI.
+
+    Results are cached for 24 hours in ~/.tmac/update_check.json.
+    Set TMAC_NO_UPDATE_CHECK=1 to disable this check in CI environments.
+
+    \b
+    Exit codes:
+      0 — already on the latest version (or check failed silently)
+      1 — a newer version is available
+    """
+    from tmac.updater import check_for_update, print_update_notice, CURRENT_VERSION
+
+    click.echo(f"TMAC {CURRENT_VERSION} — checking for updates…")
+    latest = check_for_update(force=force)
+    if latest:
+        print_update_notice(latest, err=False)
+        sys.exit(1)
+    else:
+        click.echo("✓  You are on the latest version.")
+        sys.exit(0)
+
+
+@cli.command(name="update-rules")
+@click.option("--force", "-f", is_flag=True, help="Force re-download even if the cache is fresh.")
+@click.option("--clear", is_flag=True, help="Clear the local rules cache without downloading.")
+@click.option("--status", is_flag=True, help="Show cache status without downloading.")
+def update_rules(force: bool, clear: bool, status: bool) -> None:
+    """Download the latest TMAC threat rules from GitHub Pages.
+
+    Rules are cached in ~/.tmac/rules_cache/ for 24 hours. The tool uses remote
+    rules automatically when they are newer than the installed version. Use this
+    command to force a rules refresh between TMAC releases.
+
+    Set TMAC_NO_REMOTE_RULES=1 to disable remote rules entirely.
+
+    \b
+    Examples:
+        tmac update-rules               # download if newer version available
+        tmac update-rules --force       # force re-download
+        tmac update-rules --clear       # clear the local cache
+        tmac update-rules --status      # show cache status
+    """
+    from tmac.remote_rules import (
+        MANIFEST_CACHE, RULES_CACHE, LOCAL_RULES_VERSION,
+        clear_cache, get_remote_rules_dir,
+    )
+    import json as _json
+
+    if clear:
+        clear_cache()
+        click.echo("✓  Rules cache cleared.")
+        return
+
+    if status:
+        click.echo(f"Local rules version : {LOCAL_RULES_VERSION}")
+        click.echo(f"Cache directory     : {MANIFEST_CACHE.parent}")
+        if MANIFEST_CACHE.exists():
+            try:
+                with open(MANIFEST_CACHE) as f:
+                    m = _json.load(f)
+                click.echo(f"Cached manifest     : v{m.get('version', '?')} "
+                           f"({m.get('rules_count', '?')} rules)")
+            except Exception:
+                click.echo("Cached manifest     : (corrupt)")
+        else:
+            click.echo("Cached manifest     : (not cached)")
+        if RULES_CACHE.exists():
+            click.echo(f"Cached rules file   : {RULES_CACHE} ({RULES_CACHE.stat().st_size:,} bytes)")
+        else:
+            click.echo("Cached rules file   : (not cached)")
+        return
+
+    click.echo("Checking for remote rules update…")
+    rules_dir = get_remote_rules_dir(force=force)
+    if rules_dir:
+        click.echo(f"✓  Remote rules downloaded and cached in: {rules_dir}")
+    else:
+        click.echo("✓  Local rules are already up-to-date (or remote rules are unavailable).")

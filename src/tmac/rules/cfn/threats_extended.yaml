@@ -1,0 +1,850 @@
+version: "1.0"
+metadata:
+  cloud: aws
+  framework: STRIDE
+  iac: cloudformation
+  description: "Extended CFN rules — services not covered in threats.yaml (v2.3.2)"
+  maintainer: "TMAC Security Team"
+  last_updated: "2026-12-16"
+
+rules:
+
+  # ============================================================
+  # SECTION: Aurora / RDS DBCluster (AWS::RDS::DBCluster)
+  # ============================================================
+
+  - id: TMAC-CFN-AUR-001
+    name: "Aurora cluster without encryption at rest"
+    resource_type: "AWS::RDS::DBCluster"
+    check:
+      attribute: "StorageEncrypted"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The Aurora cluster does not have storage encryption enabled.
+      All data files, log files, backups, and snapshots are stored unencrypted.
+    mitigation: >
+      Set StorageEncrypted: true and KmsKeyId to a customer-managed KMS key.
+      Note: encryption can only be enabled when creating the cluster.
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Overview.Encryption.html"
+    tags: ["rds", "aurora", "encryption", "cfn"]
+
+  - id: TMAC-CFN-AUR-002
+    name: "Aurora cluster without deletion protection"
+    resource_type: "AWS::RDS::DBCluster"
+    check:
+      attribute: "DeletionProtection"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Denial of Service"
+    description: >
+      Deletion protection is not enabled on the Aurora cluster. An operator
+      or attacker with sufficient IAM permissions can delete the entire cluster
+      and all its data.
+    mitigation: "Set DeletionProtection: true for all production Aurora clusters."
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_DeleteCluster.html"
+    tags: ["rds", "aurora", "deletion-protection", "cfn"]
+
+  - id: TMAC-CFN-AUR-003
+    name: "Aurora cluster without automated backups"
+    resource_type: "AWS::RDS::DBCluster"
+    check:
+      attribute: "BackupRetentionPeriod"
+      condition: "equals"
+      values: [0, "0"]
+    severity: "High"
+    stride: "Denial of Service"
+    description: >
+      BackupRetentionPeriod is 0, disabling automated backups for the Aurora cluster.
+      If the cluster is corrupted or deleted, there is no automated recovery path.
+    mitigation: "Set BackupRetentionPeriod to at least 7 (7 days of automated backups)."
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Managing.Backups.html"
+    tags: ["rds", "aurora", "backup", "cfn"]
+
+  - id: TMAC-CFN-AUR-004
+    name: "Aurora cluster without IAM database authentication"
+    resource_type: "AWS::RDS::DBCluster"
+    check:
+      attribute: "EnableIAMDatabaseAuthentication"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "Medium"
+    stride: "Spoofing"
+    description: >
+      IAM database authentication is not enabled. Users authenticate with static
+      database passwords rather than short-lived IAM tokens, increasing the
+      credential exposure window.
+    mitigation: "Set EnableIAMDatabaseAuthentication: true and migrate to IAM auth tokens."
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/UsingWithRDS.IAMDBAuth.html"
+    tags: ["rds", "aurora", "authentication", "cfn"]
+
+  # ============================================================
+  # SECTION: Redshift (AWS::Redshift::Cluster)
+  # ============================================================
+
+  - id: TMAC-CFN-RS-001
+    name: "Redshift cluster not encrypted"
+    resource_type: "AWS::Redshift::Cluster"
+    check:
+      attribute: "Encrypted"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Encryption at rest is not enabled on the Redshift cluster.
+      All data files, metadata, and backups stored to S3 are unencrypted.
+    mitigation: "Set Encrypted: true and KmsKeyId to a customer-managed KMS key."
+    references:
+      - "https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-db-encryption.html"
+    tags: ["redshift", "encryption", "cfn"]
+
+  - id: TMAC-CFN-RS-002
+    name: "Redshift cluster publicly accessible"
+    resource_type: "AWS::Redshift::Cluster"
+    check:
+      attribute: "PubliclyAccessible"
+      condition: "equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The Redshift cluster endpoint is publicly accessible. Any client on the
+      internet can attempt to connect to the cluster.
+    mitigation: "Set PubliclyAccessible: false and place the cluster in private subnets."
+    references:
+      - "https://docs.aws.amazon.com/redshift/latest/mgmt/getting-started-cluster-in-vpc.html"
+    tags: ["redshift", "public-access", "cfn"]
+
+  - id: TMAC-CFN-RS-003
+    name: "Redshift cluster without audit logging"
+    resource_type: "AWS::Redshift::Cluster"
+    check:
+      attribute: "LoggingProperties"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Audit logging is not configured for the Redshift cluster. User activity,
+      connection events, and SQL queries are not captured.
+    mitigation: "Configure LoggingProperties with a BucketName for connection and user activity logs."
+    references:
+      - "https://docs.aws.amazon.com/redshift/latest/mgmt/db-auditing.html"
+    tags: ["redshift", "logging", "cfn"]
+
+  - id: TMAC-CFN-RS-004
+    name: "Redshift cluster without automated snapshots"
+    resource_type: "AWS::Redshift::Cluster"
+    check:
+      attribute: "AutomatedSnapshotRetentionPeriod"
+      condition: "equals"
+      values: [0, "0"]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      Automated snapshot retention is set to 0, disabling automatic snapshots.
+      There is no automated recovery path for data loss.
+    mitigation: "Set AutomatedSnapshotRetentionPeriod to at least 7."
+    references:
+      - "https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-snapshots.html"
+    tags: ["redshift", "backup", "cfn"]
+
+  # ============================================================
+  # SECTION: Neptune (AWS::Neptune::DBCluster)
+  # ============================================================
+
+  - id: TMAC-CFN-NEP-001
+    name: "Neptune cluster without encryption at rest"
+    resource_type: "AWS::Neptune::DBCluster"
+    check:
+      attribute: "StorageEncrypted"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Storage encryption is not enabled on the Neptune graph database cluster.
+      Graph data, backups, and transaction logs are stored unencrypted.
+    mitigation: "Set StorageEncrypted: true and KmsKeyId to a CMK."
+    references:
+      - "https://docs.aws.amazon.com/neptune/latest/userguide/encrypt.html"
+    tags: ["neptune", "encryption", "cfn"]
+
+  - id: TMAC-CFN-NEP-002
+    name: "Neptune cluster without deletion protection"
+    resource_type: "AWS::Neptune::DBCluster"
+    check:
+      attribute: "DeletionProtection"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Denial of Service"
+    description: >
+      Deletion protection is not enabled on the Neptune cluster.
+    mitigation: "Set DeletionProtection: true."
+    references:
+      - "https://docs.aws.amazon.com/neptune/latest/userguide/cluster-delete.html"
+    tags: ["neptune", "deletion-protection", "cfn"]
+
+  - id: TMAC-CFN-NEP-003
+    name: "Neptune cluster without automated backups"
+    resource_type: "AWS::Neptune::DBCluster"
+    check:
+      attribute: "BackupRetentionPeriod"
+      condition: "equals"
+      values: [0, "0"]
+    severity: "Medium"
+    stride: "Denial of Service"
+    description: >
+      Automated backups are disabled for the Neptune cluster.
+    mitigation: "Set BackupRetentionPeriod to at least 7."
+    references:
+      - "https://docs.aws.amazon.com/neptune/latest/userguide/backup-restore.html"
+    tags: ["neptune", "backup", "cfn"]
+
+  # ============================================================
+  # SECTION: DocumentDB (AWS::DocDB::DBCluster)
+  # ============================================================
+
+  - id: TMAC-CFN-DDB-004
+    name: "DocumentDB cluster without encryption at rest"
+    resource_type: "AWS::DocDB::DBCluster"
+    check:
+      attribute: "StorageEncrypted"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      Storage encryption is not enabled on the DocumentDB cluster.
+    mitigation: "Set StorageEncrypted: true and KmsKeyId to a CMK."
+    references:
+      - "https://docs.aws.amazon.com/documentdb/latest/developerguide/encryption-at-rest.html"
+    tags: ["documentdb", "encryption", "cfn"]
+
+  - id: TMAC-CFN-DDB-005
+    name: "DocumentDB cluster without deletion protection"
+    resource_type: "AWS::DocDB::DBCluster"
+    check:
+      attribute: "DeletionProtection"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Denial of Service"
+    description: >
+      Deletion protection is not enabled on the DocumentDB cluster.
+    mitigation: "Set DeletionProtection: true."
+    references:
+      - "https://docs.aws.amazon.com/documentdb/latest/developerguide/db-cluster-delete.html"
+    tags: ["documentdb", "deletion-protection", "cfn"]
+
+  - id: TMAC-CFN-DDB-006
+    name: "DocumentDB cluster without CloudWatch log export"
+    resource_type: "AWS::DocDB::DBCluster"
+    check:
+      attribute: "EnableCloudwatchLogsExports"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      No CloudWatch Logs export is configured for the DocumentDB cluster.
+      Audit and profiler logs are not captured.
+    mitigation: "Set EnableCloudwatchLogsExports: [audit, profiler]."
+    references:
+      - "https://docs.aws.amazon.com/documentdb/latest/developerguide/event-auditing.html"
+    tags: ["documentdb", "logging", "cfn"]
+
+  # ============================================================
+  # SECTION: EC2 Subnets (AWS::EC2::Subnet)
+  # ============================================================
+
+  - id: TMAC-CFN-SUBNET-001
+    name: "EC2 subnet auto-assigns public IP addresses"
+    resource_type: "AWS::EC2::Subnet"
+    check:
+      attribute: "MapPublicIpOnLaunch"
+      condition: "equals"
+      values: [true, "true"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      MapPublicIpOnLaunch is true. Every EC2 instance launched in this subnet
+      automatically receives a public IP, exposing it directly to the internet.
+    mitigation: >
+      Set MapPublicIpOnLaunch: false. Use private subnets for workloads and expose
+      services through a load balancer or NAT Gateway.
+    references:
+      - "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-ip-addressing.html"
+    tags: ["ec2", "subnet", "public-ip", "cfn"]
+
+  # ============================================================
+  # SECTION: GuardDuty (AWS::GuardDuty::Detector)
+  # ============================================================
+
+  - id: TMAC-CFN-GD-001
+    name: "GuardDuty detector not enabled"
+    resource_type: "AWS::GuardDuty::Detector"
+    check:
+      attribute: "Enable"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "High"
+    stride: "Repudiation"
+    description: >
+      GuardDuty is defined but not enabled. Threat detection for the account
+      is disabled — malicious activity such as compromised credentials, crypto-mining,
+      and data exfiltration will not be detected.
+    mitigation: "Set Enable: true."
+    references:
+      - "https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_findings.html"
+    tags: ["guardduty", "threat-detection", "cfn"]
+
+  - id: TMAC-CFN-GD-002
+    name: "GuardDuty detector with infrequent finding updates"
+    resource_type: "AWS::GuardDuty::Detector"
+    check:
+      attribute: "FindingPublishingFrequency"
+      condition: "in"
+      values: ["SIX_HOURS", null]
+    severity: "Low"
+    stride: "Repudiation"
+    description: >
+      GuardDuty is configured to publish findings every 6 hours (default).
+      For active incidents, this delay can significantly slow detection and response.
+    mitigation: "Set FindingPublishingFrequency: FIFTEEN_MINUTES for production accounts."
+    references:
+      - "https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_findings_cloudwatch.html"
+    tags: ["guardduty", "response-time", "cfn"]
+
+  # ============================================================
+  # SECTION: AWS Config (AWS::Config::ConfigurationRecorder)
+  # ============================================================
+
+  - id: TMAC-CFN-CFG-001
+    name: "Config recorder not recording all resource types"
+    resource_type: "AWS::Config::ConfigurationRecorder"
+    check:
+      attribute: "RecordingGroup.AllSupported"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      AWS Config is not configured to record all supported resource types.
+      Configuration changes to unmonitored resources will not be tracked,
+      creating blind spots in the compliance and audit posture.
+    mitigation: "Set RecordingGroup.AllSupported: true and IncludeGlobalResourceTypes: true."
+    references:
+      - "https://docs.aws.amazon.com/config/latest/developerguide/select-resources.html"
+    tags: ["config", "compliance", "cfn"]
+
+  - id: TMAC-CFN-CFG-002
+    name: "Config recorder not recording global resource types"
+    resource_type: "AWS::Config::ConfigurationRecorder"
+    check:
+      attribute: "RecordingGroup.IncludeGlobalResourceTypes"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Global resource types (IAM users, roles, policies) are not included in
+      the Config recording. IAM changes will not be tracked.
+    mitigation: "Set RecordingGroup.IncludeGlobalResourceTypes: true."
+    references:
+      - "https://docs.aws.amazon.com/config/latest/developerguide/select-resources.html"
+    tags: ["config", "iam", "compliance", "cfn"]
+
+  # ============================================================
+  # SECTION: Security Hub (AWS::SecurityHub::Hub)
+  # ============================================================
+
+  - id: TMAC-CFN-SH-001
+    name: "Security Hub without auto-enable controls"
+    resource_type: "AWS::SecurityHub::Hub"
+    check:
+      attribute: "AutoEnableControls"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Security Hub is not configured to automatically enable new security
+      controls as they become available. New AWS security best practices
+      will not be enforced automatically.
+    mitigation: "Set AutoEnableControls: true."
+    references:
+      - "https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-standards-controls-auto-enable.html"
+    tags: ["security-hub", "compliance", "cfn"]
+
+  # ============================================================
+  # SECTION: Macie (AWS::Macie::Session)
+  # ============================================================
+
+  - id: TMAC-CFN-MACIE-001
+    name: "Amazon Macie not enabled"
+    resource_type: "AWS::Macie::Session"
+    check:
+      attribute: "Status"
+      condition: "not_equals"
+      values: ["ENABLED"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      Amazon Macie is defined but not enabled. Macie is not actively discovering
+      and protecting sensitive data (PII, financial data, credentials) stored in S3.
+    mitigation: "Set Status: ENABLED."
+    references:
+      - "https://docs.aws.amazon.com/macie/latest/user/getting-started.html"
+    tags: ["macie", "pii", "data-discovery", "cfn"]
+
+  # ============================================================
+  # SECTION: ECS Cluster (AWS::ECS::Cluster)
+  # ============================================================
+
+  - id: TMAC-CFN-ECSC-001
+    name: "ECS cluster without Container Insights"
+    resource_type: "AWS::ECS::Cluster"
+    check:
+      attribute: "ClusterSettings"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Repudiation"
+    description: >
+      Container Insights is not configured for the ECS cluster. Without it,
+      CPU, memory, network, and disk metrics for tasks and services are not
+      collected in CloudWatch, limiting observability for security investigations.
+    mitigation: >
+      Add ClusterSettings with [{Name: containerInsights, Value: enabled}].
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-container-insights.html"
+    tags: ["ecs", "monitoring", "observability", "cfn"]
+
+  - id: TMAC-CFN-ECSC-002
+    name: "ECS cluster with execute command logging disabled"
+    resource_type: "AWS::ECS::Cluster"
+    check:
+      attribute: "Configuration.ExecuteCommandConfiguration.Logging"
+      condition: "in"
+      values: ["NONE", null]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      ECS Exec logging is disabled or not configured. When developers use
+      `ecs execute-command` to shell into containers, the commands are not
+      logged, making forensic investigation impossible.
+    mitigation: >
+      Set Configuration.ExecuteCommandConfiguration.Logging: OVERRIDE or DEFAULT
+      and configure a CloudWatch log group or S3 bucket.
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-exec.html"
+    tags: ["ecs", "exec-logging", "repudiation", "cfn"]
+
+  # ============================================================
+  # SECTION: Athena (AWS::Athena::WorkGroup)
+  # ============================================================
+
+  - id: TMAC-CFN-ATH-001
+    name: "Athena workgroup without query result encryption"
+    resource_type: "AWS::Athena::WorkGroup"
+    check:
+      attribute: "WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      Query results are stored in S3 without encryption configuration.
+      Sensitive data returned by SQL queries is stored unencrypted in S3.
+    mitigation: >
+      Configure WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration
+      with EncryptionOption: SSE_KMS and KmsKey.
+    references:
+      - "https://docs.aws.amazon.com/athena/latest/ug/encrypting-query-results.html"
+    tags: ["athena", "encryption", "cfn"]
+
+  - id: TMAC-CFN-ATH-002
+    name: "Athena workgroup does not enforce workgroup settings"
+    resource_type: "AWS::Athena::WorkGroup"
+    check:
+      attribute: "WorkGroupConfiguration.EnforceWorkGroupConfiguration"
+      condition: "not_equals"
+      values: [true, "true"]
+    severity: "Low"
+    stride: "Information Disclosure"
+    description: >
+      EnforceWorkGroupConfiguration is false (default). Users can override
+      workgroup settings (encryption, result location) in their queries,
+      bypassing security controls.
+    mitigation: "Set WorkGroupConfiguration.EnforceWorkGroupConfiguration: true."
+    references:
+      - "https://docs.aws.amazon.com/athena/latest/ug/workgroups-settings-override.html"
+    tags: ["athena", "enforcement", "cfn"]
+
+  # ============================================================
+  # SECTION: EMR (AWS::EMR::Cluster)
+  # ============================================================
+
+  - id: TMAC-CFN-EMR-001
+    name: "EMR cluster without encryption in transit"
+    resource_type: "AWS::EMR::Cluster"
+    check:
+      attribute: "SecurityConfiguration"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      No security configuration is associated with the EMR cluster.
+      Without a security configuration, encryption in transit (TLS) and
+      at rest are not enforced — data flowing between EMR nodes is unencrypted.
+    mitigation: >
+      Create an AWS::EMR::SecurityConfiguration resource with encryption settings
+      and reference it via SecurityConfiguration.
+    references:
+      - "https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-data-encryption-options.html"
+    tags: ["emr", "encryption", "cfn"]
+
+  - id: TMAC-CFN-EMR-002
+    name: "EMR cluster with master node publicly accessible"
+    resource_type: "AWS::EMR::Cluster"
+    check:
+      attribute: "Instances.MasterInstanceGroup"
+      condition: "exists"
+      and_check:
+        attribute: "Instances.Ec2SubnetId"
+        condition: "not_exists"
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      No VPC subnet is configured for the EMR cluster. Without a subnet,
+      instances may launch in the default VPC with public IPs.
+    mitigation: >
+      Set Instances.Ec2SubnetId to a private subnet ARN inside your VPC.
+    references:
+      - "https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-clusters-in-a-vpc.html"
+    tags: ["emr", "network", "cfn"]
+
+  - id: TMAC-CFN-EMR-003
+    name: "EMR cluster with logging disabled"
+    resource_type: "AWS::EMR::Cluster"
+    check:
+      attribute: "LogUri"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      LogUri is not configured. EMR cluster, task, and step logs are not
+      persisted to S3, making post-incident forensics and compliance auditing impossible.
+    mitigation: "Set LogUri to an s3:// URI in a bucket under your control."
+    references:
+      - "https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-manage-view-web-log-files.html"
+    tags: ["emr", "logging", "cfn"]
+
+  # ============================================================
+  # SECTION: Route 53 (AWS::Route53::HostedZone)
+  # ============================================================
+
+  - id: TMAC-CFN-R53-001
+    name: "Route 53 hosted zone without query logging"
+    resource_type: "AWS::Route53::HostedZone"
+    check:
+      attribute: "QueryLoggingConfig"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Repudiation"
+    description: >
+      DNS query logging is not enabled for this hosted zone. DNS queries resolved
+      by Route 53 are not logged, missing data exfiltration via DNS tunneling
+      and other DNS-based attack indicators.
+    mitigation: >
+      Add QueryLoggingConfig with a CloudWatchLogsLogGroupArn to capture DNS queries.
+    references:
+      - "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/query-logs.html"
+    tags: ["route53", "dns", "logging", "cfn"]
+
+  # ============================================================
+  # SECTION: CloudWatch Logs (AWS::Logs::LogGroup)
+  # ============================================================
+
+  - id: TMAC-CFN-LOG-001
+    name: "CloudWatch Log Group without retention policy"
+    resource_type: "AWS::Logs::LogGroup"
+    check:
+      attribute: "RetentionInDays"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Repudiation"
+    description: >
+      No retention policy is set on the CloudWatch Log Group. Logs are retained
+      indefinitely, which can lead to unbounded storage costs and may conflict
+      with data-minimization compliance requirements (GDPR, HIPAA).
+    mitigation: "Set RetentionInDays to an appropriate value (e.g. 90 or 365)."
+    references:
+      - "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html"
+    tags: ["cloudwatch", "logs", "retention", "cfn"]
+
+  - id: TMAC-CFN-LOG-002
+    name: "CloudWatch Log Group without KMS encryption"
+    resource_type: "AWS::Logs::LogGroup"
+    check:
+      attribute: "KmsKeyId"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      No KMS key is associated with the CloudWatch Log Group. Log data is
+      encrypted with the AWS-managed service key rather than a customer-managed
+      key, limiting access control and auditability.
+    mitigation: "Set KmsKeyId to a CMK ARN and grant CloudWatch Logs access via key policy."
+    references:
+      - "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html"
+    tags: ["cloudwatch", "logs", "encryption", "cfn"]
+
+  # ============================================================
+  # SECTION: SSM Parameter Store (AWS::SSM::Parameter)
+  # ============================================================
+
+  - id: TMAC-CFN-SSM-001
+    name: "SSM Parameter uses String type instead of SecureString"
+    resource_type: "AWS::SSM::Parameter"
+    check:
+      attribute: "Type"
+      condition: "equals"
+      values: ["String"]
+      and_check:
+        attribute: "Name"
+        condition: "regex"
+        values: ['(?i)(password|passwd|secret|token|api.?key|private.?key|credential)']
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A parameter with a name suggesting it contains a secret is stored as a
+      plain String rather than SecureString. The value is stored unencrypted
+      and readable by anyone with ssm:GetParameter permission.
+    mitigation: "Change the parameter Type to SecureString with a customer-managed KMS key."
+    references:
+      - "https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-securestring.html"
+    tags: ["ssm", "secrets", "encryption", "cfn"]
+
+  # ============================================================
+  # SECTION: CloudWatch Alarms (AWS::CloudWatch::Alarm)
+  # ============================================================
+
+  - id: TMAC-CFN-CWA-001
+    name: "CloudWatch Alarm with actions disabled"
+    resource_type: "AWS::CloudWatch::Alarm"
+    check:
+      attribute: "ActionsEnabled"
+      condition: "equals"
+      values: [false, "false"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      ActionsEnabled is false. Alarm actions (SNS notifications, Auto Scaling)
+      will not fire even when the alarm threshold is breached — security alerts
+      will be silently suppressed.
+    mitigation: "Set ActionsEnabled: true and configure AlarmActions."
+    references:
+      - "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/AlarmThatSendsEmail.html"
+    tags: ["cloudwatch", "alarms", "monitoring", "cfn"]
+
+  # ============================================================
+  # SECTION: API Gateway V2 (HTTP API) (AWS::ApiGatewayV2::Api)
+  # ============================================================
+
+  - id: TMAC-CFN-APIV2-001
+    name: "API Gateway V2 (HTTP API) without default authorization"
+    resource_type: "AWS::ApiGatewayV2::Api"
+    check:
+      attribute: "CorsConfiguration.AllowOrigins"
+      condition: "contains"
+      values: ["*"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The HTTP API allows CORS requests from any origin (AllowOrigins: ['*']).
+      This disables cross-origin browser protections, potentially allowing
+      malicious sites to make authenticated API calls on behalf of users.
+    mitigation: >
+      Restrict CorsConfiguration.AllowOrigins to your known frontend origins.
+    references:
+      - "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-cors.html"
+    tags: ["apigateway", "cors", "cfn"]
+
+  - id: TMAC-CFN-APIV2-002
+    name: "API Gateway V2 stage without access logging"
+    resource_type: "AWS::ApiGatewayV2::Stage"
+    check:
+      attribute: "AccessLogSettings"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Access logging is not configured for this HTTP API stage.
+      Requests (source IP, method, status, latency) are not captured.
+    mitigation: >
+      Configure AccessLogSettings with a DestinationArn pointing to a
+      CloudWatch Log Group.
+    references:
+      - "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-logging.html"
+    tags: ["apigateway", "logging", "cfn"]
+
+  # ============================================================
+  # SECTION: Kinesis Stream — additional rules
+  # ============================================================
+
+  - id: TMAC-CFN-KN-002
+    name: "Kinesis stream with short retention period"
+    resource_type: "AWS::Kinesis::Stream"
+    check:
+      attribute: "RetentionPeriodHours"
+      condition: "equals"
+      values: [24, "24"]
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      The Kinesis stream uses the default 24-hour retention period. If a
+      consumer is unavailable for more than 24 hours (e.g. during an incident),
+      records will be lost permanently.
+    mitigation: "Set RetentionPeriodHours to at least 168 (7 days) for resilience."
+    references:
+      - "https://docs.aws.amazon.com/streams/latest/dev/kinesis-extended-retention.html"
+    tags: ["kinesis", "retention", "cfn"]
+
+  # ============================================================
+  # SECTION: IAM AccessKey (AWS::IAM::AccessKey)
+  # ============================================================
+
+  - id: TMAC-CFN-IAM-012
+    name: "IAM access key created in CloudFormation template"
+    resource_type: "AWS::IAM::AccessKey"
+    check:
+      attribute: "UserName"
+      condition: "exists"
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      A long-term IAM access key is being created by this CloudFormation template.
+      Long-term credentials are a frequent source of account compromise — they
+      never expire, may be leaked in source control, and are hard to rotate.
+    mitigation: >
+      Replace long-term access keys with short-term credentials via IAM roles,
+      IAM Identity Center (SSO), or OIDC federation. If access keys are required,
+      use Secrets Manager to store and rotate them automatically.
+    references:
+      - "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#bp-workloads-use-roles"
+    tags: ["iam", "access-keys", "long-term-credentials", "cfn"]
+
+  # ============================================================
+  # SECTION: SNS Topic Policy (AWS::SNS::TopicPolicy)
+  # ============================================================
+
+  - id: TMAC-CFN-SNSP-001
+    name: "SNS topic policy allows access from any principal"
+    resource_type: "AWS::SNS::TopicPolicy"
+    check:
+      attribute: "PolicyDocument.Statement.Principal"
+      condition: "regex"
+      values: ['^\*$|''\*''']
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The SNS topic policy contains a statement with Principal: '*' (wildcard).
+      Any AWS principal — including unauthenticated API calls — can access
+      the topic to publish or subscribe.
+    mitigation: >
+      Replace Principal: '*' with specific AWS account IDs, IAM roles, or
+      services. Use Condition keys to restrict access further.
+    references:
+      - "https://docs.aws.amazon.com/sns/latest/dg/sns-access-policy-use-cases.html"
+    tags: ["sns", "policy", "access-control", "cfn"]
+
+  # ============================================================
+  # SECTION: SQS Queue Policy (AWS::SQS::QueuePolicy)
+  # ============================================================
+
+  - id: TMAC-CFN-SQSP-001
+    name: "SQS queue policy allows access from any principal"
+    resource_type: "AWS::SQS::QueuePolicy"
+    check:
+      attribute: "PolicyDocument.Statement.Principal"
+      condition: "regex"
+      values: ['^\*$|''\*''']
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The SQS queue policy contains a statement with Principal: '*'.
+      Any AWS principal can send, receive, or delete messages from the queue.
+    mitigation: >
+      Replace Principal: '*' with specific account IDs, roles, or services.
+    references:
+      - "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-security-best-practices.html"
+    tags: ["sqs", "policy", "access-control", "cfn"]
+
+  # ============================================================
+  # SECTION: EC2 Launch Template — IMDSv2
+  # ============================================================
+
+  - id: TMAC-CFN-EC2-007
+    name: "Launch Template missing MetadataOptions (IMDSv1 is the AWS default)"
+    resource_type: "AWS::EC2::LaunchTemplate"
+    check:
+      attribute: "LaunchTemplateData.MetadataOptions"
+      condition: "not_exists"
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      No MetadataOptions is defined in the Launch Template. AWS defaults to allowing
+      IMDSv1 (HttpTokens: optional), which is exploitable via SSRF.
+    mitigation: >
+      Add LaunchTemplateData.MetadataOptions with HttpTokens: required.
+    references:
+      - "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html"
+    tags: ["ec2", "launch-template", "imdsv2", "ssrf", "cfn"]
+
+  # ============================================================
+  # SECTION: EC2 Instance — Monitoring
+  # ============================================================
+
+  - id: TMAC-CFN-EC2-008
+    name: "EC2 instance without detailed monitoring enabled"
+    resource_type: "AWS::EC2::Instance"
+    check:
+      attribute: "Monitoring"
+      condition: "not_exists"
+    severity: "Info"
+    stride: "Repudiation"
+    description: >
+      Detailed CloudWatch monitoring is not enabled. The default basic monitoring
+      provides metrics at 5-minute intervals; with an active breach, 5-minute
+      granularity may delay detection and incident response.
+    mitigation: "Set Monitoring: true to enable 1-minute CloudWatch metrics."
+    references:
+      - "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-cloudwatch-new.html"
+    tags: ["ec2", "monitoring", "cfn"]
+
+  # ============================================================
+  # SECTION: RDS Cluster (Aurora) — Logging
+  # ============================================================
+
+  - id: TMAC-CFN-AUR-005
+    name: "Aurora cluster without CloudWatch log export"
+    resource_type: "AWS::RDS::DBCluster"
+    check:
+      attribute: "EnableCloudwatchLogsExports"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      No CloudWatch Logs export is configured for the Aurora cluster. Engine
+      logs (audit, error, general, slowquery) are not captured.
+    mitigation: "Set EnableCloudwatchLogsExports with the appropriate log types for the engine."
+    references:
+      - "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_LogAccess.Procedural.UploadtoCloudWatch.html"
+    tags: ["rds", "aurora", "logging", "cfn"]

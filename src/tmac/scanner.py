@@ -35,7 +35,7 @@ DEFAULT_EXCLUDED_DIRS = frozenset({
 #: File NAMES (not patterns) that are always excluded from scanning.
 NEVER_SCAN_FILENAMES: frozenset[str] = frozenset({
     # AWS credentials
-    "credentials", "credentials.json",
+    "credentials", "credentials.json", "credentials.yaml", "credentials.yml",
     # Kubernetes config
     "kubeconfig", ".kubeconfig",
     # GCP service account
@@ -202,10 +202,21 @@ class Scanner:
                 issues.append(ScanIssue(kind="parse", file_path=str(file), message=str(e)))
                 continue
             all_resources.extend(resources)
-            # Merge per-file ignore maps (merge_ignores imported at module level)
-            for res_name, rules_list in self.parser.get_ignore_map(str(file)).items():
-                existing = combined_ignore_map.get(res_name, [])
-                combined_ignore_map[res_name] = merge_ignores(existing, rules_list)
+            # Optimization: if the parser embeds _tmac_ignore in resource attributes
+            # (CFN, K8s, Bicep, Compose, Helm parsers), extract ignore info directly
+            # from the already-parsed resources to avoid a second full parse.
+            # TerraformParser uses a separate HCL-based ignore_map that requires its
+            # own get_ignore_map() call.
+            if any("_tmac_ignore" in r.attributes for r in resources):
+                for r in resources:
+                    ignores = r.attributes.get("_tmac_ignore", [])
+                    if ignores:
+                        existing = combined_ignore_map.get(r.name, [])
+                        combined_ignore_map[r.name] = merge_ignores(existing, ignores)
+            else:
+                for res_name, rules_list in self.parser.get_ignore_map(str(file)).items():
+                    existing = combined_ignore_map.get(res_name, [])
+                    combined_ignore_map[res_name] = merge_ignores(existing, rules_list)
 
         # Load rules
         extra_dir = rules_dir or cfg.get("scan", {}).get("rules_dir")
