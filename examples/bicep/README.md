@@ -1,4 +1,4 @@
-# Azure Bicep Example — TMAC v2.3.0
+# Azure Bicep Example — TMAC v2.3.1
 
 Webapp Azure infrastructure with insecure and secure resource pairs.
 

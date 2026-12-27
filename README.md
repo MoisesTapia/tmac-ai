@@ -6,7 +6,7 @@
 
 **Static STRIDE security analysis for every major IaC format, powered by a pluggable rule engine.**
 
-![Version](https://img.shields.io/badge/version-2.3.0%20%22Mitla%22-blue)
+![Version](https://img.shields.io/badge/version-2.3.1%20%22Mitla%22-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Rules](https://img.shields.io/badge/rules-1440%2B-orange)

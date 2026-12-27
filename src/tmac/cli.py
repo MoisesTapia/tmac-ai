@@ -31,7 +31,7 @@ class _SecureGroup(SecureCLI, click.Group):
 
 
 @click.group(cls=_SecureGroup)
-@click.version_option(version="2.3.0", prog_name="TMAC")
+@click.version_option(version="2.3.1", prog_name="TMAC")
 def cli() -> None:
     """TMAC (Threat Modeling as Code) - Static Analysis for IaC."""
     pass
@@ -801,7 +801,7 @@ if __name__ == "__main__":
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# AWS Runtime Scan commands (v2.3.0)
+# AWS Runtime Scan commands (v2.3.1)
 # ─────────────────────────────────────────────────────────────────────────────
 
 @cli.command(name="aws-scan")

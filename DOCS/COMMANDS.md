@@ -1,4 +1,4 @@
-# Command Reference — TMAC v2.3.0
+# Command Reference — TMAC v2.3.1
 
 TMAC exposes nine subcommands through the `tmac` CLI:
 

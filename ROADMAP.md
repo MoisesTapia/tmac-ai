@@ -7,7 +7,7 @@ The roadmap is structured into six phases: Foundation → CI/CD Native → Platf
 
 ---
 
-## Current Release Status (v2.3.0 "Mitla")
+## Current Release Status (v2.3.1 "Mitla")
 
 | Feature | Status | Version |
 |---|---|---|
@@ -27,6 +27,7 @@ The roadmap is structured into six phases: Foundation → CI/CD Native → Platf
 | MCP runtime tools (`tmac_runtime_scan`, `tmac_drift_check`) | ✅ Released | v2.3.0 |
 | VS Code Extension (Marketplace, all 5 IaC formats + Helm) | ✅ Released | v0.3.0 |
 | GitHub Marketplace Action | ✅ Released | v2.3.0 |
+| ASVS V16.5 error handling + credential protection | ✅ Released | v2.3.1 |
 | **GCP rules** (Google Cloud) | 🔜 Planned | v2.4.0 |
 | **VS Code AWS Runtime Scan** | 🔜 Planned | v0.4.0 |
 | **Dashboard (FastAPI + HTMX multi-repo)** | 🔜 Planned | v2.5.0 |

@@ -7,6 +7,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.3.1] — "Mitla" — 2026-12-23
+
+### Security — OWASP ASVS 5.0 V16.5 Error Handling
+
+- **V16.5.1 — Generic error messages with reference IDs** (`src/tmac/errors.py`):
+  Unexpected errors now show a safe generic message with a unique reference ID
+  (`ERR-XXXXXXXX`). Full details are logged internally at ERROR level, never
+  exposed to stdout/stderr in production mode.
+
+- **V16.5.2 — Exception handling throughout the codebase**: `handle_unexpected_error()`
+  wraps every unexpected exception — logs the full traceback internally, shows only
+  the reference ID to the user. `--verbose` flag explicitly opts into full details.
+
+- **V16.5.3 — Global catch-all handler**: `SecureCLI` mixin added to the CLI group.
+  Any unhandled `Exception` is caught, logged, and shown as a generic message.
+  Click-internal exceptions (`ClickException`, `Exit`, `Abort`, `SystemExit`,
+  `KeyboardInterrupt`) propagate unchanged.
+
+### Security — Credential and sensitive file protection (Fail Secure)
+
+The scanner and VS Code extension now explicitly block scanning of files that
+may contain API keys, AWS credentials, private keys, or other secrets.
+
+**Python scanner** (`src/tmac/scanner.py`):
+- 17 `NEVER_SCAN_FILENAMES`: `.env`, `credentials`, `terraform.tfstate`,
+  `id_rsa`, `id_ed25519`, `kubeconfig`, `service-account.json`, etc.
+- 8 `NEVER_SCAN_EXTENSIONS`: `.pem`, `.key`, `.p12`, `.pfx`, `.crt`, `.cer`,
+  `.der`, `.secret`
+- 8 `CREDENTIAL_DIRS` never traversed: `.ssh`, `.aws`, `.gcp`, `.azure`,
+  `.kube`, `.gnupg`, `.gpg`, `.vault`
+- `.env*` and `*.tfvars` blocked by pattern
+- `is_credential_file(Path)` exported for use by other components
+
+**VS Code extension** (`src/engine/scanEngine.ts`):
+- `CREDENTIAL_FILE_PATTERNS`: 11 RegExp patterns
+- `CREDENTIAL_DIRS`: 8 protected directory names
+- `isCredentialFile(filePath)`: exported function
+- `isSupportedIacFile()` returns `false` for credential files
+- Warning logged to Output Channel when a credential file is saved
+
+### Fixed — 46 bugs from comprehensive audit
+
+7 waves of bug fixes applied since v2.3.0:
+
+**Critical bugs:**
+- `entrypoint.sh`: `format: all` (the GitHub Action default) was rejected with
+  exit 3 — the case statement didn't handle it
+- `CloudFormationParser.get_ignore_map()`: accessed `r.ignored_rules` (non-existent
+  field on `ResourceModel`) → `AttributeError` on every CFN file. `# tmac:ignore`
+  was completely non-functional for CloudFormation. Fixed: use `_tmac_ignore`
+  attribute (same pattern as K8s, Bicep, Compose)
+- `_StdlibHttpTransport`: `urllib.urlopen()` raises `HTTPError` for 4xx/5xx but
+  the publisher expected `HttpResponse(status=403)` — publisher error handling
+  never triggered
+
+**Security bugs (CI/CD):**
+- Expression injection via `${{ github.base_ref }}` in `tmac.yml` shell block
+- `pypa/gh-action-pypi-publish@release/v1` unpinned (OIDC PyPI publishing)
+- 10 additional GitHub Actions without SHA pinning
+
+**Other bugs fixed:**
+- `CIRunner._compute_exit_code` was inconsistent with `cli._exit_with_code`
+- `HelmParser` used `TerraformEdgeExtractor` for K8s resources
+- `DeltaScanner` read plan file twice (double error reporting)
+- `SARIF informationUri` pointed to `github.com/tmac-security/tmac` (non-existent)
+- `Bicep parser` computed dead `line_map` dict (double regex pass)
+- `Anthropic provider` ignored `timeout` parameter
+- `compose.py` docstring claimed volumes/networks are extracted (they're not)
+- `src/tmac/__init__.py` had `__version__ = "1.0.0"` (frozen at initial commit)
+- `cloudtrail.py` had bare `except Exception: pass` (silent false negatives)
+- 30+ additional code quality fixes
+
+### Added — 92 new tests (637 → 729 total)
+
+- `test_cfn_parser.py` (25 tests): CloudFormationParser including the fixed
+  `get_ignore_map()` and scanner integration with tmac:ignore
+- `test_cli_commands.py` (49 tests): All CLI commands, every flag, exit codes,
+  SARIF URI correctness
+- `test_drift_detector.py` (18 tests): DriftDetector GHOST/ORPHAN/DRIFT detection
+
+### Changed
+
+- New logo: `images/tmac-second-logo.{png,jpeg}` — TMAC Threat Modeling as Code
+  · AI Powered design. Used in README banner, GitHub Pages hero, VS Code Marketplace.
+- VS Code extension: v0.3.1 → v0.3.2 (credential file protection, security improvements)
+
+---
+
 ## [2.3.0] — "Mitla" — 2026-12-23
 
 ### Added — Helm Charts support + MCP runtime tools + multi-hop graph
