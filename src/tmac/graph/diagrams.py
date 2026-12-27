@@ -16,7 +16,12 @@ from tmac.graph.builder import ResourceGraph
 
 
 def _sanitize_id(node_id: str) -> str:
-    """Convert 'aws_vpc.main' into an id that is safe for Mermaid/DOT."""
+    """Convert 'aws_vpc.main' into an id that is safe for Mermaid/DOT.
+
+    Dots and hyphens both become underscores. The resulting ID is unique
+    as long as the original IDs only differ by alphanumeric/underscore
+    characters (the common case for Terraform resource names).
+    """
     return re.sub(r"[^A-Za-z0-9_]", "_", node_id)
 
 

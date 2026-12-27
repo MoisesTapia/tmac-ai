@@ -221,7 +221,7 @@ class _OpenAIProvider:
 
     def __init__(self, model: str, base_url: Optional[str] = None, api_key: Optional[str] = None) -> None:
         try:
-            from openai import OpenAI
+            from openai import OpenAI as _OpenAI
         except ImportError:
             raise ImportError(
                 "openai package not installed. Run: pip install 'tmac-stride[remediation]'"
@@ -232,8 +232,7 @@ class _OpenAIProvider:
         kwargs: dict = {"api_key": key or "placeholder"}
         if base_url:
             kwargs["base_url"] = base_url
-        from openai import OpenAI  # re-import after check
-        self._client = OpenAI(**kwargs)
+        self._client = _OpenAI(**kwargs)
         self._model = model
 
     def complete(self, prompt: str, timeout: int = 30) -> str:
@@ -260,7 +259,6 @@ class _AnthropicProvider:
         key = os.environ.get("ANTHROPIC_API_KEY", "")
         if not key:
             raise ValueError("ANTHROPIC_API_KEY environment variable is not set.")
-        import anthropic as _anthropic  # re-import after check
         self._client = _anthropic.Anthropic(api_key=key)
         self._model = model
 
@@ -270,5 +268,6 @@ class _AnthropicProvider:
             model=self._model,
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
+            timeout=timeout,
         )
         return response.content[0].text if response.content else ""

@@ -177,10 +177,6 @@ class BicepParser(BaseParser):
     def _parse_bicep(self, content: str, file_path: str) -> list[ResourceModel]:
         """Parse a Bicep file, extracting resource declarations."""
         result: list[ResourceModel] = []
-        line_map = {
-            m.start(): content[:m.start()].count("\n") + 1
-            for m in _BICEP_RESOURCE_RE.finditer(content)
-        }
 
         for m in _BICEP_RESOURCE_RE.finditer(content):
             symbol = m.group(1)

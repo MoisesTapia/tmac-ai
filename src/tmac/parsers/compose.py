@@ -4,9 +4,13 @@ Supports docker-compose.yml, docker-compose.yaml, compose.yml, compose.yaml.
 Maps each service → ResourceModel(resource_type='docker_service', name=<service>).
 Attributes are the full service dict so rules can access any path.
 Suppressions: # tmac:ignore or # tmac:ignore[RULE-ID] inline comments.
+
+Note: top-level volumes and networks are NOT parsed as ResourceModels.
+Only services are extracted. This may be extended in a future version.
 """
 
 import logging
+import os
 import re
 from typing import Any
 
@@ -32,9 +36,10 @@ class DockerComposeParser(BaseParser):
     - file_patterns covers all canonical Compose filenames.
     - can_parse() rejects plain YAML that isn't a Compose file.
     - Each service becomes a ResourceModel with resource_type='docker_service'.
-    - Volumes defined at the top level become ResourceModel(resource_type='docker_volume').
-    - Networks defined at the top level become ResourceModel(resource_type='docker_network').
     - tmac:ignore via inline # comments.
+
+    Note: Top-level volumes and networks are not currently extracted as
+    ResourceModels — only services are. This may be extended in a future version.
     """
 
     file_patterns = (
@@ -46,7 +51,6 @@ class DockerComposeParser(BaseParser):
 
     def can_parse(self, file_path: str) -> bool:
         """Accept only Compose filenames or files with a top-level services: key."""
-        import os
         basename = os.path.basename(file_path)
         if basename in self.file_patterns:
             return True
@@ -70,7 +74,6 @@ class DockerComposeParser(BaseParser):
 
     def parse_strict(self, file_path: str) -> list[ResourceModel]:
         """Parse a Compose file, raising ParseError on failure."""
-        import os
         try:
             if os.path.getsize(file_path) > MAX_FILE_BYTES:
                 raise ParseError(f"Failed to parse {file_path}: file exceeds {MAX_FILE_BYTES} bytes")
