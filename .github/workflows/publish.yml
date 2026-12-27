@@ -50,7 +50,7 @@ jobs:
           path: dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@76f52abb44abc48a0ee2b166d7b7f6a4a2afbc1b # release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         # Uses OIDC (Trusted Publisher) — no PYPI_TOKEN needed
         # Configure the Trusted Publisher at:
         # https://pypi.org/manage/project/tmac-stride/settings/publishing/
