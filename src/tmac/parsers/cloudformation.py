@@ -122,7 +122,13 @@ class CloudFormationParser(BaseParser):
         except ParseError as e:
             logger.warning("Failed to read ignore map from %s: %s", file_path, e)
             return {}
-        return {r.name: r.ignored_rules for r in resources if r.ignored_rules}
+        # Ignores are stored in attributes["_tmac_ignore"] — same pattern as K8s/Bicep/Compose
+        result: IgnoreMap = {}
+        for r in resources:
+            ignores = r.attributes.get("_tmac_ignore", [])
+            if ignores:
+                result[r.name] = ignores
+        return result
 
     # ------------------------------------------------------------------
     # Serialization (pretty printer, used for round-trip checks)
@@ -168,16 +174,20 @@ class CloudFormationParser(BaseParser):
                 raise ParseError(
                     f"Failed to parse {file_path}: 'Properties' of {name} is not a mapping"
                 )
+            # Normalize + inject tmac:ignore list into attributes (like K8s/Bicep/Compose parsers)
+            attrs = _normalize(properties, budget, file_path)
+            merged_ignores = merge_ignores(
+                comment_ignores.get(name, []), _metadata_ignores(body)
+            )
+            if merged_ignores:
+                attrs["_tmac_ignore"] = merged_ignores
             models.append(
                 ResourceModel(
                     resource_type=body["Type"],
                     name=name,
-                    attributes=_normalize(properties, budget, file_path),
+                    attributes=attrs,
                     source_file=file_path,
                     line_number=line_numbers.get(name, 0),
-                    ignored_rules=merge_ignores(
-                        comment_ignores.get(name, []), _metadata_ignores(body)
-                    ),
                 )
             )
         return models

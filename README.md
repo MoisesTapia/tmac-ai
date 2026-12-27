@@ -71,7 +71,7 @@ git clone https://github.com/MoisesTapia/tmac-ai.git && cd tmac-ai
 pip install -e .
 
 # Docker
-docker run --rm -v $(pwd)/infra:/scan tmac-security/tmac:latest scan --dir /scan
+docker run --rm -v $(pwd)/infra:/scan moisetapia/tmac-stride:latest scan --dir /scan
 ```
 
 > Full installation options (Poetry, Docker, pre-commit) in [DOCS/INSTALLATION.md](DOCS/INSTALLATION.md).

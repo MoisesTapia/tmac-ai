@@ -80,7 +80,7 @@ class JSONReporter(BaseReporter):
                     "driver": {
                         "name": result.metadata.tool_name,
                         "version": result.metadata.version,
-                        "informationUri": "https://github.com/tmac-security/tmac",
+                        "informationUri": "https://github.com/MoisesTapia/tmac-ai",
                         "rules": rules,
                     }
                 },

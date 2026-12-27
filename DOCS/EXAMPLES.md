@@ -658,23 +658,23 @@ tmac cfn    --dir ./stacks --rules-dir ./my-rules
 docker run --rm \
   -v $(pwd)/infra:/scan:ro \
   -v $(pwd)/reports:/out \
-  tmac-security/tmac:latest scan \
+  moisetapia/tmac-stride:latest scan \
     --dir /scan --report html --output /out/report.html
 
 # Kubernetes scan
 docker run --rm \
   -v $(pwd)/k8s:/scan:ro \
-  tmac-security/tmac:latest k8s --dir /scan --fail-on high
+  moisetapia/tmac-stride:latest k8s --dir /scan --fail-on high
 
 # Docker Compose scan
 docker run --rm \
   -v $(pwd):/scan:ro \
-  tmac-security/tmac:latest compose --dir /scan --fail-on critical
+  moisetapia/tmac-stride:latest compose --dir /scan --fail-on critical
 
 # CloudFormation change set
 docker run --rm \
   -v $(pwd)/stacks:/stacks:ro \
-  tmac-security/tmac:latest cfn-plan \
+  moisetapia/tmac-stride:latest cfn-plan \
     --template /stacks/template.yaml \
     --change-set /stacks/change-set.json
 ```

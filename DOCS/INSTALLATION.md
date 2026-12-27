@@ -42,10 +42,10 @@ tmac --version
 docker run --rm \
   -v $(pwd)/infra:/scan:ro \
   -v $(pwd)/output:/out \
-  tmac-security/tmac:latest scan --dir /scan --output /out/report.html
+  moisetapia/tmac-stride:latest scan --dir /scan --output /out/report.html
 
 # Show help
-docker run --rm tmac-security/tmac:latest --help
+docker run --rm moisetapia/tmac-stride:latest --help
 ```
 
 To build the image locally from the repository Dockerfile:

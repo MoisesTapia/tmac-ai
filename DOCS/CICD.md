@@ -214,17 +214,17 @@ tmac-threat-model:
 docker run --rm \
   -v $(pwd)/infra:/scan:ro \
   -v $(pwd)/output:/out \
-  tmac-security/tmac:latest scan --dir /scan --output /out/report.html
+  moisetapia/tmac-stride:latest scan --dir /scan --output /out/report.html
 
 # Kubernetes scan
 docker run --rm \
   -v $(pwd)/k8s:/scan:ro \
-  tmac-security/tmac:latest k8s --dir /scan --fail-on high
+  moisetapia/tmac-stride:latest k8s --dir /scan --fail-on high
 
 # Docker Compose scan
 docker run --rm \
   -v $(pwd):/scan:ro \
-  tmac-security/tmac:latest compose --dir /scan --fail-on critical
+  moisetapia/tmac-stride:latest compose --dir /scan --fail-on critical
 ```
 
 ---
