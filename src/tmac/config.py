@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 _FORMATS = {"terraform", "cfn", "k8s", "bicep", "compose"}
 
-ALLOWED_TOP_KEYS = {"global", "scan", "cfn", "k8s", "bicep", "compose", "report", "remediation"}
+ALLOWED_TOP_KEYS = {"global", "scan", "cfn", "k8s", "bicep", "compose", "helm", "report", "remediation"}
 ALLOWED_FORMAT_KEYS = {"dir", "exclude", "rules_dir", "fail_on", "severity"}
 ALLOWED_GLOBAL_KEYS = {"fail_on", "severity", "exclude"}
 ALLOWED_REPORT_KEYS = {"format", "fail_on", "severity"}
@@ -121,7 +121,7 @@ def load_config(config_path: str = ".tmac.yaml") -> Dict[str, Any]:
 
     # --- format-specific scan sections ---
     # "scan" is the legacy Terraform key; also accept "terraform"
-    for key in ("scan", "terraform", "cfn", "k8s", "bicep", "compose"):
+    for key in ("scan", "terraform", "cfn", "k8s", "bicep", "compose", "helm"):
         if key in data and isinstance(data[key], dict):
             result[key] = _validate_section(data[key], ALLOWED_FORMAT_KEYS, key, config_path)
             # Validate fail_on value

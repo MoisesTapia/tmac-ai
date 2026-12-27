@@ -67,8 +67,9 @@ mcp = FastMCP(
 _FORMAT_CHOICES = ["terraform", "cfn", "k8s", "bicep", "compose"]
 
 
-def _get_parser(iac_format: str):
+def _get_parser(iac_format: str) -> "BaseParser":
     """Return the right BaseParser for the given format name."""
+    from tmac.parsers.base import BaseParser  # noqa: F401 — imported for type hint only
     fmt = iac_format.lower().strip()
     if fmt in ("terraform", "tf", "tofu"):
         from tmac.parsers.terraform import TerraformParser

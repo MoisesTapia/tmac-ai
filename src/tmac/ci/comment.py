@@ -225,7 +225,11 @@ class CommentFormatter:
                 lines.append("|----------|------|------|--------|------------|")
             for f in group:
                 # Resource names and paths come from the scanned (possibly untrusted) code.
-                resource = f"`{_md_cell(f.resource_type)}.{_md_cell(f.resource_name)}`"
+                res_label = f"`{_md_cell(f.resource_type)}.{_md_cell(f.resource_name)}`"
+                # For cross-resource findings, append the related resource
+                if f.related_resource_name:
+                    res_label += f" → `{_md_cell(f.related_resource_type)}.{_md_cell(f.related_resource_name)}`"
+                resource = res_label
                 rule = f"`{_md_cell(f.rule_id)}`"
                 stride = _md_cell(f.stride if isinstance(f.stride, str) else ", ".join(f.stride))
                 mitigation = _md_cell(f.mitigation)[:120]
