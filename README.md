@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🛡️ TMAC — Threat Modeling as Code
+<img src="images/tmac-second-logo.png" alt="TMAC — Threat Modeling as Code · AI Powered" width="320">
+
+# TMAC — Threat Modeling as Code
 
 **Static STRIDE security analysis for every major IaC format, powered by a pluggable rule engine.**
 

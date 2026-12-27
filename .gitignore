@@ -57,6 +57,7 @@ fixtures/workspace/tmac-report.*
 *.log
 mypy_errors.txt
 debug.py
+**/.DS_Store
 
 # GitHub Actions workflow logs
 .github/workflows/*.log

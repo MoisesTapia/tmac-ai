@@ -12,9 +12,11 @@ fixtures/**
 tsconfig.json
 .vscodeignore
 .gitignore
-# Keep images/ in the package (icon.png, tmac-activity-icon.svg)
+# Keep in the package: tmac-second-logo.jpeg (marketplace icon), tmac-activity-icon.svg (sidebar)
 images/*.svg
 !images/tmac-activity-icon.svg
+# Exclude the large PNG logo (7.2MB) — JPEG is used for the VS Code Marketplace icon
+images/tmac-second-logo.png
 # Explicitly exclude heavy folders and Python/CI artifacts
 .hypothesis/**
 venv/**
