@@ -158,8 +158,13 @@ class Scanner:
 
         # Validate directory
         scan_path = Path(directory)
-        if not scan_path.exists() or not scan_path.is_dir():
-            raise ScanError(f"Directory not accessible: {directory}")
+        if not scan_path.exists():
+            raise ScanError(f"Directory does not exist: {directory}")
+        if not scan_path.is_dir():
+            raise ScanError(
+                f"Expected a directory but got a file: {directory}\n"
+                "Use --dir to specify the directory containing your IaC files."
+            )
 
         # Load config — accept a pre-loaded dict (from CLI or tests) to avoid re-reading disk.
         if config is not None:

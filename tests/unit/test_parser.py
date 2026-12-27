@@ -146,9 +146,9 @@ resource "aws_s3_bucket" "partial_ignore" {
     resources = parser.parse(path)
     ignore_map = parser.get_ignore_map(path)
 
-    assert "partial_ignore" in ignore_map
-    assert "TMAC-AWS-S3-001" in ignore_map["partial_ignore"]
-    assert "*" not in ignore_map["partial_ignore"]
+    assert ("aws_s3_bucket", "partial_ignore") in ignore_map
+    assert "TMAC-AWS-S3-001" in ignore_map[("aws_s3_bucket", "partial_ignore")]
+    assert "*" not in ignore_map[("aws_s3_bucket", "partial_ignore")]
 
     loader = RuleLoader()
     rules = loader.load_rules()
@@ -175,10 +175,10 @@ resource "aws_security_group" "multi_ignored" {
     parser = TerraformParser()
     ignore_map = parser.get_ignore_map(path)
 
-    assert "multi_ignored" in ignore_map
-    assert "TMAC-AWS-SG-001" in ignore_map["multi_ignored"]
-    assert "TMAC-AWS-SG-002" in ignore_map["multi_ignored"]
-    assert "*" not in ignore_map["multi_ignored"]
+    assert ("aws_security_group", "multi_ignored") in ignore_map
+    assert "TMAC-AWS-SG-001" in ignore_map[("aws_security_group", "multi_ignored")]
+    assert "TMAC-AWS-SG-002" in ignore_map[("aws_security_group", "multi_ignored")]
+    assert "*" not in ignore_map[("aws_security_group", "multi_ignored")]
 
 
 # ---------------------------------------------------------------------------
@@ -311,14 +311,14 @@ resource "aws_s3_bucket" "ignored" {
 """
     parser = TerraformParser()
     _, ignore_map = parser._prescan(content)
-    assert ignore_map.get("ignored") == ["*"]
+    assert ignore_map.get(("aws_s3_bucket", "ignored")) == ["*"]
 
 
 def test_prescan_ignore_map_inline_global():
     content = 'resource "aws_s3_bucket" "inline" { # tmac:ignore\n  bucket = "x"\n}\n'
     parser = TerraformParser()
     _, ignore_map = parser._prescan(content)
-    assert ignore_map.get("inline") == ["*"]
+    assert ignore_map.get(("aws_s3_bucket", "inline")) == ["*"]
 
 
 def test_prescan_ignore_map_rule_id():
@@ -330,8 +330,8 @@ resource "aws_s3_bucket" "partial" {
 """
     parser = TerraformParser()
     _, ignore_map = parser._prescan(content)
-    assert "partial" in ignore_map
-    assert ignore_map["partial"] == ["TMAC-AWS-S3-001"]
+    assert ("aws_s3_bucket", "partial") in ignore_map
+    assert ignore_map[("aws_s3_bucket", "partial")] == ["TMAC-AWS-S3-001"]
 
 
 def test_prescan_no_ignore_for_undecorated_resource():
@@ -342,7 +342,7 @@ resource "aws_s3_bucket" "clean" {
 """
     parser = TerraformParser()
     _, ignore_map = parser._prescan(content)
-    assert "clean" not in ignore_map
+    assert ("aws_s3_bucket", "clean") not in ignore_map
 
 
 # ---------------------------------------------------------------------------

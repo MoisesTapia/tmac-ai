@@ -9,7 +9,7 @@
 ![Version](https://img.shields.io/badge/version-2.3.1%20%22Mitla%22-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
-![Rules](https://img.shields.io/badge/rules-1440%2B-orange)
+![Rules](https://img.shields.io/badge/rules-1448%2B-orange)
 ![Formats](https://img.shields.io/badge/formats-5%20IaC-yellow)
 
 </div>
@@ -35,7 +35,7 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 ## Key Features
 
 - **Multi-format scan** — single engine covers Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose via a pluggable parser architecture.
-- **1,440+ STRIDE rules** — Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege across 5 IaC formats and 3 cloud providers (AWS, Azure, Docker).
+- **1,448+ STRIDE rules** — Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege across 5 IaC formats and 3 cloud providers (AWS, Azure, Docker).
 - **Risk delta analysis (`tmac plan`)** — detects threats only in the resources a Terraform plan will create, modify, or destroy. Answers: *"what new risk does this PR introduce?"*
 - **Universal CI/CD agent (`tmac ci --format all`)** — detects which IaC files changed in a PR, routes each to the right parser, posts a **single unified threat comment** on the PR/MR, and uploads the report as an artifact. Works for mixed repos (Terraform + K8s + Compose in the same PR).
 - **Architecture diagrams (`tmac diagram`)** — builds the dependency graph between resources and exports it to Mermaid, Graphviz (DOT), draw.io (XML), or image (PNG/SVG/PDF).
@@ -55,9 +55,9 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 | `tmac bicep` | Azure Bicep / ARM | `*.bicep`, `*.json` | 88 |
 | `tmac compose` | Docker Compose | `docker-compose.yml`, `compose.yml` | 60 |
 | `tmac helm` | **Helm Charts** | `Chart.yaml` (renders templates) | 85 (K8s rules) |
-| `tmac aws-scan` | **Live AWS** | boto3 (no IaC files needed) | 1,440+ |
+| `tmac aws-scan` | **Live AWS** | boto3 (no IaC files needed) | 1,448+ |
 | `tmac aws-drift` | **IaC ↔ AWS** | Detects drift, ghosts, orphans | — |
-| `tmac ci --format all` | **All formats** | Auto-detected from PR diff | **1,440+** |
+| `tmac ci --format all` | **All formats** | Auto-detected from PR diff | **1,448+** |
 
 
 ## Installation
@@ -250,7 +250,7 @@ Full documentation lives in the [`DOCS/`](DOCS/README.md) directory.
 | [Command reference](DOCS/COMMANDS.md) | Complete guide to `scan`, `cfn`, `k8s`, `bicep`, `compose`, `plan`, `ci`, `diagram`. |
 | [Examples](DOCS/EXAMPLES.md) | Basic, intermediate, and advanced usage — console and CI/CD. |
 | [CI/CD integration](DOCS/CICD.md) | GitHub Actions, GitLab CI, Docker, and pre-commit pipelines. |
-| [Rule catalog](DOCS/RULES.md) | The 1,440+ rules by format, service, and severity. |
+| [Rule catalog](DOCS/RULES.md) | The 1,448+ rules by format, service, and severity. |
 | [Writing rules](DOCS/WRITING_RULES.md) | Rule format, condition operators, and custom rules. |
 | [Architecture](DOCS/ARCHITECTURE.md) | Project layout, pluggable parsers, and the risk-delta model. |
 | [AWS STRIDE mapping](DOCS/aws_stride_mapping.md) | How AWS services map to STRIDE categories. |
@@ -271,7 +271,7 @@ tmac scan --dir examples/enterprise --report html --output report.html --diagram
 
 ## Rule Catalog
 
-TMAC includes **1,440+ STRIDE rules** across 5 IaC formats and 3 cloud providers.
+TMAC includes **1,448+ STRIDE rules** across 5 IaC formats and 3 cloud providers.
 
 | Format | Rules | Cloud | Key services covered |
 | :--- | :--- | :--- | :--- |
@@ -288,7 +288,7 @@ TMAC includes **1,440+ STRIDE rules** across 5 IaC formats and 3 cloud providers
 | 🟡 Medium | 420+ |
 | 🟢 Low | 230+ |
 | 🔵 Info | 270+ |
-| **Total** | **1,440+** |
+| **Total** | **1,448+** |
 
 See the [complete rule catalog](DOCS/RULES.md) for the full breakdown by service.
 

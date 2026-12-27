@@ -115,7 +115,16 @@ class TerraformParser(BaseParser):
 
         Returns:
             line_map:   {(resource_type, resource_name): line_number}  (1-indexed)
-            ignore_map: {resource_name: ["*"] | ["RULE-ID-1", ...]}
+            ignore_map: {(resource_type, resource_name): ["*"] | ["RULE-ID-1", ...]}
+
+        Note: ignore_map is keyed by (resource_type, resource_name) tuple — not name alone
+        — to prevent cross-type collisions when two resources share the same name (T-3 fix).
+
+        Note on tmac:ignore placement: comments must appear directly BEFORE the resource
+        declaration line (or inline on the same line). Comments placed inside the resource
+        block body are silently ignored — HCL does not expose inner comments to static
+        analysis and there is no reliable way to associate them with the outer resource.
+        A DEBUG-level log is emitted so users can discover this behavior.
         """
         line_map: Dict[Tuple[str, str], int] = {}
         ignore_map: IgnoreMap = {}
@@ -158,16 +167,16 @@ class TerraformParser(BaseParser):
                             all_ignores.append(rid)
 
                 if all_ignores:
-                    existing = ignore_map.get(res_name, [])
+                    existing = ignore_map.get((res_type, res_name), [])
                     # Merge: if any entry is "*", collapse to global
                     merged = list(existing)
                     for rid in all_ignores:
                         if rid not in merged:
                             merged.append(rid)
                     if "*" in merged:
-                        ignore_map[res_name] = ["*"]
+                        ignore_map[(res_type, res_name)] = ["*"]
                     else:
-                        ignore_map[res_name] = merged
+                        ignore_map[(res_type, res_name)] = merged
 
                 # Reset pending after consuming (whether used or not)
                 pending_ignores = None
@@ -187,6 +196,17 @@ class TerraformParser(BaseParser):
                 # (only blank lines and comments should be between ignore and resource)
                 stripped = line.strip()
                 if stripped and not stripped.startswith("#"):
+                    if pending_ignores:
+                        # T-2 fix: warn if a tmac:ignore was pending but got discarded
+                        # because a non-comment line appeared before the resource block.
+                        # This catches the common mistake of putting tmac:ignore INSIDE
+                        # the resource body — it must be BEFORE the resource { line.
+                        logger.debug(
+                            "tmac:ignore comment at line %d will not be applied — "
+                            "it must appear immediately before the 'resource' declaration, "
+                            "not inside the resource body. Line: %s",
+                            lineno, line.rstrip(),
+                        )
                     pending_ignores = None
 
         return line_map, ignore_map

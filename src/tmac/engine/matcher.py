@@ -50,11 +50,17 @@ class Matcher:
             rules_by_type[rule.resource_type].append(rule)
 
         for resource in resources:
-            ignored_rules = ignore_map.get(resource.name, [])
+            source_id = f"{resource.resource_type}.{resource.name}"
+
+            # T-3 fix: ignore_map may be keyed by (type, name) tuple (TerraformParser)
+            # or by name string alone (K8s, Bicep, Compose, CFN parsers).
+            # Try tuple key first (new format), then fall back to string key.
+            ignored_rules = (
+                ignore_map.get((resource.resource_type, resource.name))
+                or ignore_map.get(resource.name, [])
+            )
             if "*" in ignored_rules:
                 continue
-
-            source_id = f"{resource.resource_type}.{resource.name}"
 
             for rule in rules_by_type.get(resource.resource_type, []):
                 if rule.id in ignored_rules:

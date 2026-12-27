@@ -85,24 +85,50 @@ def _run_scan_command(
     # Wire --config flag: load the specified config file and pass it to run_scan.
     # Previously this flag was declared but silently ignored (audit bug B1).
     from tmac.config import load_config, ConfigError
+    from pathlib import Path as _Path
+    if config_path and config_path != ".tmac.yaml" and not _Path(config_path).exists():
+        # Warn when user explicitly specified a config file that doesn't exist (audit F-3).
+        # The default ".tmac.yaml" is intentionally silent when absent.
+        click.echo(
+            f"Warning: config file not found: {config_path!r} — using defaults.",
+            err=True,
+        )
     try:
         cfg = load_config(config_path) if config_path else {}
     except ConfigError as exc:
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    # F-5 fix: run scan with min_severity="all" so ALL findings are returned.
+    # Exit code is computed from unfiltered findings (--fail-on threshold).
+    # The --severity filter is applied only for DISPLAY (what goes into the report).
+    # This prevents the false negative where --severity critical + --fail-on high
+    # would silently suppress 5 High findings and exit 0.
     try:
         result = Scanner(parser=parser).run_scan(
             directory=directory,
             rules_dir=rules_dir,
             exclude_patterns=list(exclude),
-            min_severity=min_sev,
+            min_severity="all",   # always fetch all findings; filter below for display
             verbose=verbose,
             config=cfg,  # ← config is now forwarded from --config flag
         )
     except ScanError as exc:
         click.echo(str(exc), err=True)
         sys.exit(3)
+
+    # Compute exit code from ALL findings (before display filter) — F-5 fix.
+    all_findings = result.findings
+
+    # Apply --severity filter for display/report only.
+    from tmac.engine.severity import filter_by_min_severity as _filter_sev
+    display_findings = _filter_sev(all_findings, min_sev)
+    # Rebuild statistics for the report using filtered findings only
+    from tmac.models.finding import ScanStatistics as _SS
+    result = result.model_copy(update={
+        "findings": display_findings,
+        "statistics": _SS.from_findings(display_findings, total_resources=result.statistics.total_resources),
+    })
 
     iac_fmt = getattr(type(parser), "iac_format", "terraform")
     diagram_src = (
@@ -117,7 +143,8 @@ def _run_scan_command(
     if not quiet:
         click.echo(f"Scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
 
-    _exit_with_code(result.findings, threshold)
+    # Exit code from ALL findings at or above --fail-on threshold (F-5 fix)
+    _exit_with_code(all_findings, threshold)
 
 
 @cli.command()

@@ -165,12 +165,12 @@ rules:
   # ============================================================
 
   - id: TMAC-AWS-IAM-001
-    name: "Use of Wildcards (*) in IAM Policies"
+    name: "Use of Wildcards (*) in IAM Policy Resources"
     resource_type: "aws_iam_policy"
     check:
-      attribute: "policy.Statement.Resource"
-      condition: "equals"
-      values: ["*"]
+      attribute: "policy"
+      condition: "contains"
+      values: ['"Resource": "*"']
     severity: "High"
     stride: "Elevation of Privilege"
     description: >
@@ -559,12 +559,12 @@ rules:
   # ============================================================
 
   - id: TMAC-AWS-EC2-001
-    name: "EC2 Instance with IMDSv1 Enabled"
+    name: "EC2 Instance with IMDSv1 Enabled (or metadata_options absent)"
     resource_type: "aws_instance"
     check:
       attribute: "metadata_options.http_tokens"
-      condition: "equals"
-      values: ["optional"]
+      condition: "not_equals"
+      values: ["required"]
     severity: "Critical"
     stride: "Spoofing"
     description: >
@@ -591,8 +591,8 @@ rules:
     resource_type: "aws_ebs_volume"
     check:
       attribute: "encrypted"
-      condition: "equals"
-      values: [false]
+      condition: "not_equals"
+      values: [true]
     severity: "High"
     stride: "Information Disclosure"
     description: >
@@ -646,8 +646,8 @@ rules:
     resource_type: "aws_db_instance"
     check:
       attribute: "storage_encrypted"
-      condition: "equals"
-      values: [false]
+      condition: "not_equals"
+      values: [true]
     severity: "Medium"
     stride: "Information Disclosure"
     description: >
@@ -2488,8 +2488,8 @@ rules:
     resource_type: "aws_msk_cluster"
     check:
       attribute: "encryption_info.encryption_in_transit.client_broker"
-      condition: "equals"
-      values: ["PLAINTEXT"]
+      condition: "not_equals"
+      values: ["TLS"]
     severity: "High"
     stride: "Information Disclosure"
     description: >

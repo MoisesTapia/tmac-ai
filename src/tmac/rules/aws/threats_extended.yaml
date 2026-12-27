@@ -10969,3 +10969,369 @@ rules:
     mitigation: "Integrate the AWS WAF JavaScript SDK in web pages that trigger CAPTCHA challenges."
     references: ["https://docs.aws.amazon.com/waf/latest/developerguide/waf-js-challenge-api.html"]
     tags: ["waf", "captcha", "sdk", "integration"]
+
+# ============================================================
+# SECTION: ECS TASK DEFINITIONS (new — no rules existed)
+# ============================================================
+
+  - id: TMAC-AWS-ECS-TASK-001
+    name: "ECS Task Definition with Privileged Container"
+    resource_type: "aws_ecs_task_definition"
+    check:
+      attribute: "container_definitions"
+      condition: "contains"
+      values: ['"privileged": true']
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      A container in the ECS task definition runs with 'privileged: true', giving
+      it root-level access to the host EC2 instance. A container escape vulnerability
+      or malicious image would result in full EC2 node compromise, enabling lateral
+      movement across the cluster and AWS account.
+    mitigation: >
+      Remove 'privileged: true' from all container definitions unless absolutely
+      required (e.g., some monitoring agents). Use fine-grained Linux capabilities
+      instead via 'linuxParameters.capabilities.add'.
+    references:
+      - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html
+    tags: [ecs, task-definition, privileged, container-security]
+
+  - id: TMAC-AWS-ECS-TASK-002
+    name: "ECS Task Definition Container Running as Root (user: root or uid 0)"
+    resource_type: "aws_ecs_task_definition"
+    check:
+      attribute: "container_definitions"
+      condition: "regex"
+      values: ['"user":\s*"(root|0)"']
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      One or more containers in the task definition explicitly run as root user
+      ('user: root' or 'user: 0'). Running as root increases the blast radius of
+      any container compromise — the attacker gains root within the container and
+      has a higher chance of escaping to the host.
+    mitigation: >
+      Set a non-root user: 'user: "1000:1000"'. Also set
+      'readonlyRootFilesystem: true' to further reduce the attack surface.
+    references:
+      - https://docs.docker.com/engine/reference/builder/#user
+    tags: [ecs, task-definition, root, container-security]
+
+  - id: TMAC-AWS-ECS-TASK-003
+    name: "ECS Task Definition Container with No Read-Only Root Filesystem"
+    resource_type: "aws_ecs_task_definition"
+    check:
+      attribute: "container_definitions"
+      condition: "not_contains"
+      values: ['"readonlyRootFilesystem": true']
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      No container in the task definition has 'readonlyRootFilesystem: true'.
+      A writable root filesystem allows malware or a compromised process to
+      install tools, modify binaries, or leave persistent backdoors.
+    mitigation: >
+      Set 'readonlyRootFilesystem: true' for every container. Mount writable
+      volumes only where explicitly required (e.g., /tmp).
+    references:
+      - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html
+    tags: [ecs, task-definition, filesystem, tampering]
+
+  - id: TMAC-AWS-ECS-TASK-004
+    name: "ECS Task Definition with Hardcoded Secret in Environment Variable"
+    resource_type: "aws_ecs_task_definition"
+    check:
+      attribute: "container_definitions"
+      condition: "regex"
+      values: ['"(PASSWORD|SECRET|API_KEY|TOKEN|CREDENTIALS|PRIVATE_KEY)"']
+    severity: "Critical"
+    stride: "Information Disclosure"
+    description: >
+      A container definition contains environment variables whose names suggest
+      hardcoded secrets (PASSWORD, SECRET, API_KEY, TOKEN, etc.). Hardcoded
+      secrets in task definitions are stored in plaintext and visible in the
+      ECS console, CloudTrail logs, and to any IAM principal with ecs:DescribeTaskDefinition.
+    mitigation: >
+      Use AWS Secrets Manager or Parameter Store with the 'secrets' field:
+        "secrets": [{"name": "DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:..."}]
+    references:
+      - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html
+    tags: [ecs, task-definition, secrets, credentials, information-disclosure]
+
+# ============================================================
+# SECTION: ECR REPOSITORIES (new — no rules existed)
+# ============================================================
+
+  - id: TMAC-AWS-ECR-001
+    name: "ECR Repository without Image Scanning on Push"
+    resource_type: "aws_ecr_repository"
+    check:
+      attribute: "image_scanning_configuration.scan_on_push"
+      condition: "not_equals"
+      values: [true]
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      The ECR repository does not have automatic vulnerability scanning on push
+      enabled. Container images may contain OS packages or libraries with known
+      CVEs that go undetected until runtime.
+    mitigation: >
+      Enable scan_on_push:
+        resource "aws_ecr_repository" "example" {
+          image_scanning_configuration { scan_on_push = true }
+        }
+    references:
+      - https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html
+    tags: [ecr, container, image-scanning, vulnerability]
+
+  - id: TMAC-AWS-ECR-002
+    name: "ECR Repository without Immutable Image Tags"
+    resource_type: "aws_ecr_repository"
+    check:
+      attribute: "image_tag_mutability"
+      condition: "not_equals"
+      values: ["IMMUTABLE"]
+    severity: "High"
+    stride: "Tampering"
+    description: >
+      The ECR repository allows mutable image tags (MUTABLE or absent).
+      An attacker who gains push access to the registry can overwrite the 'latest'
+      or any tag with a malicious image — a supply chain attack that affects all
+      deployments pulling that tag.
+    mitigation: >
+      Set image_tag_mutability = "IMMUTABLE" and use SHA digests in deployments.
+    references:
+      - https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html
+    tags: [ecr, container, image-tags, supply-chain, tampering]
+
+  - id: TMAC-AWS-ECR-003
+    name: "ECR Repository without Encryption at Rest (KMS)"
+    resource_type: "aws_ecr_repository"
+    check:
+      attribute: "encryption_configuration.encryption_type"
+      condition: "not_equals"
+      values: ["KMS"]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      The ECR repository uses AES-256 default encryption instead of a
+      customer-managed KMS key. Without a CMK, you cannot control key rotation,
+      enforce key deletion policies, or audit key usage via CloudTrail.
+    mitigation: >
+      resource "aws_ecr_repository" "example" {
+        encryption_configuration { encryption_type = "KMS"
+                                   kms_key = aws_kms_key.ecr.arn }
+      }
+    references:
+      - https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html
+    tags: [ecr, encryption, kms, information-disclosure]
+
+# ============================================================
+# SECTION: CLOUDFRONT (new — no rules existed)
+# ============================================================
+
+  - id: TMAC-AWS-CF-001
+    name: "CloudFront Distribution without HTTPS Enforcement"
+    resource_type: "aws_cloudfront_distribution"
+    check:
+      attribute: "default_cache_behavior.viewer_protocol_policy"
+      condition: "equals"
+      values: ["allow-all"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The CloudFront distribution allows plain HTTP traffic from viewers
+      ('viewer_protocol_policy = allow-all'). Requests and responses including
+      session tokens, credentials, and PII can be intercepted in transit.
+    mitigation: >
+      Set viewer_protocol_policy = "redirect-to-https" or "https-only".
+    references:
+      - https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https.html
+    tags: [cloudfront, cdn, https, tls, information-disclosure]
+
+  - id: TMAC-AWS-CF-002
+    name: "CloudFront Distribution without WAF Web ACL"
+    resource_type: "aws_cloudfront_distribution"
+    check:
+      attribute: "web_acl_id"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      The CloudFront distribution has no WAF Web ACL associated. Without WAF,
+      the distribution has no layer-7 protection against SQL injection, XSS,
+      rate limiting, or bot attacks.
+    mitigation: >
+      Associate an aws_wafv2_web_acl with the distribution:
+        resource "aws_cloudfront_distribution" "example" {
+          web_acl_id = aws_wafv2_web_acl.main.arn
+        }
+    references:
+      - https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-web-awswaf.html
+    tags: [cloudfront, waf, web-acl, tampering]
+
+  - id: TMAC-AWS-CF-003
+    name: "CloudFront Distribution without Access Logging"
+    resource_type: "aws_cloudfront_distribution"
+    check:
+      attribute: "logging_config"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      The CloudFront distribution does not have access logging configured.
+      Without request logs, there is no audit trail for investigating
+      security incidents, data exfiltration, or compliance audits.
+    mitigation: >
+      Configure logging_config pointing to an S3 bucket:
+        resource "aws_cloudfront_distribution" "example" {
+          logging_config { bucket = aws_s3_bucket.logs.bucket_domain_name }
+        }
+    references:
+      - https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/AccessLogs.html
+    tags: [cloudfront, logging, audit, repudiation]
+
+# ============================================================
+# SECTION: SSM PARAMETER STORE (new — no rules existed)
+# ============================================================
+
+  - id: TMAC-AWS-SSM-001
+    name: "SSM Parameter Stored as Plaintext (not SecureString)"
+    resource_type: "aws_ssm_parameter"
+    check:
+      attribute: "type"
+      condition: "not_equals"
+      values: ["SecureString"]
+    severity: "High"
+    stride: "Information Disclosure"
+    description: >
+      The SSM parameter uses type 'String' or 'StringList' instead of 'SecureString'.
+      Any IAM principal with ssm:GetParameter can read the value in plaintext —
+      including other workloads, EC2 instances, and operators. Secrets and credentials
+      should always be SecureString.
+    mitigation: >
+      resource "aws_ssm_parameter" "example" {
+        type   = "SecureString"
+        key_id = aws_kms_key.ssm.arn  # optional: use CMK instead of alias/aws/ssm
+        value  = var.secret_value
+      }
+    references:
+      - https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-securestring.html
+    tags: [ssm, parameter-store, secrets, encryption, information-disclosure]
+
+# ============================================================
+# SECTION: CODEBUILD (new — no rules existed)
+# ============================================================
+
+  - id: TMAC-AWS-CB-001
+    name: "CodeBuild Project with Privileged Mode Enabled"
+    resource_type: "aws_codebuild_project"
+    check:
+      attribute: "environment.privileged_mode"
+      condition: "equals"
+      values: [true]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      The CodeBuild project runs in privileged mode, which mounts the Docker socket
+      and allows the build container to control the host Docker daemon. A malicious
+      dependency or compromised build script can escape to the host and pivot to
+      other build environments, ECR registries, or IAM roles.
+    mitigation: >
+      Disable privileged_mode unless specifically building Docker images.
+      Use BuildKit alternatives or separate privileged build accounts with
+      tight permission scoping.
+    references:
+      - https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-available.html
+    tags: [codebuild, ci-cd, docker, privileged, elevation-of-privilege]
+
+  - id: TMAC-AWS-CB-002
+    name: "CodeBuild Project without Artifact Encryption"
+    resource_type: "aws_codebuild_project"
+    check:
+      attribute: "artifacts.encryption_disabled"
+      condition: "equals"
+      values: [true]
+    severity: "Medium"
+    stride: "Information Disclosure"
+    description: >
+      Build artifacts are stored without encryption. If the S3 bucket storing
+      artifacts is misconfigured or accessed by unauthorized principals, the
+      compiled binaries or sensitive build outputs are exposed in plaintext.
+    mitigation: >
+      Set encryption_disabled = false (default) in the artifacts block.
+    references:
+      - https://docs.aws.amazon.com/codebuild/latest/APIReference/API_Artifacts.html
+    tags: [codebuild, artifacts, encryption, information-disclosure]
+
+# ============================================================
+# SECTION: CLOUDWATCH LOG GROUPS — missing retention rule
+# ============================================================
+
+  - id: TMAC-AWS-CWL-002
+    name: "CloudWatch Log Group without Retention Policy"
+    resource_type: "aws_cloudwatch_log_group"
+    check:
+      attribute: "retention_in_days"
+      condition: "not_exists"
+    severity: "Low"
+    stride: "Denial of Service"
+    description: >
+      The CloudWatch Log Group has no retention policy (retention_in_days absent).
+      Logs are retained indefinitely, which can lead to unbounded storage costs
+      and may violate data retention policies requiring deletion of personal data
+      after a defined period (GDPR, CCPA, etc.).
+    mitigation: >
+      resource "aws_cloudwatch_log_group" "example" {
+        retention_in_days = 90  # or 30, 365 — per your compliance requirements
+      }
+    references:
+      - https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html
+    tags: [cloudwatch, logs, retention, compliance, gdpr]
+
+# ============================================================
+# SECTION: IAM ROLE POLICY (new — aws_iam_role_policy not covered)
+# ============================================================
+
+  - id: TMAC-AWS-IAM-RP-001
+    name: "Inline IAM Role Policy with Wildcard Resource (*)"
+    resource_type: "aws_iam_role_policy"
+    check:
+      attribute: "policy"
+      condition: "contains"
+      values: ['"Resource": "*"']
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      An inline policy attached to an IAM role grants access to all resources ('*').
+      Inline policies are harder to audit and manage than managed policies, and a
+      wildcard resource violates the principle of least privilege. Any workload
+      assuming this role has unrestricted access to the specified actions.
+    mitigation: >
+      Replace the inline policy with a managed policy that specifies explicit
+      resource ARNs. Use aws_iam_role_policy_attachment instead.
+    references:
+      - https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html
+    tags: [iam, inline-policy, role-policy, least-privilege, elevation-of-privilege]
+
+  - id: TMAC-AWS-IAM-RP-002
+    name: "Inline IAM Role Policy with Full Action Wildcard (Action: *)"
+    resource_type: "aws_iam_role_policy"
+    check:
+      attribute: "policy"
+      condition: "contains"
+      values: ['"Action": "*"']
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      An inline role policy grants every action ('Action: *'), effectively making
+      the role an administrator. Any workload or user assuming this role can
+      perform any AWS API call, including destructive operations and privilege
+      escalation.
+    mitigation: >
+      Explicitly list only the required actions. Use managed policies with
+      defined action lists and resource ARNs.
+    references:
+      - https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html
+    tags: [iam, inline-policy, admin-access, critical, elevation-of-privilege]
