@@ -29,6 +29,61 @@ import { resolveTmacPath, TmacConfig } from './tmacResolver';
 /** Supported IaC format identifiers — map to tmac subcommands. */
 export type IacFormat = 'terraform' | 'cfn' | 'k8s' | 'bicep' | 'compose';
 
+// ---------------------------------------------------------------------------
+// Credential file protection — ASVS V16.5 / Fail Secure
+//
+// The VS Code extension scans workspace files. Some developers hardcode API
+// keys or credentials in .env files, AWS credential files, or similar.
+// TMAC must NEVER scan these files — even if they have an IaC-compatible
+// extension (.json, .yaml) — to avoid reading secrets into the scan pipeline.
+// ---------------------------------------------------------------------------
+
+/**
+ * File name patterns that should NEVER be passed to the tmac CLI.
+ * Files matching these patterns are silently skipped.
+ */
+export const CREDENTIAL_FILE_PATTERNS: RegExp[] = [
+  /^\.env(\.|$)/i,              // .env, .env.local, .env.production, etc.
+  /^\.envrc$/i,                 // direnv
+  /credentials(\.json)?$/i,    // AWS/GCP credentials
+  /^service[-_]?account\.json$/i, // GCP service account
+  /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,  // SSH keys
+  /terraform\.tfstate(\.backup)?$/i,  // TF state (may contain secrets)
+  /tofu\.tfstate(\.backup)?$/i,
+  /^kubeconfig$/i,              // Kubernetes config
+  /\.(pem|key|p12|pfx|crt|cer|der|jks|secret)$/i,  // Keys & certs
+  /^\.kube$/i,                  // .kube directory
+];
+
+/**
+ * Directory names whose contents are NEVER scanned.
+ * Any file within these directories is skipped.
+ */
+export const CREDENTIAL_DIRS = new Set<string>([
+  '.ssh', '.aws', '.gcp', '.azure', '.kube',
+  '.gnupg', '.gpg', '.vault',
+]);
+
+/**
+ * Returns true if the given file path points to a credential or secret file
+ * that should NEVER be scanned by TMAC.
+ *
+ * This is a Fail Secure measure: when in doubt, the file is skipped rather
+ * than risking reading secrets into the scan pipeline.
+ */
+export function isCredentialFile(filePath: string): boolean {
+  const basename = path.basename(filePath);
+  const pathParts = filePath.split(path.sep);
+
+  // Check if any parent directory is a credential directory
+  if (pathParts.some((part) => CREDENTIAL_DIRS.has(part))) {
+    return true;
+  }
+
+  // Check filename against credential patterns
+  return CREDENTIAL_FILE_PATTERNS.some((pattern) => pattern.test(basename));
+}
+
 /**
  * File-extension → IaC format mappings used by the extension event listeners
  * and the scan engine to pick the right tmac subcommand.
@@ -70,6 +125,10 @@ export function detectFormatsForFile(fileName: string): IacFormat[] {
 
 /** Returns true if this file should trigger a TMAC scan. */
 export function isSupportedIacFile(fileName: string): boolean {
+  // Never scan credential or sensitive files — Fail Secure (ASVS V16.5)
+  if (isCredentialFile(fileName)) {
+    return false;
+  }
   return detectFormatsForFile(fileName).length > 0;
 }
 

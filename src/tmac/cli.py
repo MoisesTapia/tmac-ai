@@ -4,6 +4,7 @@ import sys
 
 import click
 
+from tmac.errors import SecureCLI, handle_unexpected_error
 from tmac.reporters.base import BaseReporter
 from tmac.reporters.html import HTMLReporter
 from tmac.reporters.json_report import JSONReporter
@@ -24,7 +25,12 @@ from tmac.cfn_plan import CFNPlanError, CFNPlanScanner
 SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
-@click.group()
+class _SecureGroup(SecureCLI, click.Group):
+    """Click Group subclass with ASVS V16.5.3 global catch-all error handler."""
+    pass
+
+
+@click.group(cls=_SecureGroup)
 @click.version_option(version="2.3.0", prog_name="TMAC")
 def cli() -> None:
     """TMAC (Threat Modeling as Code) - Static Analysis for IaC."""

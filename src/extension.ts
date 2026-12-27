@@ -213,11 +213,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       onScanComplete(result);
     } catch (err) {
       _scanState = 'error';
+      // Fail Secure (ASVS V16.5): log full error to output channel but show
+      // only a generic message to the user — never leak internal paths or secrets.
       const message = err instanceof Error ? err.message : String(err);
-      outputChannel.appendLine(`[TMAC] scan() threw: ${message}`);
+      outputChannel.appendLine(`[TMAC] Unexpected error during scan: ${message}`);
       statusBarManager.update('error');
       sidebarProvider.refresh(_lastFindings, 'error');
-      vscode.window.showErrorMessage(`TMAC: Scan failed — ${message}`);
+      vscode.window.showErrorMessage(
+        'TMAC: An unexpected scan error occurred. See the TMAC Output channel for details.'
+      );
     }
   }
 
@@ -227,8 +231,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const onSaveDisposable = vscode.workspace.onDidSaveTextDocument(
     (document: vscode.TextDocument) => {
-      // Fire on any supported IaC file type
+      // Credential file protection — NEVER scan sensitive files (ASVS V16.5)
       if (!isSupportedIacFile(document.fileName)) {
+        // If the file looks like a credential file, warn the user to keep
+        // secrets out of their IaC workspace.
+        if (document.fileName.match(/\.(env|pem|key|pfx|p12|crt|cer)$/i) ||
+            document.fileName.match(/(credentials|service[-_]?account|id_rsa|id_ed25519)/i)) {
+          outputChannel.appendLine(
+            `[TMAC] ⚠️  Skipping potential credential file: ` +
+            `${vscode.workspace.asRelativePath(document.fileName)} ` +
+            `— TMAC never reads credential/secret files.`
+          );
+        }
         return;
       }
 

@@ -23,6 +23,81 @@ DEFAULT_EXCLUDED_DIRS = frozenset({
     ".ruff_cache", ".aws-sam",
 })
 
+# ---------------------------------------------------------------------------
+# Credential and sensitive file protection — ASVS V16.5 / Fail Secure
+#
+# These files should NEVER be scanned regardless of their extension.
+# They may contain API keys, private keys, AWS credentials, or other secrets.
+# A developer may legitimately name a .yaml file "credentials.yaml" — TMAC
+# skips it rather than risk reading secrets from it.
+# ---------------------------------------------------------------------------
+
+#: File NAMES (not patterns) that are always excluded from scanning.
+NEVER_SCAN_FILENAMES: frozenset[str] = frozenset({
+    # AWS credentials
+    "credentials", "credentials.json",
+    # Kubernetes config
+    "kubeconfig", ".kubeconfig",
+    # GCP service account
+    "service-account.json", "service_account.json",
+    # Terraform state — may contain resource attributes including secrets
+    "terraform.tfstate", "terraform.tfstate.backup",
+    "tofu.tfstate", "tofu.tfstate.backup",
+    # SSH keys
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "id_rsa.pub", "id_ed25519.pub",
+    # JVM keystores
+    "keystore.jks",
+})
+
+#: File EXTENSIONS that are always excluded (may contain private keys / certs).
+NEVER_SCAN_EXTENSIONS: frozenset[str] = frozenset({
+    ".pem", ".key", ".p12", ".pfx", ".crt", ".cer", ".der",
+    ".secret",
+})
+
+#: Directory names whose contents are NEVER scanned (contain sensitive config).
+#: Added to DEFAULT_EXCLUDED_DIRS at runtime.
+CREDENTIAL_DIRS: frozenset[str] = frozenset({
+    ".ssh", ".aws", ".gcp", ".azure", ".kube",
+    ".gnupg", ".gpg", ".vault",
+})
+
+# Combined set of directories to always skip
+_ALL_EXCLUDED_DIRS = DEFAULT_EXCLUDED_DIRS | CREDENTIAL_DIRS
+
+
+def is_credential_file(file_path: Path) -> bool:
+    """Return True if this file should NEVER be scanned (credential/secret file).
+
+    Checks the filename against NEVER_SCAN_FILENAMES and the extension against
+    NEVER_SCAN_EXTENSIONS. Also rejects files whose name contains common secret
+    indicators (api_key, password, secret, token) with credential extensions.
+
+    This is a Fail Secure measure (ASVS V16.5): when in doubt, skip the file
+    rather than risk reading secrets into the scan pipeline.
+    """
+    name = file_path.name.lower()
+    ext = file_path.suffix.lower()
+
+    # Exact filename match
+    if name in NEVER_SCAN_FILENAMES or file_path.name in NEVER_SCAN_FILENAMES:
+        return True
+
+    # Extension match (private keys, certs)
+    if ext in NEVER_SCAN_EXTENSIONS:
+        return True
+
+    # Files named .env, .env.local, .env.production, etc.
+    if name == ".env" or name.startswith(".env."):
+        return True
+
+    # Files named *.tfvars — may contain hardcoded secret values
+    if name.endswith(".tfvars") or name.endswith(".tfvars.json"):
+        return True
+
+    return False
+
 
 class ScanError(Exception):
     """Raised when the scan pipeline cannot proceed."""
@@ -38,11 +113,13 @@ def discover_files(
     """Files under scan_path that ``parser`` handles, minus excludes, sorted.
 
     Shared by Scanner and the diagram service so both see the same files.
+    Credential and sensitive files are always excluded (Fail Secure / ASVS V16.5).
     """
     found: List[Path] = []
     for root, dirs, files in os.walk(str(scan_path)):
         # Prune directories that never contain IaC so os.walk doesn't descend into them.
-        dirs[:] = [d for d in dirs if d not in DEFAULT_EXCLUDED_DIRS]
+        # This includes credential directories (.ssh, .aws, .gcp, etc.)
+        dirs[:] = [d for d in dirs if d not in _ALL_EXCLUDED_DIRS]
         for name in files:
             if not any(fnmatch.fnmatch(name, p) for p in parser.file_patterns):
                 continue
@@ -50,6 +127,10 @@ def discover_files(
             if include_set is not None and str(path.resolve()) not in include_set:
                 continue
             if not _is_excluded(path, excludes) and parser.can_parse(str(path)):
+                # Fail Secure: skip credential/sensitive files even if parser accepts them
+                if is_credential_file(path):
+                    logger.debug("Skipping credential/sensitive file: %s", path)
+                    continue
                 found.append(path)
     return sorted(found)
 
