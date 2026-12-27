@@ -140,6 +140,9 @@ class Scanner:
             iac_format = "cfn"
         elif "kubernetes" in parser_name:
             iac_format = "k8s"
+        elif "helm" in parser_name:
+            # Helm produces K8s resources — use the K8s edge extractor
+            iac_format = "k8s"
         elif "bicep" in parser_name:
             iac_format = "bicep"
         elif "compose" in parser_name:

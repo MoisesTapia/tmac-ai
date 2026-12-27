@@ -101,7 +101,12 @@ class RuleLoader:
                         "; ".join(err["msg"] for err in e.errors()),
                     )
                     continue
-                # Overwrite if rule ID already exists
+                # Warn if rule ID already exists (silent overwrite could mask conflicts)
+                if rule.id in rules_dict:
+                    logger.debug(
+                        "Rule ID '%s' in %s overrides an existing rule with the same ID.",
+                        rule.id, file_path,
+                    )
                 rules_dict[rule.id] = rule
         except Exception as e:
             logger.warning("Failed to load rules from %s: %s", file_path, e)

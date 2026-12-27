@@ -166,7 +166,9 @@ class CFNPlanScanner:
         # --- Step 4: Run CFN rules against added/modified resources ---
         loader = RuleLoader()
         rules = loader.load_rules(self._rules_dir)
-        cfn_rules = [r for r in rules if r.id.startswith("TMAC-CFN-")]
+        # Only use single-resource CFN rules — cross-resource rules require
+        # the full infrastructure graph which is not available from a change set.
+        cfn_rules = [r for r in rules if r.id.startswith("TMAC-CFN-") and r.related_check is None]
 
         matcher = Matcher()
         findings = matcher.match(resources_to_scan, cfn_rules)

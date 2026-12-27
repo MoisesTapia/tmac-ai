@@ -390,7 +390,7 @@ class HelmParser(BaseParser):
         chart_name: str,
     ) -> List[ResourceModel]:
         """Parse rendered YAML document strings into ResourceModel objects."""
-        from tmac.parsers.kubernetes import KubernetesParser, _KIND_MAP, _WORKLOAD_KINDS
+        from tmac.parsers.kubernetes import KubernetesParser
 
         k8s_parser = KubernetesParser()
         resources: List[ResourceModel] = []

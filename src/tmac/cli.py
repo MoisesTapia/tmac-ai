@@ -463,8 +463,6 @@ def helm_scan(
     _extra_values = list(values_files)
 
     if _extra_values:
-        _orig_parse = parser._parse_chart
-
         def _parse_with_values(fp):
             chart_dir = str(_Path(fp).parent)
             return parser._parse_chart(chart_dir, fp, extra_values=_extra_values)

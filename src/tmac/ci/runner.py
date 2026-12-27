@@ -312,7 +312,13 @@ class CIRunner:
     _SEVERITY_LEVELS = SEVERITY_LEVELS
 
     def _compute_exit_code(self, findings: list[Finding], threshold: str) -> int:
-        """Return the findings-based exit code (does NOT call sys.exit)."""
+        """Return the findings-based exit code (does NOT call sys.exit).
+
+        Consistent with cli._exit_with_code:
+          0 = no findings at or above threshold
+          1 = findings found at or above threshold
+          3 = execution error (returned directly at call sites)
+        """
         threshold_val = self._SEVERITY_LEVELS.get(
             threshold.lower(), self._SEVERITY_LEVELS["critical"]
         )
@@ -322,13 +328,6 @@ class CIRunner:
         )
         if max_sev < threshold_val:
             return 0
-
-        has_critical = any(f.severity.lower() == "critical" for f in findings)
-        has_high = any(f.severity.lower() == "high" for f in findings)
-        if has_critical:
-            return 1
-        elif has_high:
-            return 2
         return 1
 
     # -----------------------------------------------------------------
@@ -549,7 +548,8 @@ class CIRunner:
                 # Never block the pipeline because of AI failures
 
         body = formatter.format(result, comment_ctx, suggestions=ai_suggestions)
-        if result.issues:            body += (
+        if result.issues:
+            body += (
                 f"\n\n> ⚠️ **Incomplete scan:** {len(result.issues)} file(s)/rule(s) could not be "
                 "processed, so this result may be missing findings. See the job log.\n"
             )

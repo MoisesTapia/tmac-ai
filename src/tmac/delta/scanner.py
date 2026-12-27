@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Tuple
 
 from tmac.delta.models import ChangeAction, DeltaFinding, DeltaScanResult, PlannedChange
 from tmac.engine.evaluator import Evaluator
+from tmac.engine.matcher import build_edge_index
 from tmac.engine.rule_loader import RuleLoader
 from tmac.models.finding import ScanMetadata, ScanStatistics
 from tmac.models.resource import ResourceModel
@@ -60,10 +61,9 @@ class DeltaScanner:
         ignore_map = ignore_map or {}
 
         parser = TfplanParser()
-        changes = parser.parse_plan(plan_file)
-
-        # parse_plan() returns [] on error — distinguish error from empty plan
+        # Validate the plan file first — raises DeltaScanError on any problem
         self._validate_plan_file(plan_file)
+        changes = parser.parse_plan(plan_file)
 
         rules = self._rule_loader.load_rules(rules_dir)
         logger.debug("Loaded %d rules", len(rules))
@@ -180,12 +180,17 @@ class DeltaScanner:
             update/replace → evaluate after and before:
                              in after but not before → introduced
                              in before but not after → resolved
+
+        Note: cross-resource rules (related_check) are not evaluated in delta
+        mode because we only have individual resource state from the plan, not
+        the full infrastructure graph. Single-resource rules apply normally.
         """
         introduced: List[DeltaFinding] = []
         resolved = 0
 
-        # Filter rules applicable to this resource type
-        applicable = [r for r in rules if r.resource_type == change.resource_type]
+        # Filter rules applicable to this resource type (single-resource only)
+        applicable = [r for r in rules if r.resource_type == change.resource_type
+                      and r.related_check is None]
 
         if change.action == ChangeAction.create:
             for rule in applicable:
