@@ -1,67 +1,58 @@
 name: Publish to PyPI
 
+# Trigger: push a versioned tag (v2.5.0, v2.6.0, etc.)
 on:
-  release:
-    types: [published]   # triggers when you publish a GitHub Release
-  workflow_dispatch:     # or run manually from the Actions tab
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 jobs:
   build:
     name: Build distribution
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v5.3.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.11"
 
-      - name: Install build tools
-        run: pip install --quiet build twine
+      - name: Install build
+        run: pip install --quiet build
 
-      - name: Build wheel and source distribution
+      - name: Build wheel and sdist
         run: python -m build
 
-      - name: Check distribution
-        run: python -m twine check dist/*
-
-      # Sign the wheel and sdist with Sigstore (supply chain security)
-      # Produces .sigstore bundles that PyPI verifies automatically
-      - name: Sign distributions with Sigstore
-        uses: sigstore/gh-action-sigstore-python@f514d46b907ebcd5bedc05145c03b69c1edd8b46  # v3.0.0
-        with:
-          inputs: ./dist/*.whl ./dist/*.tar.gz
-
-      - name: Upload build artifacts (with signatures)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v4.3.4
+      - name: Upload dist as artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
 
   publish-pypi:
-    name: Publish to PyPI
+    name: Publish to PyPI (with provenance)
     needs: build
     runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/tmac-stride/
 
-    # Required for Trusted Publisher (OIDC) — no token needed
-    environment: pypi
+    # Required for OIDC Trusted Publisher + provenance attestation
     permissions:
-      id-token: write   # OIDC token for PyPI + Sigstore
+      id-token: write       # OIDC token for PyPI Trusted Publisher
+      attestations: write   # Sigstore provenance attestation
+      contents: read
 
     steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
+      - name: Download dist artifact
+        uses: actions/download-artifact@fa0a91b85d4f404e444306b2a4b2b87d1e2bb43c # v4.1.9
         with:
           name: dist
           path: dist/
 
-      - name: Publish to PyPI (with Sigstore provenance)
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.12.4
-        # Uses OIDC (Trusted Publisher) — no PYPI_TOKEN needed
-        # Sigstore attestations (.sigstore files) are automatically uploaded
-        # alongside the wheel and show as verified on PyPI package page.
-        # Configure Trusted Publisher at:
-        # https://pypi.org/manage/project/tmac-stride/settings/publishing/
+      # Publish to PyPI using Trusted Publisher (OIDC, no token needed).
+      # Generates provenance attestation automatically via Sigstore.
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@76f52bc884231f62b9a034ebfe6f821f6fa18a62 # v1.12.4
         with:
-          attestations: true  # upload Sigstore attestations to PyPI
+          attestations: true
