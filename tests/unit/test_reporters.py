@@ -189,6 +189,8 @@ def test_property_15_html_reporter_stride_as_badges(stride_value: Union[str, Lis
 
     **Validates: Requirements 8.1, 8.2**
     """
+    from markupsafe import escape as html_escape  # HTMLReporter uses autoescape=True
+
     # Finding model only accepts str for stride; we test the template handles
     # both cases by using a string stride (the template normalizes it to a list)
     stride_str = stride_value if isinstance(stride_value, str) else stride_value[0]
@@ -198,8 +200,9 @@ def test_property_15_html_reporter_stride_as_badges(stride_value: Union[str, Lis
     output = reporter.generate(result)
     # The template should render at least one badge-stride element
     assert "badge-stride" in output
-    # The stride value should appear in the output
-    assert stride_str in output
+    # The stride value appears in the output HTML-escaped (autoescape=True prevents XSS).
+    # markupsafe.escape mirrors the same escaping Jinja2 applies internally.
+    assert str(html_escape(stride_str)) in output
 
 
 # ---------------------------------------------------------------------------

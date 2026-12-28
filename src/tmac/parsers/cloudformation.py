@@ -192,6 +192,12 @@ class CloudFormationParser(BaseParser):
         models: list[ResourceModel] = []
         for logical_id, body in resources.items():
             name = str(logical_id)
+            # CFN-BUG-003 fix: reject blank logical IDs (empty string or whitespace-only).
+            # An empty name can't be meaningfully referenced and causes silent rule misses.
+            if not name.strip():
+                raise ParseError(
+                    f"Failed to parse {file_path}: resource has empty or blank logical ID"
+                )
             if not isinstance(body, dict) or not isinstance(body.get("Type"), str):
                 raise ParseError(f"Failed to parse {file_path}: resource {name} has no 'Type'")
             properties = body.get("Properties") or {}
@@ -247,22 +253,30 @@ class CloudFormationParser(BaseParser):
             found: list[str] = []
             inline = _IGNORE_RE.search(lines[lineno - 1]) if 0 < lineno <= len(lines) else None
             if inline:
-                found.append(_ignore_entry(inline))
+                found.extend(_ignore_entry(inline))
             # Walk up through the comment/blank block preceding the key.
             i = lineno - 2
             while i >= 0 and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
                 match = _IGNORE_RE.search(lines[i])
                 if match:
-                    found.append(_ignore_entry(match))
+                    found.extend(_ignore_entry(match))
                 i -= 1
             if found:
                 ignores[logical_id] = merge_ignores([], found)
         return ignores
 
 
-def _ignore_entry(match: re.Match[str]) -> str:
+def _ignore_entry(match: re.Match[str]) -> list[str]:
+    """Return one or more rule IDs from a tmac:ignore comment match.
+
+    CFN-BUG-001 fix: ``# tmac:ignore[A,B]`` was returning the raw string
+    ``"A,B"`` as a single entry so neither rule was ever suppressed.  Now
+    we split on commas and return a list, matching the terraform parser fix.
+    """
     rule_id = match.group(1)
-    return "*" if rule_id is None else rule_id.strip()
+    if rule_id is None:
+        return ["*"]
+    return [r.strip() for r in rule_id.split(",") if r.strip()] or ["*"]
 
 
 def _metadata_ignores(body: dict[str, Any]) -> list[str]:

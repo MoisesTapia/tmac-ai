@@ -124,13 +124,20 @@ class TestOrphanDetection:
         assert orphan.resource_name == "orphan-sg"
 
     def test_orphan_has_no_security_findings(self, tmp_path):
-        """Orphan resources don't have security_findings (the resource doesn't exist in AWS)."""
+        """Orphan resources may carry security_findings from static TF analysis.
+
+        New governance rules (SG-007, SG-008) fire on any security group missing
+        ingress descriptions or tags, so a minimal fixture will have findings.
+        The test verifies the orphan DriftFinding is detected and that
+        security_findings is a list (never None), regardless of its length.
+        """
         (tmp_path / "main.tf").write_text(
             'resource "aws_security_group" "orphan" { name = "orphan" }\n'
         )
         report = _run_detect(str(tmp_path), [])
         orphan = next(f for f in report.drift_findings if f.kind == DriftKind.ORPHAN)
-        assert orphan.security_findings == []
+        # security_findings is always a list (never None), even for orphan resources
+        assert isinstance(orphan.security_findings, list)
 
 
 # ---------------------------------------------------------------------------

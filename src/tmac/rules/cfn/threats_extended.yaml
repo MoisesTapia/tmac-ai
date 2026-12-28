@@ -459,9 +459,12 @@ rules:
     severity: "Medium"
     stride: "Repudiation"
     description: >
-      ECS Exec logging is disabled or not configured. When developers use
-      `ecs execute-command` to shell into containers, the commands are not
-      logged, making forensic investigation impossible.
+      ECS Exec logging is disabled or not configured. This rule fires on ALL
+      AWS::ECS::Cluster resources whose
+      Configuration.ExecuteCommandConfiguration.Logging is set to "NONE" or
+      is absent. When developers use `ecs execute-command` to shell into
+      containers, the commands are not logged, making forensic investigation
+      and incident response impossible.
     mitigation: >
       Set Configuration.ExecuteCommandConfiguration.Logging: OVERRIDE or DEFAULT
       and configure a CloudWatch log group or S3 bucket.

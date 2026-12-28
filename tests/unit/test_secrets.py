@@ -45,7 +45,12 @@ class TestReadToken:
         assert read_token() == "github-secret-token"
 
     def test_returns_ci_job_token_when_github_token_unset(self, monkeypatch):
-        """CI_JOB_TOKEN is returned when GITHUB_TOKEN is absent."""
+        """CI_JOB_TOKEN is returned when GITHUB_TOKEN is absent (GitLab environment).
+
+        In the platform-aware priority order, CI_JOB_TOKEN is only included when
+        CI_PROJECT_PATH is set (indicating a GitLab CI pipeline).
+        """
+        monkeypatch.setenv("CI_PROJECT_PATH", "my/project")  # simulate GitLab
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         monkeypatch.delenv("CI_JOB_TOKEN", raising=False)
         monkeypatch.delenv("TMAC_TOKEN", raising=False)
@@ -93,7 +98,11 @@ class TestReadToken:
         assert read_token() is None
 
     def test_skips_empty_github_token_falls_back_to_ci_job_token(self, monkeypatch):
-        """An empty GITHUB_TOKEN is skipped; the next available token is returned."""
+        """An empty GITHUB_TOKEN is skipped; the next available token is returned.
+
+        Simulates a GitLab CI environment where CI_JOB_TOKEN is in the priority list.
+        """
+        monkeypatch.setenv("CI_PROJECT_PATH", "my/project")  # simulate GitLab
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         monkeypatch.delenv("CI_JOB_TOKEN", raising=False)
         monkeypatch.delenv("TMAC_TOKEN", raising=False)

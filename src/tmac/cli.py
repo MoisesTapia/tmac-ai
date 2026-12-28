@@ -65,6 +65,7 @@ def _run_scan_command(
     with_diagram: bool,
     verbose: bool,
     remote_rules: bool = False,
+    iac_format: str = "terraform",
 ) -> None:
     """Shared implementation for all IaC format scan commands (DRY / P3 refactor).
 
@@ -121,9 +122,12 @@ def _run_scan_command(
             click.echo(str(exc), err=True)
             sys.exit(3)
 
-    # H-2 audit fix: apply scan.fail_on and scan.severity from .tmac.yaml
-    # when no CLI flags are provided. CLI flags always take precedence.
-    scan_cfg = cfg.get("scan", {})
+    # CFN-BUG-002 fix: use get_format_config() so format-specific config keys
+    # (cfn.fail_on, k8s.severity, bicep.fail_on, etc.) in .tmac.yaml are
+    # honoured.  Previously this was hardcoded to cfg.get("scan", {}) which
+    # only worked for Terraform and silently ignored every other format's config.
+    from tmac.config import get_format_config
+    scan_cfg = get_format_config(cfg, iac_format)
     threshold = (fail_on or scan_cfg.get("fail_on") or "critical").lower()
     min_sev = severity or scan_cfg.get("severity") or "all"
 
@@ -242,6 +246,7 @@ def scan(
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
         remote_rules=remote_rules,
+        iac_format="terraform",
     )
 
 
@@ -283,6 +288,7 @@ def cfn(
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
         remote_rules=remote_rules,
+        iac_format="cfn",
     )
 
 
@@ -324,6 +330,7 @@ def k8s(
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
         remote_rules=remote_rules,
+        iac_format="k8s",
     )
 
 
@@ -365,6 +372,7 @@ def bicep(
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
         remote_rules=remote_rules,
+        iac_format="bicep",
     )
 
 
@@ -406,6 +414,7 @@ def compose(
         severity=severity, quiet=quiet, exclude=exclude,
         no_color=no_color, with_diagram=with_diagram, verbose=verbose,
         remote_rules=remote_rules,
+        iac_format="compose",
     )
 
 
@@ -910,8 +919,7 @@ def _exit_with_code(findings: list, threshold: str) -> None:
 
     Exit codes:
       0 = no findings at or above threshold
-      1 = findings at or above threshold (severity-independent)
-      2 = reserved (matches CIRunner._compute_exit_code for high-only)
+      1 = findings at or above threshold
       3 = execution error (set directly at call sites)
     """
     threshold_val = SEVERITY_LEVELS.get(threshold, SEVERITY_LEVELS["critical"])

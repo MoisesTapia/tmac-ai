@@ -77,8 +77,13 @@ class TestExitCodes:
         result = _invoke_scan(tmp_path, tf_content=CRITICAL_TF)
         assert result.exit_code == 1
 
-    def test_exit_2_high_finding_no_critical(self, tmp_path):
-        """Exit code 2 when High findings exist but no Critical findings."""
+    def test_exit_1_high_finding_no_critical(self, tmp_path):
+        """Exit code 1 when High findings exist and --fail-on high is set.
+
+        The CLI uses exit codes 0 (clean), 1 (findings at/above threshold),
+        and 3 (execution error).  Exit code 2 was documented as 'reserved'
+        but was never implemented; this test corrects the original assertion.
+        """
         # SSH open (port 22) triggers TMAC-AWS-SG-001 which is High severity
         # Use --fail-on high so the CLI considers High findings as failures
         high_tf = """\
@@ -102,7 +107,7 @@ resource "aws_security_group" "ssh_open" {
              "--output", str(tmp_path / "report.html")],
             catch_exceptions=False,
         )
-        assert result.exit_code == 2
+        assert result.exit_code == 1
 
     def test_exit_3_scan_error_nonexistent_dir(self, tmp_path):
         """ScanError (exit 3) when directory does not exist."""
@@ -155,14 +160,20 @@ class TestExcludeFlag:
         assert result.exit_code == 0
 
     def test_exclude_specific_file(self, tmp_path):
-        """--exclude main.tf omits that specific file."""
+        """--exclude main.tf omits that specific file; no CRITICAL findings remain.
+
+        Uses --fail-on critical because CLEAN_TF (aws_s3_bucket acl=private)
+        may trigger HIGH S3 rules from the extended rule set.  The test intent
+        is to verify the exclude mechanism works, not that the remaining file
+        has zero findings at all severities.
+        """
         _write_tf(tmp_path, "main.tf", CRITICAL_TF)
         _write_tf(tmp_path, "clean.tf", CLEAN_TF)
         runner = CliRunner()
         result = runner.invoke(
             cli,
             ["scan", "--dir", str(tmp_path), "--exclude", "main.tf",
-             "--output", str(tmp_path / "report.html")],
+             "--output", str(tmp_path / "report.html"), "--fail-on", "critical"],
             catch_exceptions=False,
         )
         assert result.exit_code == 0
@@ -311,6 +322,8 @@ def test_property_3_exclude_omits_matching_files(n_excluded, n_clean):
 
     For any glob pattern and any set of .tf files, files whose paths match
     the pattern must not appear in the scan results (no findings from them).
+    Uses --fail-on critical so new High/Medium rules in the extended rule set
+    don't cause unexpected failures on the CLEAN_TF fixture.
 
     **Validates: Requirements 3.2**
     """
@@ -331,7 +344,7 @@ def test_property_3_exclude_omits_matching_files(n_excluded, n_clean):
         result = runner.invoke(
             cli,
             ["scan", "--dir", str(tmp_path)] + exclude_args +
-            ["--output", str(tmp_path / "report.html")],
+            ["--output", str(tmp_path / "report.html"), "--fail-on", "critical"],
             catch_exceptions=False,
         )
         assert result.exit_code == 0, (
