@@ -51,7 +51,7 @@ RULES_CACHE = CACHE_DIR / "threats_remote.yaml"
 CACHE_TTL_SECONDS = 86_400  # 24 hours
 REQUEST_TIMEOUT_SECONDS = 5
 
-LOCAL_RULES_VERSION = "2.3.1"  # bumped on each release that changes rules
+LOCAL_RULES_VERSION = "2.4.0"  # bumped on each release that changes rules
 
 
 # ---------------------------------------------------------------------------

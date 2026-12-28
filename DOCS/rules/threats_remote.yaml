@@ -1,7 +1,7 @@
 version: '1.0'
 metadata:
-  description: TMAC consolidated remote rules v2.3.1
-  generated_at: '2026-12-27T22:04:34.934327+00:00'
+  description: TMAC consolidated remote rules v2.4.0
+  generated_at: '2026-12-28T03:39:45.281524+00:00'
   rules_count: 1486
   source: https://github.com/MoisesTapia/tmac-ai
 rules:

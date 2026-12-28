@@ -7,6 +7,141 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.4.0] — "Monte Albán" — 2026-12-27
+
+### Added — Remote Rules System
+
+- **`tmac update-rules`** new command: downloads the latest threat rules from GitHub Pages
+  without upgrading the Python package. Options: `--force`, `--clear`, `--status`.
+  Results cached in `~/.tmac/rules_cache/` for 24 hours.
+- **`tmac version-check`** new command: checks PyPI for a newer version of `tmac-stride`.
+  Exit 0 = up to date, exit 1 = update available. Results cached 24h.
+  TMAC also auto-checks on every invocation (disable with `TMAC_NO_UPDATE_CHECK=1`).
+- **`--remote-rules` flag** added to `scan`, `cfn`, `k8s`, `bicep`, `compose`:
+  if the remote rules version is newer than the installed version, downloads and uses
+  the remote rules for that scan. Respects `TMAC_NO_REMOTE_RULES=1`.
+- **`src/tmac/updater.py`**: new module implementing the PyPI version checker with
+  fail-safe behavior — any network or parse error is silently ignored.
+- **`src/tmac/remote_rules.py`**: new module implementing the remote rules fetcher
+  with manifest-based version comparison, local caching, and SHA-256 integrity check.
+- **`scripts/generate_rules_manifest.py`**: new script that generates
+  `DOCS/rules/manifest.json` and `DOCS/rules/threats_remote.yaml` from all built-in
+  YAML rule files. Run by CI on every rules change.
+- **GitHub Pages rules endpoint** at `/rules/manifest.json` and `/rules/threats_remote.yaml`.
+  Used by `tmac update-rules` and `--remote-rules` to discover and download new rules.
+- **`.github/workflows/rules-manifest.yml`**: new workflow that regenerates and commits
+  the rules manifest on every push that modifies rules files.
+
+### Added — CloudFormation Rules Expansion (+33 rules, 16 new service types)
+
+New file `src/tmac/rules/cfn/threats_extended.yaml` covering services that had **zero**
+CFN rules in prior releases:
+
+| Service (resource type) | Rules | Key threats covered |
+|---|---|---|
+| `AWS::RDS::DBCluster` (Aurora) | AUR-001..005 | encryption, deletion protection, backup, IAM auth, log export |
+| `AWS::Redshift::Cluster` | RS-001..004 | public access, encryption, audit logging, snapshot retention |
+| `AWS::Neptune::DBCluster` | NEP-001..003 | encryption, deletion protection, backup |
+| `AWS::DocDB::DBCluster` | DDB-004..006 | encryption, deletion protection, CloudWatch log export |
+| `AWS::EC2::Subnet` | SUBNET-001 | `MapPublicIpOnLaunch` auto-assigns public IPs |
+| `AWS::GuardDuty::Detector` | GD-001..002 | detector enabled, finding frequency |
+| `AWS::Config::ConfigurationRecorder` | CFG-001..002 | AllSupported, IncludeGlobalResourceTypes |
+| `AWS::SecurityHub::Hub` | SH-001 | AutoEnableControls |
+| `AWS::Macie::Session` | MACIE-001 | Status: ENABLED |
+| `AWS::ECS::Cluster` | ECSC-001..002 | container insights, execute command logging |
+| `AWS::Athena::WorkGroup` | ATH-001..002 | result encryption, enforce workgroup configuration |
+| `AWS::EMR::Cluster` | EMR-001..003 | security configuration, subnet (VPC), logging |
+| `AWS::Route53::HostedZone` | R53-001 | DNS query logging |
+| `AWS::Logs::LogGroup` | LOG-001..002 | retention policy, KMS encryption |
+| `AWS::SSM::Parameter` | SSM-001 | SecureString for sensitive parameter names |
+| `AWS::CloudWatch::Alarm` | CWA-001 | ActionsEnabled |
+| `AWS::ApiGatewayV2::Api` / `Stage` | APIV2-001..002 | CORS wildcard, access logging |
+| `AWS::Kinesis::Stream` | KN-002 | 24h default retention period |
+| `AWS::IAM::AccessKey` | IAM-012 | long-term key creation warning |
+| `AWS::SNS::TopicPolicy` | SNSP-001 | wildcard Principal |
+| `AWS::SQS::QueuePolicy` | SQSP-001 | wildcard Principal |
+| `AWS::EC2::LaunchTemplate` | EC2-007 | missing MetadataOptions (IMDSv1 default) |
+| `AWS::EC2::Instance` | EC2-008 | detailed monitoring disabled |
+| `AWS::RDS::DBCluster` (Aurora) | AUR-005 | CloudWatch log export |
+
+**Total rules: 1,448 → 1,486 (+38). CFN rules: 112 → 145 (+33).**
+
+### Added — GitHub Pages Examples Page
+
+- New `DOCS/examples.html` covering all 15 TMAC commands with every flag documented
+  in a flags table (type, default, description) and 2–4 terminal examples each.
+  Sticky sidebar with scroll-spy navigation. Fully consistent dark theme.
+  Added "Examples" link to main page navigation.
+
+### Fixed — CFN Rules Quality
+
+- **5 duplicate rule pairs removed**: `CT-004` (dup of `CW-002`), `LMD-004` (dup of
+  `LMD-003`), `RDS-006` (dup of `RDS-004`), `S3-007` (redundant with `S3-005`),
+  EC2-005 refactored (now fires on absent `MetadataOptions` instead of overlapping
+  with EC2-001's "optional" check — no more double-firing on the same resource).
+- **`TMAC-CFN-SQS-003`** replaced noisy `QueueName exists` check (fired on every named
+  queue) with a meaningful `SqsManagedSseEnabled` check.
+
+### Fixed — Scanner & CLI
+
+- `scanner.py`: added `credentials.yaml` and `credentials.yml` to `NEVER_SCAN_FILENAMES`
+  (previously only the bare name `"credentials"` was blocked).
+- `scanner.py`: eliminated double-parse — when a parser embeds `_tmac_ignore` in
+  resource attributes (CFN, K8s, Bicep, Compose, Helm), the scanner now extracts
+  ignore info directly from already-parsed resources instead of calling
+  `get_ignore_map()` again, halving I/O for those formats.
+- `cli.py` (`helm_scan`): fixed F-5 regression — the helm command was passing
+  `min_severity=min_sev` directly to `run_scan()` (bypassing the
+  `min_severity="all"` + display-filter pattern applied by all other commands),
+  silently suppressing exit-code findings when `--severity critical --fail-on high`.
+- `cli.py` (`scan`): replaced `Scanner().parser` instantiation with direct
+  `TerraformParser()` (wasteful full Scanner construction just to get the parser).
+- Added explicit `from tmac.parsers.terraform import TerraformParser` import.
+
+### Fixed — MCP Server
+
+- `tmac_runtime_scan`: fixed severity scale mismatch — the function mixed a local
+  `sev_order` dict (1–5 scale) with `SEVERITY_LEVELS` (0–4 scale) in the threshold
+  comparison, causing HIGH findings to incorrectly produce `status = "blocked"` even
+  when `fail_on = "critical"`. Now uses `SEVERITY_LEVELS` consistently throughout.
+- Added `_safe_path()` helper: blocks scanning of `/etc`, `/proc`, `/sys`, `~/.aws`,
+  `~/.ssh`, `~/.kube`, `~/.gnupg` to prevent path traversal via MCP clients or
+  prompt-injected agents. Applied to `tmac_scan`, `tmac_get_findings`, `tmac_summary`,
+  `tmac_diagram`, and `tmac_drift_check`.
+- Added `fail_on` parameter validation in `tmac_scan` — invalid values now return a
+  descriptive error JSON instead of silently using the wrong default threshold.
+
+### Fixed — GitHub Action (`action.yml`)
+
+- `inputs.output` was referenced in the step's `env` block but never declared as an
+  action input — users could never set a custom output path. Now declared.
+- `GITHUB_TOKEN: ${{ env.GITHUB_TOKEN }}` antipattern replaced with
+  `${{ github.token }}` — the former requires the calling workflow to explicitly set
+  the env var; the latter is always available in composite actions.
+- `github/codeql-action/upload-sarif@v3` (the only unpinned action reference in
+  `action.yml`) pinned to full commit SHA `6c5e0c29...`.
+- Dead `GITHUB_PULL_REQUEST_NUMBER` env var removed (was set but never consumed).
+- Added "Write action outputs" step that writes `report-path` and `findings-count`
+  to `$GITHUB_OUTPUT` — both outputs were declared but never actually written,
+  so callers who referenced `steps.tmac.outputs.report-path` always got an empty string.
+- Added `TMAC_NO_UPDATE_CHECK=1` to suppress the PyPI version check in CI.
+
+### Fixed — CI Workflow (`.github/workflows/tmac.yml`)
+
+- `tmac-cfn.sarif` was generated by the full scan step but never uploaded to GitHub
+  Code Scanning. Added "Upload CFN SARIF to Code Scanning" step.
+- Added `TMAC_NO_UPDATE_CHECK=1` to suppress the PyPI version check.
+
+### Changed — Infrastructure
+
+- `Dockerfile`: updated version comment `v2.3.0 → v2.4.0`.
+- `src/tmac/ci/runner.py`: updated stale module docstring (still said `v1.6.0 Ixtla`).
+- GitHub Pages `pages.yml` now also includes the rules JSON endpoint (`/rules/`) in
+  every Pages deployment alongside `DOCS/index.html`.
+- `index.html`: stats updated to 1,486 rules, 9 MCP tools, 145 CFN rules.
+
+---
+
 ## [2.3.1] — "Mitla" — 2026-12-23
 
 ### Security — OWASP ASVS 5.0 V16.5 Error Handling

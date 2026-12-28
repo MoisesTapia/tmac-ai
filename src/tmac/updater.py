@@ -25,7 +25,7 @@ from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = "2.3.1"
+CURRENT_VERSION = "2.4.0"
 PYPI_URL = "https://pypi.org/pypi/tmac-stride/json"
 CACHE_DIR = Path.home() / ".tmac"
 CACHE_FILE = CACHE_DIR / "update_check.json"

@@ -1,4 +1,4 @@
-"""TMAC MCP Server — v2.3.1 Mitla.
+"""TMAC MCP Server — v2.4.0 Monte Albán.
 
 Exposes the TMAC threat-modeling engine as Model Context Protocol (MCP) tools
 so any MCP-compatible agent (Claude Desktop, Kiro, Cursor, Continue, etc.)
