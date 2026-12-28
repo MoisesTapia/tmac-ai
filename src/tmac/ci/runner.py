@@ -1,4 +1,4 @@
-"""CI orchestrator for TMAC v2.3.1.
+"""CI orchestrator for TMAC v2.4.0.
 
 This module houses the `CIContext` dataclass, the `ci_context_from_env()`
 detection helper, and the `CIRunner` orchestration class.

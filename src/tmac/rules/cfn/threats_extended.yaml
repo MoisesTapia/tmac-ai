@@ -3,9 +3,9 @@ metadata:
   cloud: aws
   framework: STRIDE
   iac: cloudformation
-  description: "Extended CFN rules — services not covered in threats.yaml (v2.3.2)"
+  description: "Extended CFN rules — services not covered in threats.yaml (v2.4.0)"
   maintainer: "TMAC Security Team"
-  last_updated: "2026-12-16"
+  last_updated: "2026-12-27"
 
 rules:
 

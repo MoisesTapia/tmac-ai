@@ -6,7 +6,7 @@ Each resource in the architecture is mapped to a base element (Process, Data Sto
 
 ---
 
-## ✅ Rules Implemented in TMAC v2.3.1 "Mitla"
+## ✅ Rules Implemented in TMAC v2.4.0 "Monte Albán"
 
 The following rules are **currently implemented** in `src/tmac/rules/aws/threats.yaml` and are evaluated by the TMAC engine on every scan.
 

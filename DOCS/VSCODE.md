@@ -1,8 +1,8 @@
-# TMAC VSCode Extension v0.2.0
+# TMAC VSCode Extension v0.3.4
 
 The TMAC VSCode Plugin brings threat analysis directly into your editor. It shells out to your locally installed `tmac` CLI, parses its SARIF 2.1.0 output, and surfaces findings as inline diagnostics, hover tooltips, a sidebar panel, and a status bar badge — all without leaving VSCode.
 
-**v0.2.0** extends support beyond Terraform to all 5 IaC formats: `.tf`/`.tofu` (Terraform), `.yaml`/`.yml` (Kubernetes + CloudFormation), `.bicep` (Azure), `docker-compose.yml` / `compose.yaml` (Docker Compose).
+**v0.3.4** (synced with TMAC v2.4.0) supports all 6 IaC formats: `.tf`/`.tofu` (Terraform), `.yaml`/`.yml` (Kubernetes + CloudFormation), `.bicep` (Azure), `docker-compose.yml` / `compose.yaml` (Docker Compose), and Helm charts. Also includes credential file protection — the extension never scans files that may contain API keys or secrets.
 
 ## Table of Contents
 
@@ -28,7 +28,7 @@ The TMAC VSCode Plugin brings threat analysis directly into your editor. It shel
 
 ```bash
 pip install tmac-stride
-tmac --version   # should print: TMAC, version 2.3.1
+tmac --version   # should print: TMAC, version 2.4.0
 ```
 
 The extension does **not** bundle the Python engine. You must have `tmac` accessible on your system `PATH` (or configure `tmac.executablePath`).
@@ -62,10 +62,10 @@ cd tmac-ai
 npm install
 npm run build
 npx vsce package
-# → generates tmac-vscode-plugin-0.2.0.vsix
+# → generates tmac-vscode-plugin-0.3.4.vsix
 
 # 3. Install in VSCode via CLI
-code --install-extension tmac-vscode-plugin-0.1.0.vsix
+code --install-extension tmac-vscode-plugin-0.3.4.vsix
 
 # 4. Reload VSCode
 # Cmd+Shift+P → Developer: Reload Window
@@ -76,12 +76,13 @@ code --install-extension tmac-vscode-plugin-0.1.0.vsix
 1. Open VSCode.
 2. `Cmd+Shift+X` to open the Extensions panel.
 3. Click the `···` menu → **Install from VSIX…**
-4. Select `tmac-vscode-plugin-0.1.0.vsix`.
+4. Select `tmac-vscode-plugin-0.3.4.vsix`.
 5. Reload the window when prompted.
 
-### Option 3 — Visual Studio Marketplace *(coming soon)*
+### Option 3 — Visual Studio Marketplace
 
-Search for **"TMAC — Threat Modeling as Code"** in the Extensions panel.
+Search for **"TMAC — Threat Modeling as Code"** in the Extensions panel (`Cmd+Shift+X`)
+or install directly from: https://marketplace.visualstudio.com/items?itemName=moisetapia.tmac-vscode-plugin
 
 ---
 

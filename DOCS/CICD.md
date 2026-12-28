@@ -1,4 +1,4 @@
-# CI/CD Integration — TMAC v1.6.1
+# CI/CD Integration — TMAC v2.4.0
 
 TMAC returns [structured exit codes](COMMANDS.md#exit-codes) based on finding severity, making it straightforward to block a pipeline when a change introduces new threats.
 
@@ -34,7 +34,7 @@ jobs:
         with:
           fetch-depth: 0          # required for delta mode
 
-      - uses: MoisesTapia/tmac-ai@v2.3.1
+      - uses: MoisesTapia/tmac-ai@v2.4.0
         with:
           format: all             # scan every IaC format in the diff (default)
           fail-on: high
@@ -55,7 +55,7 @@ jobs:
 | `comment` | `true` | Publish a PR comment with the findings summary. |
 | `report-format` | `md` | Report format: `md`, `html`, `json` (SARIF). |
 | `output` | workspace default | Report output path. |
-| `version` | (latest) | Pin `tmac-stride` version: `2.3.1`. |
+| `version` | (latest) | Pin `tmac-stride` version: `2.4.0`. |
 | `python-version` | `3.11` | Python version for installing tmac-stride. |
 
 The report is always uploaded as a workflow artifact regardless of the exit code.
@@ -100,27 +100,27 @@ For repositories with a single IaC format, use the specific format:
 
 ```yaml
 # Kubernetes only
-- uses: MoisesTapia/tmac-ai@v2.3.1
+- uses: MoisesTapia/tmac-ai@v2.4.0
   with:
     format: k8s
     dir: ./k8s
     fail-on: high
 
 # CloudFormation only
-- uses: MoisesTapia/tmac-ai@v2.3.1
+- uses: MoisesTapia/tmac-ai@v2.4.0
   with:
     format: cfn
     dir: ./stacks
     fail-on: high
 
 # Azure Bicep only
-- uses: MoisesTapia/tmac-ai@v2.3.1
+- uses: MoisesTapia/tmac-ai@v2.4.0
   with:
     format: bicep
     dir: ./azure
 
 # Docker Compose only
-- uses: MoisesTapia/tmac-ai@v2.3.1
+- uses: MoisesTapia/tmac-ai@v2.4.0
   with:
     format: compose
     dir: .
@@ -237,7 +237,7 @@ Add security gates before every commit — each hook is automatically skipped wh
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
-    rev: v2.3.1
+    rev: v2.4.0
     hooks:
       - id: tmac           # Terraform: *.tf, *.tofu
       - id: tmac-cfn       # CloudFormation: *.yaml, *.json

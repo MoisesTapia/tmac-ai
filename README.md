@@ -6,10 +6,10 @@
 
 **Static STRIDE security analysis for every major IaC format, powered by a pluggable rule engine.**
 
-![Version](https://img.shields.io/badge/version-2.3.1%20%22Mitla%22-blue)
+![Version](https://img.shields.io/badge/version-2.4.0%20%22Monte%20Alb%C3%A1n%22-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
-![Rules](https://img.shields.io/badge/rules-1448%2B-orange)
+![Rules](https://img.shields.io/badge/rules-1486%2B-orange)
 ![Formats](https://img.shields.io/badge/formats-5%20IaC-yellow)
 
 </div>
@@ -35,7 +35,7 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 ## Key Features
 
 - **Multi-format scan** — single engine covers Terraform, CloudFormation, Kubernetes, Azure Bicep, and Docker Compose via a pluggable parser architecture.
-- **1,448+ STRIDE rules** — Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege across 5 IaC formats and 3 cloud providers (AWS, Azure, Docker).
+- **1,486+ STRIDE rules** — Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege across 5 IaC formats and 3 cloud providers (AWS, Azure, Docker).
 - **Risk delta analysis (`tmac plan`)** — detects threats only in the resources a Terraform plan will create, modify, or destroy. Answers: *"what new risk does this PR introduce?"*
 - **Universal CI/CD agent (`tmac ci --format all`)** — detects which IaC files changed in a PR, routes each to the right parser, posts a **single unified threat comment** on the PR/MR, and uploads the report as an artifact. Works for mixed repos (Terraform + K8s + Compose in the same PR).
 - **Architecture diagrams (`tmac diagram`)** — builds the dependency graph between resources and exports it to Mermaid, Graphviz (DOT), draw.io (XML), or image (PNG/SVG/PDF).
@@ -50,14 +50,14 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 | Command | Format | File types | Rules |
 | :--- | :--- | :--- | :--- |
 | `tmac scan` | Terraform + OpenTofu | `*.tf`, `*.tofu` | 1,072 |
-| `tmac cfn` | AWS CloudFormation | `*.yaml`, `*.json`, `*.template` | 190+ |
+| `tmac cfn` | AWS CloudFormation | `*.yaml`, `*.json`, `*.template` | 145 |
 | `tmac k8s` | Kubernetes | `*.yaml`, `*.yml` | 85 |
 | `tmac bicep` | Azure Bicep / ARM | `*.bicep`, `*.json` | 88 |
 | `tmac compose` | Docker Compose | `docker-compose.yml`, `compose.yml` | 60 |
 | `tmac helm` | **Helm Charts** | `Chart.yaml` (renders templates) | 85 (K8s rules) |
-| `tmac aws-scan` | **Live AWS** | boto3 (no IaC files needed) | 1,448+ |
+| `tmac aws-scan` | **Live AWS** | boto3 (no IaC files needed) | 1,486+ |
 | `tmac aws-drift` | **IaC ↔ AWS** | Detects drift, ghosts, orphans | — |
-| `tmac ci --format all` | **All formats** | Auto-detected from PR diff | **1,448+** |
+| `tmac ci --format all` | **All formats** | Auto-detected from PR diff | **1,486+** |
 
 
 ## Installation
@@ -95,12 +95,16 @@ npm run build
 npx vsce package
 
 # 3. Install in VSCode
-code --install-extension tmac-vscode-plugin-0.1.0.vsix
+code --install-extension tmac-vscode-plugin-0.3.4.vsix
 ```
 
-**Option 2 — Visual Studio Marketplace** *(coming soon)*:
+**Option 2 — Visual Studio Marketplace:**
 
-Search for **"TMAC — Threat Modeling as Code"** in the Extensions panel (`Cmd+Shift+X`).
+Search for **"TMAC — Threat Modeling as Code"** in the Extensions panel (`Cmd+Shift+X`)
+or install directly:
+```
+ext install moisetapia.tmac-vscode-plugin
+```
 
 ### Extension Commands
 
@@ -226,7 +230,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: MoisesTapia/tmac-ai@v1
+      - uses: MoisesTapia/tmac-ai@v2.4.0
         with:
           format: all          # scan every IaC format in the diff
           fail-on: high

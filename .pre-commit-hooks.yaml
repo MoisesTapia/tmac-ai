@@ -6,7 +6,7 @@
 #
 #   repos:
 #     - repo: https://github.com/MoisesTapia/tmac-ai
-#       rev: v2.3.1
+#       rev: v2.4.0
 #       hooks:
 #         - id: tmac            # Terraform / OpenTofu
 #         - id: tmac-cfn        # CloudFormation

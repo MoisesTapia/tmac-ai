@@ -1,7 +1,7 @@
 name: Publish VS Code Extension
 
 on:
-  # Trigger manually or on tags like vscode-v0.2.0
+  # Trigger manually or on tags like vscode-v0.3.4
   workflow_dispatch:
     inputs:
       version:

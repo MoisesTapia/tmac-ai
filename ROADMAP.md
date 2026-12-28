@@ -7,7 +7,7 @@ The roadmap is structured into six phases: Foundation → CI/CD Native → Platf
 
 ---
 
-## Current Release Status (v2.3.1 "Mitla")
+## Current Release Status (v2.4.0 "Monte Albán")
 
 | Feature | Status | Version |
 |---|---|---|
@@ -28,10 +28,14 @@ The roadmap is structured into six phases: Foundation → CI/CD Native → Platf
 | VS Code Extension (Marketplace, all 5 IaC formats + Helm) | ✅ Released | v0.3.0 |
 | GitHub Marketplace Action | ✅ Released | v2.3.0 |
 | ASVS V16.5 error handling + credential protection | ✅ Released | v2.3.1 |
-| **GCP rules** (Google Cloud) | 🔜 Planned | v2.4.0 |
+| CFN rules expansion (+33 rules, 16 new services, 1486 total) | ✅ Released | v2.4.0 |
+| Remote rules system (`tmac update-rules`, `--remote-rules`) | ✅ Released | v2.4.0 |
+| Version check (`tmac version-check`) | ✅ Released | v2.4.0 |
+| GitHub Pages examples page + rules JSON endpoint | ✅ Released | v2.4.0 |
+| **GCP rules** (Google Cloud) | 🔜 Planned | v2.5.0 |
 | **VS Code AWS Runtime Scan** | 🔜 Planned | v0.4.0 |
 | **Dashboard (FastAPI + HTMX multi-repo)** | 🔜 Planned | v2.5.0 |
-| **Azure Runtime Scan** | 🔜 Planned | v2.4.0 |
+| **Azure Runtime Scan** | 🔜 Planned | v2.5.0 |
 | **STRIDE over DFD flows** | 🔜 Planned | v3.0.0 |
 
 ---
@@ -77,6 +81,7 @@ since there are no IaC files to watch for live AWS infrastructure.
 | **IaC dependency graph** | ❌ | ❌ | ✅ (v2.1) | ✅ |
 | **Live AWS Runtime Scan** | ❌ | ❌ | ✅ (v2.2) | ✅ |
 | **Helm chart scanning** | ❌ | ❌ | ✅ (v2.3) | ✅ |
+| **Remote rules + version check** | ❌ | ❌ | ✅ (v2.4) | ✅ |
 | **STRIDE over DFD flows** | ❌ | ❌ | ❌ | ✅ (v3.0) |
 | **Complete automated TM** | ❌ | ❌ | ❌ | ✅ (v3.5) |
 

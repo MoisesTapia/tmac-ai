@@ -1,6 +1,6 @@
-# Command Reference — TMAC v2.3.1
+# Command Reference — TMAC v2.4.0
 
-TMAC exposes nine subcommands through the `tmac` CLI:
+TMAC exposes fifteen subcommands through the `tmac` CLI:
 
 ```bash
 tmac [--version] [--help] <command> [options]
@@ -13,12 +13,19 @@ tmac [--version] [--help] <command> [options]
 | [`tmac k8s`](#tmac-k8s) | Kubernetes | Static analysis of Kubernetes YAML manifests. |
 | [`tmac bicep`](#tmac-bicep) | Azure Bicep/ARM | Static analysis of `.bicep` and ARM `.json` files. |
 | [`tmac compose`](#tmac-compose) | Docker Compose | Static analysis of `docker-compose.yml` and `compose.yaml` files. |
+| [`tmac helm`](#tmac-helm) | Helm Charts | Render and scan Helm chart templates (uses K8s rules). |
 | [`tmac plan`](#tmac-plan) | Terraform | Risk delta analysis over a `tfplan.json` or `tofu show -json` output. |
+| [`tmac cfn-plan`](#tmac-cfn-plan) | CloudFormation | Risk delta analysis over a CFN change set JSON. |
 | [`tmac ci`](#tmac-ci) | **All formats** | Native CI/CD agent: delta scan of changed IaC files and unified PR/MR comment. |
 | [`tmac diagram`](#tmac-diagram) | All formats | Architecture diagram from the dependency graph. |
 | [`tmac aws-scan`](#tmac-aws-scan) | **Live AWS** | Scan real AWS infrastructure via boto3 (no IaC files needed). |
 | [`tmac aws-drift`](#tmac-aws-drift) | **Live AWS** | Detect drift between IaC declarations and live AWS state. |
 | [`tmac aws-org`](#tmac-aws-org) | **Live AWS** | Scan all accounts in an AWS Organization. |
+| [`tmac version-check`](#tmac-version-check) | — | Check PyPI for a newer version of tmac-stride (cached 24h). |
+| [`tmac update-rules`](#tmac-update-rules) | — | Download latest threat rules from GitHub Pages without upgrading the package. |
+
+All scan commands (`scan`, `cfn`, `k8s`, `bicep`, `compose`, `helm`) accept `--remote-rules`
+to fetch newer rules from GitHub Pages when available.
 
 See [DOCS/EXAMPLES.md](EXAMPLES.md) for step-by-step usage examples.
 
@@ -380,3 +387,72 @@ tmac aws-org --profile management --services s3,iam --output org-report.html
 organizations:ListAccounts
 sts:AssumeRole  (to assume TmacScanner in each member account)
 ```
+
+---
+
+## tmac version-check
+
+Check whether a newer version of `tmac-stride` is available on PyPI.
+Results are cached for 24 hours in `~/.tmac/update_check.json`.
+TMAC also runs this check automatically on every invocation (disable with `TMAC_NO_UPDATE_CHECK=1`).
+
+```bash
+# Check for a new version
+tmac version-check
+
+# Bypass cache — always query PyPI now
+tmac version-check --force
+```
+
+### Exit codes
+| Code | Meaning |
+| :--- | :--- |
+| `0` | Already on the latest version. |
+| `1` | A newer version is available. |
+
+### Options
+| Option | Description | Default |
+| :--- | :--- | :--- |
+| `--force` | Bypass the 24-hour cache and always query PyPI. | `False` |
+
+---
+
+## tmac update-rules
+
+Download the latest TMAC threat rules from GitHub Pages without upgrading the Python package.
+Rules are cached in `~/.tmac/rules_cache/` for 24 hours and used automatically when
+`--remote-rules` is passed to any scan command.
+
+```bash
+# Download if a newer rules version is available
+tmac update-rules
+
+# Force re-download even if cache is fresh
+tmac update-rules --force
+
+# Show cache status (versions, file sizes)
+tmac update-rules --status
+
+# Clear the local rules cache
+tmac update-rules --clear
+```
+
+After downloading, use the remote rules in a scan:
+
+```bash
+tmac scan --dir ./infra --remote-rules
+tmac cfn  --dir ./stacks --remote-rules
+```
+
+### Options
+| Option | Description | Default |
+| :--- | :--- | :--- |
+| `--force` | Force re-download even if cache is fresh. | `False` |
+| `--clear` | Delete the local rules cache without downloading. | `False` |
+| `--status` | Show cache status without downloading. | `False` |
+
+### Environment variables
+| Variable | Description |
+| :--- | :--- |
+| `TMAC_NO_REMOTE_RULES=1` | Disable remote rules entirely (offline / air-gapped). |
+| `TMAC_REMOTE_RULES_URL` | Override the remote rules base URL (enterprise / testing). |

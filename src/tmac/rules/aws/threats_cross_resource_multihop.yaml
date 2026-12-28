@@ -2,7 +2,7 @@ version: "1.0"
 metadata:
   cloud: aws
   framework: STRIDE
-  description: "Multi-hop (A→B→C) cross-resource STRIDE rules — v2.3.0"
+  description: "Multi-hop (A→B→C) cross-resource STRIDE rules — v2.4.0"
 
 # 3-hop rules: Primary (A) → Intermediate (B) → Terminal (C)
 # The threat condition is evaluated on C. The finding is reported on A.

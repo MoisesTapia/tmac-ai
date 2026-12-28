@@ -2,9 +2,9 @@ version: "1.0"
 metadata:
   cloud: aws
   framework: STRIDE
-  description: "Threat database for TMAC v1.0.0 Ixtla - AWS Terraform"
+  description: "Threat database for TMAC v2.4.0 Monte Albán - AWS Terraform"
   maintainer: "TMAC Security Team"
-  last_updated: "2026-03-16"
+  last_updated: "2026-12-27"
 
 rules:
   # ============================================================

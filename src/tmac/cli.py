@@ -1293,7 +1293,7 @@ th{{background:#f7f7f7}}</style></head>
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Version check and remote rules commands (v2.3.2)
+# Version check and remote rules commands (v2.4.0)
 # ─────────────────────────────────────────────────────────────────────────────
 
 @cli.command(name="version-check")
