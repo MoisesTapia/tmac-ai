@@ -161,7 +161,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install TMAC
-        run: pip install tmac-stride==2.5.0
+        run: pip install tmac-stride==2.5.1
 
       - name: Scan Terraform
         run: tmac scan --dir ./infra --report json --output tmac.sarif --fail-on high
@@ -207,7 +207,7 @@ tmac-threat-model:
   image: python:3.11-slim
   stage: security
   before_script:
-    - pip install --quiet tmac-stride==2.5.0
+    - pip install --quiet tmac-stride==2.5.1
   script:
     - tmac scan   --dir ./infra    --fail-on high    --report json --output infra.sarif
     - tmac k8s    --dir ./k8s      --fail-on high    --report json --output k8s.sarif

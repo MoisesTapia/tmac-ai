@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.1] — "Palenque" (patch) — 2026-12-16
+
+### Fixed — PyPI provenance
+
+- Republished as 2.5.1 because PyPI permanently blocks re-uploading a filename
+  once deleted, even with the same version number. The 2.5.0 wheel was manually
+  uploaded without provenance; 2.5.1 is the canonical signed release from GitHub
+  Actions with Sigstore OIDC attestation.
+- No code changes from 2.5.0.
+
+---
+
 ## [2.5.0] — "Palenque" — 2026-12-16
 
 ### Added — CI Pipeline Templates for 4 New Platforms
