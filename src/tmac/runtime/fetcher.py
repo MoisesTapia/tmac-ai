@@ -88,7 +88,23 @@ class RuntimeFetcher:
             }
             if self.external_id:
                 assume_kwargs["ExternalId"] = self.external_id
-            response = sts.assume_role(**assume_kwargs)
+            # B2 audit fix: wrap in try/except to prevent raw STS error messages
+            # (which can include ARN, account ID, and boto3 request details) from
+            # surfacing in logs via the per-service exception handler.
+            try:
+                response = sts.assume_role(**assume_kwargs)
+            except Exception as exc:
+                # Extract only the error code — not the full response which may
+                # include the account ARN and other sensitive details.
+                err_code = getattr(getattr(exc, "response", {}), "get", lambda k, d=None: d)("Error", {}).get("Code", "UnknownError")
+                try:
+                    err_code = exc.response["Error"]["Code"]  # type: ignore[union-attr]
+                except Exception:
+                    err_code = type(exc).__name__
+                raise RuntimeError(
+                    f"STS AssumeRole failed ({err_code}): "
+                    "check that the role ARN is correct and the calling principal has sts:AssumeRole permission."
+                ) from None
             creds = response["Credentials"]
             session = boto3.Session(
                 aws_access_key_id=creds["AccessKeyId"],
@@ -111,8 +127,24 @@ class RuntimeFetcher:
         return session
 
     def _client(self, service: str) -> Any:
-        """Create a boto3 client for the given service."""
-        return self._get_session().client(service, region_name=self.region)
+        """Create a boto3 client for the given service with a connection/read timeout.
+
+        B3 audit fix: without a timeout, a slow AWS endpoint can hang the scan
+        indefinitely in a CI/CD pipeline.
+        """
+        try:
+            from botocore.config import Config as _BotocoreConfig  # type: ignore[import]
+            _config = _BotocoreConfig(
+                connect_timeout=10,
+                read_timeout=30,
+                retries={"max_attempts": 2, "mode": "standard"},
+            )
+        except ImportError:
+            _config = None  # type: ignore[assignment]
+        kwargs: dict = {"region_name": self.region}
+        if _config is not None:
+            kwargs["config"] = _config
+        return self._get_session().client(service, **kwargs)
 
     def fetch(self) -> List[ResourceModel]:
         """Fetch all configured AWS services and return a flat list of ResourceModel.

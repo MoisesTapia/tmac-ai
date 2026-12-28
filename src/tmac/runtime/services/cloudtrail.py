@@ -16,7 +16,12 @@ def fetch_trails(ct_client: Any) -> List[ResourceModel]:
     """Convert describe_trails() to ResourceModel list."""
     resources: List[ResourceModel] = []
 
-    response = ct_client.describe_trails(includeShadowTrails=False)
+    # B6 audit fix: use includeShadowTrails=True (was False) to include
+    # multi-region trails visible in all regions. Without this, a multi-region
+    # trail created in us-east-1 would be missing from eu-west-1 scans,
+    # causing all CloudTrail IaC declarations to appear as ORPHAN findings.
+    # Shadow trails are tagged with HomeRegion != scan region for filtering.
+    response = ct_client.describe_trails(includeShadowTrails=True)
     for trail in response.get("trailList", []):
         name = trail.get("Name", trail.get("TrailARN", ""))
 

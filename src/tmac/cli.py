@@ -910,6 +910,36 @@ if __name__ == "__main__":
 # AWS Runtime Scan commands (v2.3.0)
 # ─────────────────────────────────────────────────────────────────────────────
 
+import re as _re
+_IAM_ARN_RE = _re.compile(r'^arn:aws(?:-[a-z]+)?:iam::\d{12}:role/[\w+=,.@/-]{1,64}$')
+_AWS_REGION_RE = _re.compile(r'^[a-z]{2}-[a-z]+-\d$')
+
+def _validate_aws_inputs(role_arn: str | None, region: str, svc_list: list) -> None:
+    """Validate AWS-specific CLI inputs before making any API calls.
+
+    S2/S3/S4 audit fix: validate role ARN format, region format, and service list
+    to prevent log injection, confusing errors, and unnecessary API calls.
+    """
+    from tmac.runtime.fetcher import AVAILABLE_SERVICES
+    if role_arn and not _IAM_ARN_RE.match(role_arn):
+        raise click.BadParameter(
+            f"Invalid IAM role ARN format: '{role_arn}'. "
+            "Expected: arn:aws:iam::123456789012:role/RoleName",
+            param_hint="--role-arn",
+        )
+    if not _AWS_REGION_RE.match(region):
+        raise click.BadParameter(
+            f"Invalid AWS region: '{region}'. Expected format: us-east-1",
+            param_hint="--region",
+        )
+    unknown = [s for s in svc_list if s not in AVAILABLE_SERVICES]
+    if unknown:
+        raise click.BadParameter(
+            f"Unknown services: {', '.join(unknown)}. "
+            f"Available: {', '.join(AVAILABLE_SERVICES)}",
+            param_hint="--services",
+        )
+
 @cli.command(name="aws-scan")
 @click.option("--profile", "-p", default=None, help="AWS profile name (~/.aws/credentials).")
 @click.option("--region", "-r", default="us-east-1", show_default=True, help="AWS region to scan.")
@@ -961,6 +991,7 @@ def aws_scan(
         sys.exit(3)
 
     svc_list = [s.strip() for s in services.split(",") if s.strip()]
+    _validate_aws_inputs(role_arn, region, svc_list)
     fetcher = RuntimeFetcher(
         profile=profile,
         region=region,
@@ -999,6 +1030,17 @@ def aws_scan(
         edge_index=edge_index,
         resource_index=resource_index,
     )
+
+    # Apply .tmac-suppressions.yaml — same mechanism as Scanner.run_scan()
+    # S1 audit fix: aws-scan was bypassing suppressions by not using Scanner.run_scan()
+    from tmac.suppression_loader import find_suppression, load_suppressions
+    _suppressions = load_suppressions(directory=".")
+    if _suppressions:
+        findings = [
+            f for f in findings
+            if not find_suppression(_suppressions, f.rule_id, f.resource_name, f.resource_type)
+        ]
+
     findings = filter_by_min_severity(findings, severity)
 
     from tmac.models.finding import ScanResult
@@ -1083,6 +1125,7 @@ def aws_drift(
         sys.exit(3)
 
     svc_list = [s.strip() for s in services.split(",") if s.strip()]
+    _validate_aws_inputs(role_arn, region, svc_list)
     fetcher = RuntimeFetcher(
         profile=profile,
         region=region,
@@ -1325,7 +1368,10 @@ def _render_drift_report(drift_report: "DriftReport", out_file: str, fmt: str) -
     content = "\n".join(lines)
 
     if fmt == "html":
-        # Wrap in a minimal HTML page
+        # B1 audit fix: escape the Markdown content before embedding in HTML
+        # to prevent XSS via resource names (EC2 Name tags, IAM role names, etc.)
+        import html as _html
+        escaped = _html.escape(content)
         content = f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><title>TMAC Drift Report</title>
 <style>body{{font-family:sans-serif;max-width:1100px;margin:40px auto;padding:0 20px}}
@@ -1333,7 +1379,7 @@ code{{background:#f4f4f4;padding:2px 6px;border-radius:3px}}
 table{{border-collapse:collapse;width:100%}}
 th,td{{border:1px solid #ddd;padding:8px;text-align:left}}
 th{{background:#f7f7f7}}</style></head>
-<body><pre style="white-space:pre-wrap">{content}</pre></body></html>"""
+<body><pre style="white-space:pre-wrap">{escaped}</pre></body></html>"""
 
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(content)

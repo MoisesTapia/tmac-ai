@@ -29,7 +29,12 @@ def fetch_buckets(s3_client: Any) -> List[ResourceModel]:
                 grantee = grant.get("Grantee", {})
                 uri = grantee.get("URI", "")
                 permission = grant.get("Permission", "")
-                if "AllUsers" in uri and permission in ("READ", "WRITE", "FULL_CONTROL"):
+                # S4 audit fix: also check AuthenticatedUsers (any AWS-authenticated user)
+                # Previously only AllUsers was checked, allowing "public to all AWS users"
+                # buckets to be reported as "private".
+                if ("AllUsers" in uri or "AuthenticatedUsers" in uri) and permission in (
+                    "READ", "WRITE", "FULL_CONTROL"
+                ):
                     acl = "public-read" if permission == "READ" else "public-read-write"
                     break
         except Exception as _e:
@@ -99,10 +104,13 @@ def fetch_buckets(s3_client: Any) -> List[ResourceModel]:
         ))
 
         # Public access block as separate resource (matches Terraform resource)
+        # S5 audit fix: use bucket name (not "name-pab") so IaC matching works.
+        # Terraform convention: resource "aws_s3_bucket_public_access_block" "my_bucket" {}
+        # → name = "my_bucket" which often matches the bucket name or its TF resource name.
         if public_access_block:
             resources.append(ResourceModel(
                 resource_type="aws_s3_bucket_public_access_block",
-                name=f"{name}-pab",
+                name=name,  # was: f"{name}-pab" — never matched IaC names
                 attributes={
                     "bucket": name,
                     **public_access_block,
@@ -116,7 +124,7 @@ def fetch_buckets(s3_client: Any) -> List[ResourceModel]:
         if encryption:
             resources.append(ResourceModel(
                 resource_type="aws_s3_bucket_server_side_encryption_configuration",
-                name=f"{name}-sse",
+                name=name,  # was: f"{name}-sse" — never matched IaC names
                 attributes={
                     "bucket": name,
                     **encryption,

@@ -48,11 +48,16 @@ def fetch_keys(kms_client: Any) -> List[ResourceModel]:
 
                 alias = meta.get("KeyId", key_id)
                 try:
-                    aliases_resp = kms_client.list_aliases(KeyId=key_id)
-                    for a in aliases_resp.get("Aliases", []):
-                        if not a["AliasName"].startswith("alias/aws/"):
-                            alias = a["AliasName"].replace("alias/", "")
-                            break
+                    # Paginate list_aliases to handle keys with many aliases
+                    alias_paginator = kms_client.get_paginator("list_aliases")
+                    for alias_page in alias_paginator.paginate(KeyId=key_id):
+                        for a in alias_page.get("Aliases", []):
+                            if not a["AliasName"].startswith("alias/aws/"):
+                                alias = a["AliasName"].replace("alias/", "")
+                                break
+                        else:
+                            continue
+                        break
                 except Exception as _e:
                     logger.debug("Skipped: %s", _e)
 

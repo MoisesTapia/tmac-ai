@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from tmac.engine.matcher import Matcher, build_edge_index
-from tmac.engine.rule_loader import RuleLoader
 from tmac.engine.severity import filter_by_min_severity
 from tmac.graph.builder import GraphBuilder, _extractor_for_format
 from tmac.models.finding import ScanMetadata, ScanStatistics
@@ -146,13 +145,31 @@ class DriftDetector:
         aws_resources = self._fetcher.fetch()
         logger.info("Fetched %d live AWS resources", len(aws_resources))
 
-        # 3. Build lookup indexes
-        iac_index: Dict[Tuple[str, str], ResourceModel] = {
-            _resource_key(r): r for r in iac_resources
-        }
-        aws_index: Dict[Tuple[str, str], ResourceModel] = {
-            _resource_key(r): r for r in aws_resources
-        }
+        # 3. Build lookup indexes — detect and warn on name collisions
+        iac_index: Dict[Tuple[str, str], ResourceModel] = {}
+        for r in iac_resources:
+            k = _resource_key(r)
+            if k in iac_index:
+                logger.warning(
+                    "S3 audit fix: duplicate IaC resource key (%s, %s) — '%s' overwrites '%s'. "
+                    "Two resources of the same type with case-equivalent names will be treated as one.",
+                    k[0], k[1], r.name, iac_index[k].name,
+                )
+            iac_index[k] = r
+
+        aws_index: Dict[Tuple[str, str], ResourceModel] = {}
+        for r in aws_resources:
+            k = _resource_key(r)
+            if k in aws_index:
+                logger.debug(
+                    "Duplicate AWS resource key (%s, %s) — '%s' overwrites '%s'.",
+                    k[0], k[1], r.name, aws_index[k].name,
+                )
+            aws_index[k] = r
+
+        # B5 audit fix: pre-load rules once, not on every _scan_resources() call
+        from tmac.engine.rule_loader import RuleLoader
+        pre_loaded_rules = RuleLoader().load_rules(rules_dir)
 
         drift_findings: List[DriftFinding] = []
 
@@ -172,9 +189,8 @@ class DriftDetector:
                             f"but is not declared in IaC ({iac_directory})."
                         ),
                     )
-                    # Run security rules against the ghost resource
                     ghost.security_findings = self._scan_resources(
-                        [aws_res], rules_dir
+                        [aws_res], pre_loaded_rules
                     )
                     drift_findings.append(ghost)
             else:
@@ -198,14 +214,14 @@ class DriftDetector:
                     )
                     # Run security rules against the drifted AWS state
                     drift.security_findings = self._scan_resources(
-                        [aws_res], rules_dir
+                        [aws_res], pre_loaded_rules
                     )
                     drift_findings.append(drift)
 
-        # 5. Find ORPHAN items
+        # 5. Find ORPHAN items — also scan for security findings (B4 audit fix)
         for key, iac_res in iac_index.items():
             if key not in aws_index and iac_res.resource_type in SECURITY_ATTRIBUTES:
-                drift_findings.append(DriftFinding(
+                orphan = DriftFinding(
                     kind=DriftKind.ORPHAN,
                     resource_type=iac_res.resource_type,
                     resource_id=iac_res.name,
@@ -218,7 +234,12 @@ class DriftDetector:
                         "but was not found in AWS. It may have been destroyed "
                         "without 'terraform destroy'."
                     ),
-                ))
+                )
+                # B4 audit fix: also scan IaC-declared orphans for security issues
+                orphan.security_findings = self._scan_resources(
+                    [iac_res], pre_loaded_rules
+                )
+                drift_findings.append(orphan)
 
         elapsed = time.time() - start
         metadata = ScanMetadata(
@@ -251,11 +272,13 @@ class DriftDetector:
     def _scan_resources(
         self,
         resources: List[ResourceModel],
-        rules_dir: Optional[str] = None,
+        pre_loaded_rules: list,
     ) -> list:
-        """Run the STRIDE rule engine against a list of resources."""
-        loader = RuleLoader()
-        rules = loader.load_rules(rules_dir)
+        """Run the STRIDE rule engine against a list of resources.
+
+        B5 audit fix: accepts pre-loaded rules to avoid O(n) disk reads
+        when called once per drifted/ghost/orphan resource.
+        """
         graph = GraphBuilder().build(
             resources,
             edge_extractor=_extractor_for_format("terraform", resources),
@@ -263,7 +286,7 @@ class DriftDetector:
         edge_index = build_edge_index(graph.edges)
         resource_index = {f"{r.resource_type}.{r.name}": r for r in resources}
         findings = Matcher().match(
-            resources, rules,
+            resources, pre_loaded_rules,
             edge_index=edge_index,
             resource_index=resource_index,
         )
