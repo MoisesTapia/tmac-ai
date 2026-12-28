@@ -1,0 +1,62 @@
+# .tmac-suppressions.yaml — TMAC Structured Suppression Audit Trail
+#
+# This file records FORMAL suppressions of STRIDE findings.
+# Unlike inline `# tmac:ignore` comments, entries here provide:
+#   - Full audit trail (who, when, why, what threat is accepted)
+#   - Expiry dates for time-limited exceptions
+#   - Integration with future `tmac audit-suppressions` command
+#
+# REQUIRED fields: rule_id, date, authorizer, stride, comments
+# OPTIONAL fields: id, resource, resource_type, commit, service,
+#                  severity, ticket, expires, permanent
+#
+# Matching rules:
+#   rule_id: "*"   → suppress ALL rules for the given resource
+#   resource: "*"  → suppress the given rule across ALL resources of the type
+#   resource: "aws_s3_bucket.my_bucket"  → exact resource name match
+#   resource: "aws_s3_bucket.my_bucket"  → also matches "aws_s3_bucket.my_bucket"
+#
+# STRIDE categories:
+#   Spoofing | Tampering | Repudiation | Information Disclosure |
+#   Denial of Service | Elevation of Privilege
+
+version: "1.0"
+suppressions: []
+
+# ─────────────────────────────────────────────────────────────────────────────
+# EXAMPLE SUPPRESSIONS (remove the '#' prefix to activate):
+# ─────────────────────────────────────────────────────────────────────────────
+
+#  - id: "SUP-001"                        # auto-generated if omitted
+#    rule_id: "TMAC-AWS-S3-001"           # rule being suppressed
+#    resource: "aws_s3_bucket.audit_logs" # exact resource name or "*"
+#    resource_type: "aws_s3_bucket"       # optional, narrows scope
+#    date: "2026-12-28"                   # YYYY-MM-DD when approved
+#    commit: "abc1234ef"                  # git commit that added this entry
+#    service: "audit-logging"             # owning service or team
+#    authorizer: "john.doe@company.com"   # required: who approved this
+#    stride: "Information Disclosure"     # required: threat being accepted
+#    severity: "High"                     # informational
+#    comments: >                          # required: explain why
+#      Internal audit logging bucket — not reachable from the internet.
+#      Bucket policy restricts access to audit service role only.
+#      Reviewed and approved by security team on 2026-12-28.
+#    ticket: "SEC-1234"                   # optional: issue tracker reference
+#    expires: "2027-06-28"               # re-review by this date
+#    permanent: false                     # set true only for architectural decisions
+
+#  - id: "SUP-002"
+#    rule_id: "TMAC-AWS-EC2-001"
+#    resource: "aws_instance.legacy_app"
+#    date: "2026-12-15"
+#    commit: "def5678ab"
+#    service: "legacy-compute"
+#    authorizer: "security-team@company.com"
+#    stride: "Spoofing"
+#    severity: "Critical"
+#    comments: >
+#      Legacy instance being migrated to IMDSv2. Migration tracked in PROJ-456.
+#      Instance is in an isolated subnet with no public internet access.
+#      IMDSv2 migration deadline: 2027-01-15.
+#    ticket: "PROJ-456"
+#    expires: "2027-01-15"               # hard deadline for migration

@@ -51,7 +51,9 @@ RULES_CACHE = CACHE_DIR / "threats_remote.yaml"
 CACHE_TTL_SECONDS = 86_400  # 24 hours
 REQUEST_TIMEOUT_SECONDS = 5
 
-LOCAL_RULES_VERSION = "2.4.0"  # bumped on each release that changes rules
+from tmac import __version__ as _tmac_version
+
+LOCAL_RULES_VERSION: str = _tmac_version  # bumped via single source of truth (pyproject.toml)
 
 
 # ---------------------------------------------------------------------------
@@ -59,7 +61,16 @@ LOCAL_RULES_VERSION = "2.4.0"  # bumped on each release that changes rules
 # ---------------------------------------------------------------------------
 
 def _base_url() -> str:
-    return os.environ.get("TMAC_REMOTE_RULES_URL", _DEFAULT_BASE_URL).rstrip("/")
+    url = os.environ.get("TMAC_REMOTE_RULES_URL", _DEFAULT_BASE_URL).rstrip("/")
+    # Security: only allow HTTPS to prevent file:// or http:// rule injection
+    # (file:// would let an attacker load local rules via env var manipulation)
+    if not url.startswith("https://"):
+        logger.warning(
+            "remote_rules: TMAC_REMOTE_RULES_URL must start with https:// — "
+            "ignoring override and using default URL"
+        )
+        return _DEFAULT_BASE_URL.rstrip("/")
+    return url
 
 
 def _fetch(url: str, *, timeout: int = REQUEST_TIMEOUT_SECONDS) -> Optional[bytes]:
@@ -110,16 +121,27 @@ def _rules_cache_is_valid(remote_version: str) -> bool:
         return False
 
 
-def _download_rules(remote_version: str) -> bool:
-    """Download the remote rules YAML and save to cache. Returns True on success."""
+def _download_rules(remote_version: str, expected_sha256: str = "") -> bool:
+    """Download the remote rules YAML, verify SHA-256, and save to cache."""
     url = f"{_base_url()}/{RULES_PATH}"
     raw = _fetch(url)
     if not raw:
         logger.debug("remote_rules: failed to download rules from %s", url)
         return False
+    # Integrity check: verify SHA-256 matches the manifest's declared hash
+    if expected_sha256:
+        import hashlib
+        actual = hashlib.sha256(raw).hexdigest()
+        if actual != expected_sha256:
+            logger.warning(
+                "remote_rules: SHA-256 mismatch for %s — expected %s, got %s. "
+                "Discarding download (possible cache poisoning or MITM).",
+                url, expected_sha256[:16] + "…", actual[:16] + "…",
+            )
+            return False
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        # Prepend a version marker to the file so _rules_cache_is_valid can check it.
+        # Prepend a version marker so _rules_cache_is_valid can check it.
         content = f"# version: {remote_version}\n" + raw.decode("utf-8", errors="replace")
         RULES_CACHE.write_text(content, encoding="utf-8")
         logger.debug("remote_rules: cached rules v%s to %s", remote_version, RULES_CACHE)
@@ -146,7 +168,7 @@ def get_remote_rules_dir(*, force: bool = False) -> Optional[str]:
         and up-to-date in cache, or ``None`` if remote rules are unavailable or
         disabled.
     """
-    if os.environ.get("TMAC_NO_REMOTE_RULES"):
+    if os.environ.get("TMAC_NO_REMOTE_RULES", "").strip() in ("1", "true", "yes"):
         return None
 
     # 1. Check/refresh manifest
@@ -184,8 +206,9 @@ def get_remote_rules_dir(*, force: bool = False) -> Optional[str]:
         logger.debug("remote_rules: using cached rules v%s", remote_version)
         return str(CACHE_DIR)
 
-    # 4. Download and cache the remote rules
-    if _download_rules(remote_version):
+    # 4. Download and cache the remote rules (with SHA-256 integrity verification)
+    expected_sha256 = manifest.get("sha256", "")
+    if _download_rules(remote_version, expected_sha256=expected_sha256):
         return str(CACHE_DIR)
 
     return None

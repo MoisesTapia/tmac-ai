@@ -10,9 +10,10 @@ from tmac.engine.matcher import Matcher, build_edge_index
 from tmac.engine.rule_loader import RuleLoader
 from tmac.engine.severity import filter_by_min_severity
 from tmac.graph.builder import GraphBuilder, _extractor_for_format
-from tmac.models.finding import ScanIssue, ScanMetadata, ScanResult, ScanStatistics
+from tmac.models.finding import ScanIssue, ScanMetadata, ScanResult, ScanStatistics, SuppressedFinding
 from tmac.parsers.base import BaseParser, ParseError
 from tmac.parsers.terraform import TerraformParser, merge_ignores
+from tmac.suppression_loader import load_suppressions, find_suppression
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +208,14 @@ class Scanner:
             # from the already-parsed resources to avoid a second full parse.
             # TerraformParser uses a separate HCL-based ignore_map that requires its
             # own get_ignore_map() call.
-            if any("_tmac_ignore" in r.attributes for r in resources):
+            # IMPORTANT: check for non-empty _tmac_ignore VALUE (not just key presence).
+            # Checking key presence would cause the optimization to trigger on parsers
+            # that add `_tmac_ignore: []` as a default on every resource, silently
+            # skipping the get_ignore_map() call and dropping non-empty ignore maps.
+            has_embedded_ignores = any(
+                bool(r.attributes.get("_tmac_ignore")) for r in resources
+            )
+            if has_embedded_ignores:
                 for r in resources:
                     ignores = r.attributes.get("_tmac_ignore", [])
                     if ignores:
@@ -258,6 +266,12 @@ class Scanner:
             f"{r.resource_type}.{r.name}": r for r in all_resources
         }
 
+        # Load suppression file (.tmac-suppressions.yaml) — structured audit trail
+        suppressions_file_override = cfg.get("scan", {}).get("suppressions_file", "")
+        suppressions = load_suppressions(directory, config_override=suppressions_file_override)
+        if suppressions:
+            logger.debug("Loaded %d active suppressions", len(suppressions))
+
         # Match + filter by severity
         matcher = Matcher()
         findings = matcher.match(
@@ -268,6 +282,42 @@ class Scanner:
             resource_index=resource_index,
         )
         findings = filter_by_min_severity(findings, min_severity)
+
+        # Apply structured suppressions (from .tmac-suppressions.yaml)
+        # Suppressed findings are removed from `findings` and stored in
+        # `suppressed_findings` for audit reports.  Exit code uses `findings` only.
+        suppressed: list[SuppressedFinding] = []
+        if suppressions:
+            active_findings = []
+            for finding in findings:
+                match = find_suppression(
+                    suppressions,
+                    finding.rule_id,
+                    finding.resource_name,
+                    finding.resource_type,
+                )
+                if match:
+                    suppressed.append(SuppressedFinding(
+                        finding=finding,
+                        suppression_id=match.id,
+                        rule_id=match.rule_id,
+                        resource=match.resource,
+                        authorizer=match.authorizer,
+                        date=match.date,
+                        service=match.service,
+                        stride=match.stride,
+                        comments=match.comments,
+                        ticket=match.ticket,
+                        expires=match.expires,
+                        permanent=match.permanent,
+                    ))
+                else:
+                    active_findings.append(finding)
+            findings = active_findings
+            if suppressed:
+                logger.debug(
+                    "%d finding(s) suppressed by .tmac-suppressions.yaml", len(suppressed)
+                )
 
         return ScanResult(
             metadata=ScanMetadata(
@@ -280,6 +330,7 @@ class Scanner:
             rules_loaded=len(rules),
             files_failed=sum(1 for i in issues if i.kind == "parse"),
             issues=issues,
+            suppressed_findings=suppressed,
         )
 
 

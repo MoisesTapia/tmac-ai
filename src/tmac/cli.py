@@ -31,8 +31,10 @@ class _SecureGroup(SecureCLI, click.Group):
     pass
 
 
+from tmac import __version__ as _tmac_version
+
 @click.group(cls=_SecureGroup)
-@click.version_option(version="2.4.0", prog_name="TMAC")
+@click.version_option(version=_tmac_version, prog_name="TMAC")
 def cli() -> None:
     """TMAC (Threat Modeling as Code) - Static Analysis for IaC."""
     # Auto-check for updates in the background (fail-safe, cached 24h).
@@ -95,30 +97,42 @@ def _run_scan_command(
     # Previously this flag was declared but silently ignored (audit bug B1).
     from tmac.config import load_config, ConfigError
     from pathlib import Path as _Path
+    # For non-default config paths that don't exist, skip the load entirely
+    # (truly use defaults). Only warn if user explicitly specified a custom path.
     if config_path and config_path != ".tmac.yaml" and not _Path(config_path).exists():
-        # Warn when user explicitly specified a config file that doesn't exist (audit F-3).
-        # The default ".tmac.yaml" is intentionally silent when absent.
         click.echo(
             f"Warning: config file not found: {config_path!r} — using defaults.",
             err=True,
         )
-    try:
-        cfg = load_config(config_path) if config_path else {}
-    except ConfigError as exc:
-        click.echo(str(exc), err=True)
-        sys.exit(3)
+        cfg: dict = {}
+    else:
+        try:
+            cfg = load_config(config_path) if config_path else {}
+        except ConfigError as exc:
+            click.echo(str(exc), err=True)
+            sys.exit(3)
 
     # Wire remote rules: if --remote-rules flag is set (or config enables it),
     # attempt to fetch a newer rules version from GitHub Pages. Use it as the
     # extra rules_dir when available (supplements / overrides built-in rules).
+    # Note: if --rules-dir is ALSO specified, remote rules are skipped and a
+    # warning is shown so the user knows --remote-rules had no effect.
     effective_rules_dir = rules_dir
-    if remote_rules and not effective_rules_dir:
-        from tmac.remote_rules import get_remote_rules_dir as _get_remote
-        remote_dir = _get_remote()
-        if remote_dir:
-            effective_rules_dir = remote_dir
+    if remote_rules:
+        if effective_rules_dir:
             if not quiet:
-                click.echo(f"Using remote rules from cache: {remote_dir}", err=True)
+                click.echo(
+                    "Warning: --remote-rules ignored because --rules-dir is set. "
+                    "Remove --rules-dir to use remote rules.",
+                    err=True,
+                )
+        else:
+            from tmac.remote_rules import get_remote_rules_dir as _get_remote
+            remote_dir = _get_remote()
+            if remote_dir:
+                effective_rules_dir = remote_dir
+                if not quiet:
+                    click.echo(f"Using remote rules from cache: {remote_dir}", err=True)
 
     # F-5 fix: run scan with min_severity="all" so ALL findings are returned.
     try:
@@ -158,7 +172,12 @@ def _run_scan_command(
         fh.write(reporter.generate(result, diagram=diagram_src))
 
     if not quiet:
-        click.echo(f"Scan complete: {result.statistics.total_findings} findings. Report saved to {out_file}")
+        suppressed_count = len(result.suppressed_findings) if hasattr(result, "suppressed_findings") else 0
+        suppressed_note = f" ({suppressed_count} suppressed)" if suppressed_count else ""
+        click.echo(
+            f"Scan complete: {result.statistics.total_findings} findings{suppressed_note}. "
+            f"Report saved to {out_file}"
+        )
 
     # Exit code from ALL findings at or above --fail-on threshold (F-5 fix)
     _exit_with_code(all_findings, threshold)

@@ -31,7 +31,7 @@ class Finding(BaseModel):
 
 class ScanMetadata(BaseModel):
     tool_name: str = "TMAC"
-    version: str = "2.4.0"
+    version: str = Field(default_factory=lambda: __import__("tmac").__version__)
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
     scanned_directory: str
     execution_time_seconds: float = 0.0
@@ -64,5 +64,29 @@ class ScanResult(BaseModel):
     findings: List[Finding]
     files_scanned: int = 0
     rules_loaded: int = 0
-    files_failed: int = 0  # count of .tf files that could not be parsed
+    files_failed: int = 0  # count of files that could not be parsed
     issues: List[ScanIssue] = Field(default_factory=list)  # non-fatal scan problems
+    # v2.5.0: suppressed findings (matched a .tmac-suppressions.yaml entry)
+    # Stored here for report generation and tmac audit-suppressions.
+    # Exit code and statistics are based on `findings` only.
+    suppressed_findings: List["SuppressedFinding"] = Field(default_factory=list)
+
+
+class SuppressedFinding(BaseModel):
+    """A finding that was matched and suppressed by a .tmac-suppressions.yaml entry.
+
+    Stored in ScanResult.suppressed_findings for audit reports and
+    the future ``tmac audit-suppressions`` command.
+    """
+    finding: Finding
+    suppression_id: str         # e.g. "SUP-001"
+    rule_id: str                # the suppressed rule
+    resource: str               # the matched resource pattern
+    authorizer: str             # who approved
+    date: str                   # when it was approved
+    service: str                # owning service/team
+    stride: str                 # STRIDE threat accepted
+    comments: str               # justification
+    ticket: str = ""            # issue tracker reference
+    expires: Optional[str] = None
+    permanent: bool = False

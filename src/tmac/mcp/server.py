@@ -580,7 +580,11 @@ def tmac_plan(plan_file: str, fail_on: str = "critical") -> str:
     from tmac.delta.scanner import DeltaScanner, DeltaScanError
 
     plan_file = os.path.expanduser(plan_file)
-    # Path validation: plan files must be actual files, not directories
+    # Path validation: plan files must be actual files, not directories or system paths
+    try:
+        plan_file = _safe_path(plan_file)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
     if not os.path.exists(plan_file):
         return json.dumps({"error": f"Plan file not found: {plan_file}"})
 

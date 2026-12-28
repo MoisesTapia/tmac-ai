@@ -25,7 +25,9 @@ from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = "2.4.0"
+from tmac import __version__ as _tmac_version
+
+CURRENT_VERSION: str = _tmac_version
 PYPI_URL = "https://pypi.org/pypi/tmac-stride/json"
 CACHE_DIR = Path.home() / ".tmac"
 CACHE_FILE = CACHE_DIR / "update_check.json"
@@ -80,14 +82,16 @@ def _write_cache(latest_version: str) -> None:
 def _version_is_newer(candidate: str, current: str) -> bool:
     """Return True if *candidate* version is strictly newer than *current*.
 
-    Uses ``packaging.version.Version`` when available (tmac deps include it via
-    pydantic/pip). Falls back to simple string inequality as a fail-safe.
+    Uses ``packaging.version.Version`` for correct semver comparison.
+    Returns False (never True) on any parse failure — a spurious update
+    notice is worse than no notice at all.
     """
     try:
         from packaging.version import Version  # type: ignore[import]
         return Version(candidate) > Version(current)
     except Exception:
-        return candidate.strip() != current.strip() and bool(candidate)
+        # packaging unavailable or invalid version string — fail safe (no notice)
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +110,7 @@ def check_for_update(*, force: bool = False) -> Optional[str]:
         A version string like ``"2.4.0"`` when an update is available, or ``None``
         when already up-to-date, the check fails, or ``TMAC_NO_UPDATE_CHECK=1``.
     """
-    if os.environ.get("TMAC_NO_UPDATE_CHECK"):
+    if os.environ.get("TMAC_NO_UPDATE_CHECK", "").strip() in ("1", "true", "yes"):
         return None
 
     cached = None if force else _read_cache()

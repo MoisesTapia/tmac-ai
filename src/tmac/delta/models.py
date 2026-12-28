@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
 
-from tmac.models.finding import Finding, ScanResult
+from tmac.models.finding import Finding, ScanResult, SuppressedFinding  # noqa: F401 — SuppressedFinding needed to resolve forward ref
 
 
 class ChangeAction(str, Enum):
@@ -43,3 +43,7 @@ class DeltaScanResult(ScanResult):
     resources_updated: int = 0
     resources_deleted: int = 0
     plan_file: str = ""
+
+# Resolve the SuppressedFinding forward reference added to ScanResult in v2.5.0
+# Without this, Pydantic raises PydanticUserError when DeltaScanResult is instantiated.
+DeltaScanResult.model_rebuild()

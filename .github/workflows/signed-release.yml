@@ -30,6 +30,8 @@ jobs:
   signed-release:
     name: Create signed tag and GitHub Release
     runs-on: ubuntu-latest
+    # Restrict to main branch to prevent accidental releases from feature branches
+    if: github.ref == 'refs/heads/main'
 
     steps:
       - name: Checkout
@@ -52,11 +54,23 @@ jobs:
           echo "GPG key fingerprint: ${{ steps.gpg.outputs.fingerprint }}"
           gpg --list-secret-keys
 
-      - name: Create signed annotated tag
+      - name: Pre-flight check — ensure tag does not already exist
+        env:
+          VERSION: "v${{ github.event.inputs.version }}"
         run: |
-          VERSION="v${{ github.event.inputs.version }}"
-          # Build tag message without blank lines (avoid YAML parsing issues)
-          MSG="${VERSION} — ${{ github.event.inputs.release_notes }}"
+          if git rev-parse "refs/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::Tag $VERSION already exists. Delete it first or bump the version."
+            exit 1
+          fi
+          echo "Tag $VERSION does not exist — proceeding."
+
+      - name: Create signed annotated tag
+        env:
+          VERSION: "v${{ github.event.inputs.version }}"
+          RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          # Pass notes via env var — avoids shell injection from user-controlled input
+          MSG="${VERSION} — ${RELEASE_NOTES}"
           git tag -s "$VERSION" -m "$MSG"
           echo "Created signed tag: $VERSION"
           git tag -v "$VERSION"

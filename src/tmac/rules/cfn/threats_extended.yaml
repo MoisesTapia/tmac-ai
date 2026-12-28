@@ -311,13 +311,16 @@ rules:
     resource_type: "AWS::GuardDuty::Detector"
     check:
       attribute: "FindingPublishingFrequency"
-      condition: "in"
-      values: ["SIX_HOURS", null]
+      condition: "equals"
+      values: ["SIX_HOURS"]
     severity: "Low"
     stride: "Repudiation"
     description: >
-      GuardDuty is configured to publish findings every 6 hours (default).
+      GuardDuty is explicitly configured to publish findings every 6 hours.
       For active incidents, this delay can significantly slow detection and response.
+      Note: this rule only fires when the value is explicitly set to SIX_HOURS —
+      omitting the attribute uses the same default but is not flagged (use tooling
+      to enforce explicit values).
     mitigation: "Set FindingPublishingFrequency: FIFTEEN_MINUTES for production accounts."
     references:
       - "https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_findings_cloudwatch.html"
@@ -410,7 +413,7 @@ rules:
   # ============================================================
 
   - id: TMAC-CFN-ECSC-001
-    name: "ECS cluster without Container Insights"
+    name: "ECS cluster without Container Insights enabled"
     resource_type: "AWS::ECS::Cluster"
     check:
       attribute: "ClusterSettings"
@@ -418,11 +421,30 @@ rules:
     severity: "Low"
     stride: "Repudiation"
     description: >
-      Container Insights is not configured for the ECS cluster. Without it,
-      CPU, memory, network, and disk metrics for tasks and services are not
-      collected in CloudWatch, limiting observability for security investigations.
+      No ClusterSettings block is present. Without it, Container Insights is
+      not enabled — CPU, memory, network, and disk metrics for tasks and services
+      are not collected in CloudWatch, limiting observability for security investigations.
     mitigation: >
       Add ClusterSettings with [{Name: containerInsights, Value: enabled}].
+    references:
+      - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-container-insights.html"
+    tags: ["ecs", "monitoring", "observability", "cfn"]
+
+  - id: TMAC-CFN-ECSC-003
+    name: "ECS cluster with Container Insights explicitly disabled"
+    resource_type: "AWS::ECS::Cluster"
+    check:
+      attribute: "ClusterSettings"
+      condition: "regex"
+      values: ["(?i)disabled"]
+    severity: "Medium"
+    stride: "Repudiation"
+    description: >
+      Container Insights is explicitly disabled via ClusterSettings. CPU, memory,
+      network, and disk metrics for tasks and services are not collected in CloudWatch,
+      making security incident investigation and anomaly detection impossible.
+    mitigation: >
+      Change ClusterSettings to [{Name: containerInsights, Value: enabled}].
     references:
       - "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-container-insights.html"
     tags: ["ecs", "monitoring", "observability", "cfn"]
