@@ -1,0 +1,100 @@
+name: Create Signed Release
+
+# Manual workflow to create a GPG-signed git tag and GitHub Release.
+# Use this instead of creating tags locally when working from CI/CD.
+#
+# Prerequisites — GitHub Secrets required:
+#   GPG_PRIVATE_KEY   : output of: gpg --armor --export-secret-keys KEY_ID
+#   GPG_PASSPHRASE    : passphrase for the GPG key (empty string if none)
+#   GPG_FINGERPRINT   : full 40-char key fingerprint (e.g. 35E201393A7CA253C224CE2A67D08CDEB70C6C49)
+#
+# How to get GPG_PRIVATE_KEY:
+#   gpg --armor --export-secret-keys 67D08CDEB70C6C49 | pbcopy   (macOS)
+#   Then paste as the GitHub Secret value.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 2.5.0 — without the 'v' prefix)"
+        required: true
+      release_notes:
+        description: "Short release summary (one paragraph)"
+        required: true
+        default: "See CHANGELOG.md for full details."
+
+permissions:
+  contents: write  # needed to create tags and releases
+
+jobs:
+  signed-release:
+    name: Create signed tag and GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Import GPG key
+        uses: crazy-max/ghaction-import-gpg@cb9bde2e2525e640591a934b1fd28eef1dcaf5e5  # v6.2.0
+        id: gpg
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+          git_user_signingkey: true
+          git_commit_gpgsign: true
+          git_tag_gpgsign: true
+
+      - name: Verify GPG key imported
+        run: |
+          echo "GPG key fingerprint: ${{ steps.gpg.outputs.fingerprint }}"
+          gpg --list-secret-keys
+
+      - name: Create signed annotated tag
+        run: |
+          VERSION="v${{ github.event.inputs.version }}"
+          # Build tag message without blank lines (avoid YAML parsing issues)
+          MSG="${VERSION} — ${{ github.event.inputs.release_notes }}"
+          git tag -s "$VERSION" -m "$MSG"
+          echo "Created signed tag: $VERSION"
+          git tag -v "$VERSION"
+
+      - name: Push signed tag
+        run: |
+          git push origin "v${{ github.event.inputs.version }}"
+
+      - name: Build Python package
+        run: |
+          pip install --quiet build
+          python -m build
+
+      - name: Sign distributions with Sigstore
+        uses: sigstore/gh-action-sigstore-python@f514d46b907ebcd5bedc05145c03b69c1edd8b46  # v3.0.0
+        with:
+          inputs: ./dist/*.whl ./dist/*.tar.gz
+
+      - name: Create GitHub Release (from signed tag)
+        uses: softprops/action-gh-release@e7a8f85e1c67a31e6ed99a94b41bd0b71bbee6b8  # v2.0.9
+        with:
+          tag_name: "v${{ github.event.inputs.version }}"
+          name: "v${{ github.event.inputs.version }}"
+          body: |
+            ${{ github.event.inputs.release_notes }}
+
+            ---
+            See [CHANGELOG.md](https://github.com/MoisesTapia/tmac-ai/blob/main/CHANGELOG.md) for full details.
+
+            **Install / Upgrade:**
+            ```bash
+            pip install tmac-stride==${{ github.event.inputs.version }}
+            # or
+            pip install --upgrade tmac-stride
+            ```
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/*.sigstore
+          draft: false
+          prerelease: false
