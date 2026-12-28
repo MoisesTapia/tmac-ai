@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'DOCS/index.html'
+      - 'DOCS/**'
       - 'src/tmac/rules/**'
       - 'scripts/generate_rules_manifest.py'
       - 'pyproject.toml'
@@ -22,10 +22,12 @@ concurrency:
 
 jobs:
   deploy:
+    name: Build and deploy GitHub Pages
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -38,7 +40,7 @@ jobs:
       - name: Install dependencies
         run: pip install pyyaml
 
-      - name: Determine version
+      - name: Determine version from pyproject.toml
         id: version
         run: |
           VERSION=$(python -c "
@@ -48,6 +50,7 @@ jobs:
           print(m.group(1) if m else '0.0.0')
           ")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Detected version: $VERSION"
 
       - name: Generate rules manifest
         run: |
@@ -56,14 +59,22 @@ jobs:
       - name: Prepare site
         run: |
           mkdir -p _site/rules
-          cp DOCS/index.html _site/index.html
-          cp DOCS/rules/manifest.json _site/rules/manifest.json
-          cp DOCS/rules/threats_remote.yaml _site/rules/threats_remote.yaml
+
+          # Main pages
+          cp DOCS/index.html    _site/index.html
+          cp DOCS/examples.html _site/examples.html
+
+          # Rules JSON endpoint (used by tmac update-rules)
+          cp DOCS/rules/manifest.json        _site/rules/manifest.json
+          cp DOCS/rules/threats_remote.yaml  _site/rules/threats_remote.yaml
+
+          echo "Site contents:"
+          find _site -type f | sort
 
       - name: Setup Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745  # v5.0.0
 
-      - name: Upload artifact
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
         with:
           path: _site
@@ -71,19 +82,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
-
-        run: |
-          mkdir -p _site
-          cp DOCS/index.html _site/index.html
-
-      - name: Setup Pages
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
-        with:
-          path: _site
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
