@@ -1,5 +1,6 @@
 import hcl2
 import logging
+import os
 import re
 from io import StringIO
 from typing import Dict, List, Optional, Tuple
@@ -166,7 +167,15 @@ class TerraformParser(BaseParser):
 
                 if inline_ignore:
                     rule_id = inline_ignore.group(1)
-                    all_ignores.append("*" if rule_id is None else rule_id.strip())
+                    if rule_id is None:
+                        all_ignores.append("*")
+                    else:
+                        # H-1 audit fix: support comma-separated rule IDs in brackets
+                        # e.g. # tmac:ignore[TMAC-AWS-S3-001,TMAC-AWS-S3-002]
+                        for rid in rule_id.split(","):
+                            rid = rid.strip()
+                            if rid:
+                                all_ignores.append(rid)
 
                 if pending_ignores:
                     for rid in pending_ignores:
@@ -190,14 +199,19 @@ class TerraformParser(BaseParser):
 
             elif inline_ignore and not res_match:
                 # This is a standalone comment line — accumulate for the next resource block
+                # H-1 audit fix: also split comma-separated rule IDs in standalone comments
                 rule_id = inline_ignore.group(1)
-                entry = "*" if rule_id is None else rule_id.strip()
+                if rule_id is None:
+                    entries = ["*"]
+                else:
+                    entries = [r.strip() for r in rule_id.split(",") if r.strip()]
 
                 if pending_ignores is None:
-                    pending_ignores = [entry]
+                    pending_ignores = entries
                 else:
-                    if entry not in pending_ignores:
-                        pending_ignores.append(entry)
+                    for entry in entries:
+                        if entry not in pending_ignores:
+                            pending_ignores.append(entry)
             else:
                 # Any non-ignore, non-resource line resets the pending accumulator
                 # (only blank lines and comments should be between ignore and resource)

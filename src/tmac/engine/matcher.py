@@ -50,7 +50,8 @@ class Matcher:
             rules_by_type[rule.resource_type].append(rule)
 
         for resource in resources:
-            source_id = f"{resource.resource_type}.{resource.name}"
+            # L-3 audit fix: removed unused `source_id` variable that was computed
+            # but never referenced in this loop (it's computed inside _follow_chain)
 
             # T-3 fix: ignore_map may be keyed by (type, name) tuple (TerraformParser)
             # or by name string alone (K8s, Bicep, Compose, CFN parsers).

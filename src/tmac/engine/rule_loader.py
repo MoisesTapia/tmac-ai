@@ -52,7 +52,10 @@ class RuleLoader:
         if extra_rules_dir:
             extra_path = Path(extra_rules_dir)
             if extra_path.exists() and extra_path.is_dir():
-                for yaml_file in sorted(extra_path.glob("*.yaml")):
+                # M-4 audit fix: glob both .yaml and .yml extensions
+                for yaml_file in sorted(
+                    list(extra_path.glob("*.yaml")) + list(extra_path.glob("*.yml"))
+                ):
                     self._load_file(yaml_file, rules)
 
         return list(rules.values())

@@ -219,8 +219,12 @@ class Scanner:
                 for r in resources:
                     ignores = r.attributes.get("_tmac_ignore", [])
                     if ignores:
-                        existing = combined_ignore_map.get(r.name, [])
-                        combined_ignore_map[r.name] = merge_ignores(existing, ignores)
+                        # M-2 audit fix: key by (type, name) tuple — consistent with
+                        # TerraformParser and prevents cross-file bleed when two files
+                        # have resources with the same name but different types.
+                        key = (r.resource_type, r.name)
+                        existing = combined_ignore_map.get(key, [])
+                        combined_ignore_map[key] = merge_ignores(existing, ignores)
             else:
                 for res_name, rules_list in self.parser.get_ignore_map(str(file)).items():
                     existing = combined_ignore_map.get(res_name, [])

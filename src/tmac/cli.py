@@ -22,8 +22,7 @@ from tmac.parsers.bicep import BicepParser
 from tmac.parsers.compose import DockerComposeParser
 from tmac.parsers.terraform import TerraformParser
 from tmac.cfn_plan import CFNPlanError, CFNPlanScanner
-
-SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
+from tmac.engine.severity import SEVERITY_LEVELS  # L-2 audit fix: single source of truth
 
 
 class _SecureGroup(SecureCLI, click.Group):
@@ -84,16 +83,26 @@ def _run_scan_command(
         (other args):  Direct pass-through from Click option values.
     """
     if verbose:
-        logging.basicConfig(level=logging.DEBUG, format="%(levelname)s: %(message)s")
+        logging.basicConfig(level=logging.DEBUG, force=True, format="%(levelname)s: %(message)s")
     if no_color:
         os.environ["NO_COLOR"] = "1"
 
     fmt = report or "html"
     out_file = output or f"{report_prefix}.{fmt}"
-    threshold = (fail_on or "critical").lower()
-    min_sev = severity or "all"
 
-    # Wire --config flag: load the specified config file and pass it to run_scan.
+    # H-3 audit fix: reject relative --output paths that escape the working directory
+    # (absolute paths are allowed for CI pipelines writing to /tmp/ etc.)
+    from pathlib import Path as _PPath
+    if output and not _PPath(output).is_absolute():
+        _resolved = _PPath(output).resolve()
+        _cwd = _PPath.cwd().resolve()
+        if not str(_resolved).startswith(str(_cwd)):
+            click.echo(
+                f"Error: --output path '{output}' resolves outside the current directory. "
+                "Use an absolute path or a path that stays within the working directory.",
+                err=True,
+            )
+            sys.exit(3)
     # Previously this flag was declared but silently ignored (audit bug B1).
     from tmac.config import load_config, ConfigError
     from pathlib import Path as _Path
@@ -111,6 +120,12 @@ def _run_scan_command(
         except ConfigError as exc:
             click.echo(str(exc), err=True)
             sys.exit(3)
+
+    # H-2 audit fix: apply scan.fail_on and scan.severity from .tmac.yaml
+    # when no CLI flags are provided. CLI flags always take precedence.
+    scan_cfg = cfg.get("scan", {})
+    threshold = (fail_on or scan_cfg.get("fail_on") or "critical").lower()
+    min_sev = severity or scan_cfg.get("severity") or "all"
 
     # Wire remote rules: if --remote-rules flag is set (or config enables it),
     # attempt to fetch a newer rules version from GitHub Pages. Use it as the
@@ -168,11 +183,17 @@ def _run_scan_command(
         else None
     )
     reporter: BaseReporter = get_reporter(fmt)
-    with open(out_file, "w", encoding="utf-8") as fh:
-        fh.write(reporter.generate(result, diagram=diagram_src))
+    try:
+        with open(out_file, "w", encoding="utf-8") as fh:
+            fh.write(reporter.generate(result, diagram=diagram_src))
+    except OSError as exc:
+        # L-6 audit fix: show a clear error when the output file can't be written
+        # (directory doesn't exist, permission denied, filesystem full, etc.)
+        click.echo(f"Error: cannot write report to '{out_file}': {exc}", err=True)
+        sys.exit(3)
 
     if not quiet:
-        suppressed_count = len(result.suppressed_findings) if hasattr(result, "suppressed_findings") else 0
+        suppressed_count = len(result.suppressed_findings)
         suppressed_note = f" ({suppressed_count} suppressed)" if suppressed_count else ""
         click.echo(
             f"Scan complete: {result.statistics.total_findings} findings{suppressed_note}. "
