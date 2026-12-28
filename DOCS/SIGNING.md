@@ -1,158 +1,146 @@
 # Commit & Release Signing — TMAC
 
-TMAC uses **GPG (ED25519)** for commit and tag signing, and **Sigstore** for
-Python package provenance on PyPI. This document explains the full setup.
+TMAC uses **SSH (ED25519)** for commit and tag signing. This is the recommended
+approach for GitHub — it uses the same key already configured for SSH
+authentication, so no separate key management is needed.
+
+> **Why not GPG?** The GPG key on this machine was generated with GPG 2.5.x,
+> which sets `Features byte 0x07` (AEAD + v5keys flags from RFC 9580 / LibrePGP).
+> GitHub's key upload parser only supports OpenPGP v4 without those flags.
+> SSH signing bypasses this entirely and shows the same "Verified" badge.
 
 ---
 
-## 1. Status
+## Status
 
 | Check | Status |
 |---|---|
-| GPG key created | ✅ `67D08CDEB70C6C49` (ED25519, expires 2028-12-16) |
+| `gpg.format = ssh` | ✅ Configured |
 | `commit.gpgsign = true` | ✅ Enabled globally |
 | `tag.gpgsign = true` | ✅ Enabled globally |
-| v2.4.0 tag signed | ✅ `gpg: Good signature` |
-| Public key on GitHub | ⚠️ **TODO — step 3 below** |
-| GitHub email matching GPG UID | ⚠️ **TODO — step 4 below** |
+| Signing key | ✅ `~/.ssh/id_ed25519.pub` |
+| Local verification | ✅ `gpg.ssh.allowedSignersFile` configured |
+| v2.4.0 tag SSH-signed | ✅ `Good "git" signature for sytechnology_it@petalmail.com` |
+| SSH signing key on GitHub | ⚠️ **TODO — step 1 below** |
 | CI signing (GitHub Actions) | ✅ `signed-release.yml` workflow ready |
-| Sigstore attestations on PyPI | ✅ `publish.yml` updated |
 
 ---
 
-## 2. Add the GPG public key to GitHub
+## 1. Add SSH key as a Signing Key on GitHub
 
-1. Open https://github.com/settings/keys
-2. Click **New GPG key**
-3. Paste the following public key block:
+This is the **only manual step needed**. The SSH key is already on GitHub for
+authentication — you need to also add it as a **signing key**:
+
+1. Go to https://github.com/settings/keys
+2. Click **New SSH key**
+3. Set **Key type** to **Signing Key** (not Authentication Key)
+4. Paste this public key:
 
 ```
------BEGIN PGP PUBLIC KEY BLOCK-----
-mDMEayQx/xYJKwYBBAHaRw8BAQdAI+rWSZmNWg7pGHOKzTDyMs7Ocdbyzv5YUV0q
-9WGOLme0M01vaXNlcyBQYWJsbyBPcnRpeiBUYXBpYSA8bW9pc2VzdGFwaWE3NDFA
-Z21haWwuY29tPoi1BBMWCgBdFiEENeIBOTp8olPCJM4qZ9CM3rcMbEkFAmskMf8b
-FIAAAAAABAAObWFudTIsMi41KzEuMTIsMCwzAhsDBQkDwmcABQsJCAcCAiICBhUK
-CQgLAgQWAgMBAh4HAheAAAoJEGfQjN63DGxJrPsA/1wfvDrmakyMSMuy03HBnWlN
-R4totrLI0/KdrIVdtS4XAPwKPdiwjBTfwlEGuSY2IRAePbrNIXZekKsCf1aUNNCO
-Bg==
-=fWsY
------END PGP PUBLIC KEY BLOCK-----
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILv6ZiRYobBxDI5awHJoL6wxu9lCz4fToSdcFfheQrkm moisestapia741@gmail.com
 ```
 
-After adding the key, GitHub will show a **Verified** badge on signed commits
-and tags — once the email issue (step 4) is resolved.
+5. Title: `TMAC signing key (macOS)` (or whatever you prefer)
+6. Click **Add SSH key**
+
+After this step, all commits and tags pushed from this machine will show a
+green **Verified** badge on GitHub.
 
 ---
 
-## 3. Fix email mismatch
-
-The GPG key UID has `moisestapia741@gmail.com` but git commits use
-`sytechnology_it@petalmail.com`. GitHub requires the commit email to match
-a UID in the uploaded GPG key.
-
-**Option A — Add work email to GPG key (recommended):**
+## 2. Verify a signed commit locally
 
 ```bash
-gpg --edit-key 67D08CDEB70C6C49
-# In the GPG prompt:
-adduid
-# Enter: Moises Tapia
-# Enter: sytechnology_it@petalmail.com
-# Enter: (blank comment)
-# Confirm: O (Okay)
-save
+git log --show-signature -1
+
+# Expected output:
+# Good "git" signature for sytechnology_it@petalmail.com with ED25519 key SHA256:2Zc3lR+WePeXeKtr7ragHvDigW0/5IXr0VhkplVNRwc
+# commit abc123...
+# Author: moises tapia <sytechnology_it@petalmail.com>
 ```
 
-Then re-export and re-add the public key to GitHub (step 2).
+---
 
-**Option B — Add personal email to GitHub and use it for this repo:**
+## 3. Verify a signed tag locally
 
 ```bash
-# 1. Add moisestapia741@gmail.com in https://github.com/settings/emails
-# 2. Set the email for this repo only:
-git config user.email moisestapia741@gmail.com
+git tag -v v2.4.0
+
+# Expected output:
+# Good "git" signature for sytechnology_it@petalmail.com with ED25519 key SHA256:...
+# object 4bad57ab5da4fd9640164aee44f718aa8e1ac21c
+# type commit
+# tag v2.4.0
 ```
 
 ---
 
 ## 4. Set up CI signing (GitHub Actions)
 
-The `signed-release.yml` workflow creates signed tags from GitHub Actions.
-To enable it, add these **GitHub Secrets** in the repository settings
-(Settings → Secrets and variables → Actions):
+The `signed-release.yml` workflow creates signed tags and releases from CI.
 
-| Secret | How to get it |
+Add these **GitHub Secrets** (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
 |---|---|
-| `GPG_PRIVATE_KEY` | `gpg --armor --export-secret-keys 67D08CDEB70C6C49` |
-| `GPG_PASSPHRASE` | Your GPG key passphrase (empty string if none) |
+| `SSH_SIGNING_KEY` | Contents of `~/.ssh/id_ed25519` (the private key) |
 
-**Export your private key:**
+**Export your SSH private key:**
 
 ```bash
 # macOS — copies to clipboard
-gpg --armor --export-secret-keys 67D08CDEB70C6C49 | pbcopy
-
-# Linux
-gpg --armor --export-secret-keys 67D08CDEB70C6C49 > /tmp/private.asc
-# Then paste the contents of /tmp/private.asc as the GitHub Secret
-# Delete the file afterwards: rm /tmp/private.asc
+cat ~/.ssh/id_ed25519 | pbcopy
+# Paste as the GitHub Secret value
 ```
 
-⚠️ **Never commit the private key to the repository.**
+> ⚠️ Never commit the private key to the repository.
+
+The `signed-release.yml` workflow will be updated to use SSH signing in CI.
+Until then, create releases locally with `git tag -s` and push.
 
 ---
 
 ## 5. Using the signed-release workflow
 
-Once the secrets are configured, create a signed release from GitHub Actions:
+Once the SSH signing key secret is configured, create signed releases from GitHub Actions:
 
 1. Go to **Actions → Create Signed Release**
 2. Click **Run workflow**
-3. Enter the version (e.g. `2.5.0`) and release notes
+3. Enter the version and release notes
 4. Click **Run workflow**
 
-The workflow will:
-- Create a GPG-signed annotated tag
-- Build the Python wheel + sdist
-- Sign them with Sigstore (provenance attestation)
-- Create the GitHub Release with all assets
-
 ---
 
-## 6. Verify a signed tag locally
+## SSH key fingerprint
 
-```bash
-# Verify v2.4.0 tag
-git tag -v v2.4.0
-
-# Expected output:
-# gpg: Signature made ...
-# gpg:                using EDDSA key 35E201393A7CA253C224CE2A67D08CDEB70C6C49
-# gpg: Good signature from "Moises Pablo Ortiz Tapia <moisestapia741@gmail.com>"
+```
+Algorithm : ED25519
+Fingerprint: SHA256:2Zc3lR+WePeXeKtr7ragHvDigW0/5IXr0VhkplVNRwc
+Public key : ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILv6ZiRYobBxDI5awHJoL6wxu9lCz4fToSdcFfheQrkm
+Email      : moisestapia741@gmail.com
 ```
 
 ---
 
-## 7. Verify Sigstore attestation on PyPI
+## Notes on GPG (future)
 
-After publishing, every wheel uploaded with Sigstore attestations can be
-verified independently:
+If a project specifically requires GPG signing (not SSH), generate a new key
+using **GPG 2.4.x** (not 2.5.x) or use the RSA-4096 type which GitHub accepts
+from any GPG version:
 
 ```bash
-pip install sigstore
-sigstore verify github --bundle dist/tmac_stride-*.sigstore \
-  --repository MoisesTapia/tmac-ai
+gpg --batch --gen-key <<EOF
+Key-Type: RSA
+Key-Length: 4096
+Key-Usage: sign
+Name-Real: Moises Tapia
+Name-Email: sytechnology_it@petalmail.com
+Expire-Date: 2y
+%no-protection
+%commit
+EOF
 ```
 
----
-
-## Key information
-
-| Field | Value |
-|---|---|
-| Key type | ED25519 (modern, compact) |
-| Key ID | `67D08CDEB70C6C49` |
-| Fingerprint | `35E2 0139 3A7C A253 C224 CE2A 67D0 8CDE B70C 6C49` |
-| Created | 2026-12-17 |
-| Expires | 2028-12-16 |
-| Primary UID | `Moises Pablo Ortiz Tapia <moisestapia741@gmail.com>` |
+GPG 2.5.x (the version installed here) generates ED25519 keys with OpenPGP
+RFC 9580 feature flags (`AEAD=0x02`, `v5keys=0x04`) that GitHub's key parser
+rejects. RSA-4096 keys don't set these flags.
