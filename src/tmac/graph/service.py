@@ -67,7 +67,12 @@ class DiagramService:
 
         all_resources: List[ResourceModel] = []
         for f in files:
-            all_resources.extend(self._parser.parse(str(f)))
+            try:
+                all_resources.extend(self._parser.parse(str(f)))
+            except Exception as exc:
+                # B4 audit fix: wrap raw parser exceptions so the CLI catches them
+                # cleanly as DiagramError instead of showing a raw traceback.
+                raise DiagramError(f"Failed to parse {f}: {exc}") from exc
         return all_resources
 
     def build_graph(

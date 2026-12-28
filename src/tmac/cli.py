@@ -713,6 +713,21 @@ def diagram(
     out_file = output or f"tmac-diagram.{ext}"
     exclude_patterns = list(exclude)
 
+    # S3 audit fix: validate output path to prevent path traversal via relative ../..
+    # sequences. We allow absolute paths (CI pipelines often write to /tmp/) but
+    # reject relative paths that escape the current directory.
+    from pathlib import Path as _PPath
+    if not _PPath(out_file).is_absolute():
+        _resolved_out = _PPath(out_file).resolve()
+        _safe_root = _PPath.cwd().resolve()
+        if not str(_resolved_out).startswith(str(_safe_root)):
+            click.echo(
+                f"Error: --output path '{out_file}' resolves outside the current directory. "
+                "Use an absolute path or a relative path that stays within the working directory.",
+                err=True,
+            )
+            sys.exit(3)
+
     # Build the right parser for the requested format
     from tmac.parsers.terraform import TerraformParser as _TFP
     if iac_format == "cfn":

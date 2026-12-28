@@ -227,12 +227,6 @@ class KubernetesEdgeExtractor(EdgeExtractor):
     - roleRef.name → k8s_cluster_role or k8s_role
     """
 
-    # (attr_path, target_resource_type_prefix)
-    _FIELD_MAP = [
-        ("serviceAccountName",                "k8s_service_account"),
-        ("automountServiceAccountToken",       None),  # boolean, skip
-    ]
-
     def extract_edges(self, resource: ResourceModel, valid_ids: Set[str]) -> Set[Tuple[str, str]]:
         result: Set[Tuple[str, str]] = set()
         attrs = resource.attributes
@@ -332,12 +326,14 @@ class BicepEdgeExtractor(EdgeExtractor):
                           "publicIPAddressId", "loadBalancerBackendAddressPoolId"):
             val = attrs.get(attr_name)
             if isinstance(val, str):
-                # Try to find a node whose name appears in the reference string
+                # B3 audit fix: use word-boundary matching instead of plain substring
+                # to avoid false positives (e.g. 'api' in '/subscriptions/.../my-old-api/...')
                 for node_id in valid_ids:
                     name = node_id.split(".", 1)[-1] if "." in node_id else node_id
-                    if name and name in val:
+                    if name and re.search(r'(?<![A-Za-z0-9_-])' + re.escape(name) + r'(?![A-Za-z0-9_-])', val):
                         result.add((node_id, attr_name))
-                        break
+                        # Note: intentionally no 'break' here (B3 fix) — multiple
+                        # resources can legitimately be referenced in a composite ARM ID
 
         return result
 
@@ -380,7 +376,11 @@ class ComposeEdgeExtractor(EdgeExtractor):
 
 
 def _extractor_for_format(fmt: str, resources: List[ResourceModel]) -> EdgeExtractor:
-    """Return the appropriate EdgeExtractor for the given IaC format name."""
+    """Return the appropriate EdgeExtractor for the given IaC format name.
+
+    B7 audit fix: comparison is now case-insensitive — 'CFN' and 'cfn' both work.
+    """
+    fmt = fmt.lower()
     if fmt == "cfn":
         return CloudFormationEdgeExtractor(resources)
     if fmt == "k8s":

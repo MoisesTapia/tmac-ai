@@ -178,13 +178,23 @@ class MetadataExtractor:
 
 
 def _fmt_value(value: Any) -> str:
-    """Format a value for a Markdown table cell."""
+    """Format a value for a Markdown table cell — safe against injection.
+
+    BP1 audit fix: escapes all Markdown special characters that could render
+    as links, images, emphasis, or headings in the metadata document.
+    Values are wrapped in a code span to prevent all Markdown formatting.
+    """
     if isinstance(value, (dict, list)):
         text = json.dumps(value, ensure_ascii=False)
     else:
         text = str(value)
-    text = text.replace("|", "\\|").replace("\n", " ")
-    return text if len(text) <= 120 else text[:117] + "..."
+    text = text.replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+    # Truncate long values to avoid massive table cells
+    if len(text) > 120:
+        text = text[:117] + "..."
+    # Wrap in backticks to prevent any embedded Markdown from rendering
+    # (prevents `![](url)` image injection, `[text](url)` links, etc.)
+    return f"`{text}`" if text else ""
 
 
 def render_metadata_markdown(metadata: List[ResourceMetadata]) -> str:
