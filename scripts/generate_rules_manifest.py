@@ -93,7 +93,7 @@ def _build_remote_yaml(rules: list[dict], version: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate TMAC rules manifest for GitHub Pages")
-    parser.add_argument("--version", default="2.5.0", help="Rules version string")
+    parser.add_argument("--version", default="2.5.1", help="Rules version string")
     parser.add_argument("--output-dir", default=str(OUTPUT_DIR), help="Output directory")
     args = parser.parse_args()
 

@@ -1,4 +1,4 @@
-# TMAC AWS CodeBuild buildspec — v2.5.0
+# TMAC AWS CodeBuild buildspec — v2.5.1
 #
 # Drop this file in the root of your repository as "buildspec.yml",
 # or reference it from a CodeBuild project using buildspecOverride.
@@ -24,7 +24,7 @@ version: 0.2
 env:
   variables:
     # ── TMAC settings ──────────────────────────────────────────────────────
-    TMAC_VERSION: "2.5.0"          # pin to a specific release
+    TMAC_VERSION: "2.5.1"          # pin to a specific release
     TMAC_DIR: "."                  # root directory to scan
     TMAC_FAIL_ON: "high"           # critical | high | medium | low
     TMAC_FORMAT: "all"             # all | terraform | cfn | k8s | bicep | compose

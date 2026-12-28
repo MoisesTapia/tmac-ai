@@ -137,10 +137,10 @@ failing tests that were added alongside the fix.
 
 ### Changed
 
-- Minimum tmac-stride version pinned to `2.5.0` in `action.yml` default.
-- `Dockerfile` version comment updated to `v2.5.0`.
+- Minimum tmac-stride version pinned to `2.5.1` in `action.yml` default.
+- `Dockerfile` version comment updated to `v2.5.1`.
 - VS Code extension bumped to `0.3.5`.
-- All CI pipeline examples updated to reference `v2.5.0`.
+- All CI pipeline examples updated to reference `v2.5.1`.
 
 ---
 

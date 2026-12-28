@@ -230,7 +230,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: MoisesTapia/tmac-ai@v2.5.0
+      - uses: MoisesTapia/tmac-ai@v2.5.1
         with:
           format: all          # scan every IaC format in the diff
           fail-on: high
