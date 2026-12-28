@@ -36,12 +36,24 @@ def _check_yaml_anchor_bomb(content: str, file_path: str) -> None:
                 f"possible alias bomb. Limit: {MAX_YAML_ANCHORS}."
             )
 
-# Kubernetes manifests always have apiVersion + kind at the top.
-_K8S_MARKER_RE = re.compile(r"apiVersion\s*:\s*\S+.*kind\s*:\s*\S+|kind\s*:\s*\S+.*apiVersion\s*:\s*\S+", re.DOTALL)
-
 # Annotation key for suppression: tmac/ignore: "RULE-ID1 RULE-ID2" or "*"
 _IGNORE_ANNOTATION = "tmac/ignore"
+# Inline comment suppression in YAML source: # tmac:ignore  or  # tmac:ignore[RULE-A,RULE-B]
 _IGNORE_INLINE_RE = re.compile(r"#\s*tmac:ignore(?:\[([^\]]+)\])?")
+
+
+def _parse_ignore_comment(match: re.Match) -> list[str]:
+    """Extract one or more rule IDs from a tmac:ignore comment match.
+
+    ``# tmac:ignore`` (no brackets) → ["*"]
+    ``# tmac:ignore[A]`` → ["A"]
+    ``# tmac:ignore[A,B]`` → ["A", "B"]
+    """
+    rule_id = match.group(1)
+    if rule_id is None:
+        return ["*"]
+    return [r.strip() for r in rule_id.split(",") if r.strip()] or ["*"]
+
 
 # Kinds that are workloads — their pod spec is hoisted to the top-level attributes.
 _WORKLOAD_KINDS = frozenset({
@@ -130,11 +142,12 @@ class KubernetesParser(BaseParser):
 
         resources: list[ResourceModel] = []
         line_map = self._build_line_map(content)
+        comment_ignores = self._comment_ignores(content, line_map)
 
         for doc in docs:
             if not isinstance(doc, dict):
                 continue
-            resource = self._doc_to_resource(doc, file_path, line_map, content)
+            resource = self._doc_to_resource(doc, file_path, line_map, content, comment_ignores)
             if resource is not None:
                 resources.append(resource)
 
@@ -165,6 +178,7 @@ class KubernetesParser(BaseParser):
         file_path: str,
         line_map: dict[str, int],
         content: str,
+        comment_ignores: IgnoreMap | None = None,
     ) -> ResourceModel | None:
         """Convert one YAML document to a ResourceModel, or None if unsupported."""
         kind: str = doc.get("kind", "")
@@ -182,7 +196,10 @@ class KubernetesParser(BaseParser):
         line_number = line_map.get(full_name, line_map.get(name, 0))
 
         spec: dict[str, Any] = doc.get("spec") or {}
-        attributes = self._build_attributes(kind, spec, doc, metadata, content, full_name)
+        attributes = self._build_attributes(
+            kind, spec, doc, metadata, content, full_name,
+            comment_ignores=comment_ignores,
+        )
 
         return ResourceModel(
             resource_type=resource_type,
@@ -200,10 +217,14 @@ class KubernetesParser(BaseParser):
         metadata: dict[str, Any],
         content: str,
         name: str,
+        comment_ignores: IgnoreMap | None = None,
     ) -> dict[str, Any]:
         """Build the attributes dict, hoisting pod spec for workload resources."""
         annotations: dict[str, Any] = metadata.get("annotations") or {}
-        ignores = self._parse_ignore_annotation(annotations.get(_IGNORE_ANNOTATION, ""))
+        annotation_ignores = self._parse_ignore_annotation(annotations.get(_IGNORE_ANNOTATION, ""))
+        # BUG-2 fix: also merge comment-based ignores (# tmac:ignore[...]) for this resource.
+        inline_ignores = (comment_ignores or {}).get(name, [])
+        ignores = merge_ignores(annotation_ignores, inline_ignores)
 
         # RBAC resources store their data at the doc root, not under spec.
         if kind in ("ClusterRole", "Role"):
@@ -302,33 +323,62 @@ class KubernetesParser(BaseParser):
         return ["*"] if "*" in ids else ids
 
     def _build_line_map(self, content: str) -> dict[str, int]:
-        """Build a {name: line_number} map by scanning for 'name:' under 'metadata:'."""
+        """Build a {name: line_number} map by scanning for 'name:' under 'metadata:'.
+
+        BUG-3 fix: track the indentation level of 'metadata:' and only accept
+        'name:' lines that are exactly one indentation step deeper. This prevents
+        false matches on 'name:' keys nested inside annotation multi-line values.
+        """
         line_map: dict[str, int] = {}
         in_metadata = False
+        metadata_indent = -1
         namespace = "default"
         current_name = ""
         name_line = 0
 
         for lineno, line in enumerate(content.splitlines(), start=1):
             stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+
+            # Leading whitespace length
+            indent = len(line) - len(line.lstrip())
+
             if stripped.startswith("metadata:"):
                 in_metadata = True
+                metadata_indent = indent
                 current_name = ""
                 name_line = 0
-            elif in_metadata and stripped.startswith("name:"):
-                current_name = stripped[len("name:"):].strip().strip("\"'")
-                name_line = lineno
-            elif in_metadata and stripped.startswith("namespace:"):
-                namespace = stripped[len("namespace:"):].strip().strip("\"'")
-            elif stripped == "---" or (stripped and not stripped.startswith("#") and not line[0:1] == " "):
+            elif in_metadata:
+                # Only process keys that are one indentation level under metadata:
+                # (indent > metadata_indent and NOT deeply nested annotation values)
+                if indent <= metadata_indent:
+                    # Exited the metadata block
+                    if current_name and name_line:
+                        full = f"{namespace}/{current_name}"
+                        line_map[full] = name_line
+                        line_map[current_name] = name_line
+                    in_metadata = False
+                    current_name = ""
+                    name_line = 0
+                    # Also handle --- separator
+                    if stripped == "---":
+                        namespace = "default"
+                elif indent == metadata_indent + 2 or indent == metadata_indent + 1:
+                    # Direct child of metadata (one indent step deeper)
+                    if stripped.startswith("name:"):
+                        current_name = stripped[len("name:"):].strip().strip("\"'")
+                        name_line = lineno
+                    elif stripped.startswith("namespace:"):
+                        namespace = stripped[len("namespace:"):].strip().strip("\"'")
+            elif stripped == "---":
                 if current_name and name_line:
                     full = f"{namespace}/{current_name}"
                     line_map[full] = name_line
                     line_map[current_name] = name_line
-                in_metadata = False
+                namespace = "default"
                 current_name = ""
                 name_line = 0
-                namespace = "default"
 
         if current_name and name_line:
             full = f"{namespace}/{current_name}"
@@ -336,3 +386,51 @@ class KubernetesParser(BaseParser):
             line_map[current_name] = name_line
 
         return line_map
+
+    def _comment_ignores(self, content: str, line_map: dict[str, int]) -> IgnoreMap:
+        """Collect # tmac:ignore[...] comment suppression from YAML source lines.
+
+        BUG-2 fix: _IGNORE_INLINE_RE was compiled at module level but never called.
+        This method scans backwards from each resource's name line all the way to the
+        preceding document separator (---) or beginning of file, collecting any
+        ``# tmac:ignore`` comments found along the way.  This handles comments placed
+        above ``apiVersion:`` (the most natural location) as well as inline on the
+        ``name:`` line itself.
+
+        Returns:
+            {full_name: [rule_ids]} merged from all comment lines found.
+        """
+        lines = content.splitlines()
+        ignores: IgnoreMap = {}
+
+        for name, lineno in line_map.items():
+            if "/" not in name:
+                # Keep only fully-qualified names (namespace/name) to avoid duplicates.
+                continue
+            found: list[str] = []
+
+            # 1. Check the name line itself for an inline comment.
+            if 0 < lineno <= len(lines):
+                m = _IGNORE_INLINE_RE.search(lines[lineno - 1])
+                if m:
+                    found.extend(_parse_ignore_comment(m))
+
+            # 2. Scan backward through ALL lines until a document separator (---) or
+            #    the beginning of the file.  Collect every # tmac:ignore comment found.
+            #    We don't stop at non-comment lines because the natural K8s placement is
+            #    above "apiVersion:", which is separated from "name:" by "metadata:" etc.
+            i = lineno - 2
+            while i >= 0:
+                raw = lines[i]
+                stripped = raw.strip()
+                if stripped == "---":
+                    break
+                m = _IGNORE_INLINE_RE.search(raw)
+                if m:
+                    found.extend(_parse_ignore_comment(m))
+                i -= 1
+
+            if found:
+                ignores[name] = merge_ignores(ignores.get(name, []), found)
+
+        return ignores

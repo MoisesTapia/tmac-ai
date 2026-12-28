@@ -614,6 +614,27 @@ rules:
       - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles"
     tags: ["rbac", "privilege-escalation", "cluster-admin"]
 
+  - id: TMAC-K8S-RB-004
+    name: "RoleBinding grants cluster-admin"
+    resource_type: "k8s_role_binding"
+    check:
+      attribute: "roleRef.name"
+      condition: "equals"
+      values: ["cluster-admin"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      This RoleBinding references the cluster-admin ClusterRole. Even within a
+      namespace scope, binding cluster-admin grants the subject unrestricted
+      access to all resources in that namespace and can be escalated to cluster-wide
+      access depending on the subject's other bindings.
+    mitigation: >
+      Remove the binding and create a least-privilege Role scoped to only the
+      permissions required. Reserve cluster-admin for break-glass accounts only.
+    references:
+      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles"
+    tags: ["rbac", "privilege-escalation", "cluster-admin"]
+
   - id: TMAC-K8S-RB-002
     name: "Binding to system:anonymous subject"
     resource_type: "k8s_cluster_role_binding"
@@ -692,19 +713,9 @@ rules:
       - "https://kubernetes.io/docs/concepts/services-networking/ingress/#tls"
     tags: ["network", "tls", "information-disclosure"]
 
-  - id: TMAC-K8S-NET-002
-    name: "Ingress without ssl-redirect annotation"
-    resource_type: "k8s_ingress"
-    check:
-      attribute: "tls"
-      condition: "not_exists"
-    severity: "Medium"
-    stride: "Information Disclosure"
-    description: "Ingress has no TLS configuration; HTTP traffic is not encrypted."
-    mitigation: "Configure TLS in the Ingress spec or add an ssl-redirect annotation for the Ingress controller."
-    references:
-      - "https://kubernetes.io/docs/concepts/services-networking/ingress/#tls"
-    tags: ["network", "tls"]
+  # NET-002 removed — it was an exact duplicate of NET-001 (same resource_type,
+  # attribute, and condition; only severity differed). Every insecure Ingress was
+  # producing two findings for a single problem. NET-001 (High) is kept.
 
   # ==============================================================
   # SECRETS
@@ -731,7 +742,7 @@ rules:
     tags: ["secrets", "encryption", "information-disclosure"]
 
   - id: TMAC-K8S-SEC-002
-    name: "Hardcoded secret-like value in Pod environment variable"
+    name: "Secret-named environment variable in Pod (potential plain-text secret)"
     resource_type: "k8s_pod"
     check:
       attribute: "containers.env.name"
@@ -740,9 +751,10 @@ rules:
     severity: "High"
     stride: "Information Disclosure"
     description: >
-      A container environment variable has a name that suggests it contains a
-      secret (PASSWORD, SECRET, TOKEN, API_KEY, etc.). Hardcoded values in
-      manifests are exposed in etcd, kubectl describe, and audit logs.
+      A container environment variable name matches a known secret-related pattern
+      (PASSWORD, SECRET, TOKEN, API_KEY, etc.). If the value is a plain string
+      (not a secretKeyRef/configMapKeyRef), it is stored in etcd and visible via
+      kubectl describe, CI logs, and audit logs.
     mitigation: >
       Use valueFrom.secretKeyRef or valueFrom.configMapKeyRef instead of hard-coded values.
       Rotate any credential that may have been exposed.
@@ -751,7 +763,7 @@ rules:
     tags: ["secrets", "environment-variables", "information-disclosure"]
 
   - id: TMAC-K8S-SEC-003
-    name: "Hardcoded secret-like value in Deployment environment variable"
+    name: "Secret-named environment variable in Deployment (potential plain-text secret)"
     resource_type: "k8s_deployment"
     check:
       attribute: "containers.env.name"
@@ -759,7 +771,7 @@ rules:
       values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
     severity: "High"
     stride: "Information Disclosure"
-    description: "Deployment container has environment variable names suggesting hardcoded secrets."
+    description: "Deployment container has environment variable names suggesting plain-text secrets."
     mitigation: "Use secretKeyRef or configMapKeyRef for sensitive environment variables."
     references:
       - "https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-environment-variables"
@@ -984,7 +996,7 @@ rules:
     name: "NetworkPolicy allows unrestricted egress"
     resource_type: "k8s_network_policy"
     check:
-      attribute: "spec.egress"
+      attribute: "egress"
       condition: "not_exists"
     severity: "Medium"
     stride: "Information Disclosure"
@@ -1003,7 +1015,7 @@ rules:
     name: "NetworkPolicy applies to all pods (empty podSelector)"
     resource_type: "k8s_network_policy"
     check:
-      attribute: "spec.podSelector"
+      attribute: "podSelector"
       condition: "equals"
       values: [{}]
     severity: "Info"
@@ -1115,10 +1127,14 @@ rules:
       attribute: "rules.resources"
       condition: "contains"
       values: ["users"]
+      and_check:
+        attribute: "rules.verbs"
+        condition: "contains"
+        values: ["impersonate"]
     severity: "Critical"
     stride: "Spoofing"
     description: >
-      This ClusterRole includes 'users' in its resources with potential impersonate verbs.
+      This ClusterRole includes 'users' in its resources with the 'impersonate' verb.
       Impersonation allows a subject to act as any user or service account, completely
       bypassing their own permission set — a critical privilege escalation vector.
     mitigation: "Remove impersonation rights from all non-administrative roles."
@@ -1144,21 +1160,9 @@ rules:
       - "https://owasp.org/www-project-kubernetes-top-ten/2022/en/src/K03-overly-permissive-rbac"
     tags: ["rbac", "token", "spoofing"]
 
-  - id: TMAC-K8S-RBAC-013
-    name: "Role with access to Secrets"
-    resource_type: "k8s_role"
-    check:
-      attribute: "rules.resources"
-      condition: "contains"
-      values: ["secrets"]
-    severity: "Medium"
-    stride: "Information Disclosure"
-    description: "Namespaced Role allows access to Kubernetes Secrets in this namespace."
-    mitigation: >
-      Restrict secret access to only the specific secrets needed using resourceNames.
-    references:
-      - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
-    tags: ["rbac", "secrets"]
+  # TMAC-K8S-RBAC-013 removed — exact duplicate of RBAC-006 (same resource_type,
+  # attribute, condition, values, and severity). Every k8s_role with secrets access
+  # was producing two findings. RBAC-006 is kept (it has the richer description).
 
   - id: TMAC-K8S-RBAC-014
     name: "ClusterRole can patch/update deployments and daemonsets"
@@ -1219,22 +1223,14 @@ rules:
       - "https://kubernetes.io/docs/concepts/security/pod-security-admission/"
     tags: ["namespace", "pod-security", "k01", "k04"]
 
-  - id: TMAC-K8S-NS-003
-    name: "Namespace missing ResourceQuota"
-    resource_type: "k8s_namespace"
-    check:
-      attribute: "spec"
-      condition: "not_exists"
-    severity: "Low"
-    stride: "Denial of Service"
-    description: >
-      No ResourceQuota is defined in this namespace. Without quotas, a single namespace
-      can consume all cluster CPU and memory, starving other workloads (DoS).
-      Note: ResourceQuota is a separate resource — this rule fires on bare namespace specs.
-    mitigation: "Create a ResourceQuota resource in this namespace with CPU, memory, and pod limits."
-    references:
-      - "https://kubernetes.io/docs/concepts/policy/resource-quotas/"
-    tags: ["namespace", "resources", "denial-of-service"]
+  # TMAC-K8S-NS-003 was removed in the k8s audit:
+  # The rule checked `attribute: "spec", condition: "not_exists"` on k8s_namespace
+  # resources.  The K8s parser expands spec contents to the top level, so there is
+  # never a literal "spec" key in attrs — the rule fired unconditionally on EVERY
+  # Namespace regardless of configuration (100% false-positive rate).
+  # Additionally the rule was semantically wrong: Kubernetes ResourceQuota is a
+  # SEPARATE resource type; it cannot be detected by inspecting a Namespace object.
+  # Removed until a correct cross-resource rule can be implemented.
 
   # ==============================================================
   # POD SECURITY — additional workload types
@@ -1388,7 +1384,7 @@ rules:
     tags: ["secrets", "configmap"]
 
   - id: TMAC-K8S-SEC-011
-    name: "Hardcoded secret-like value in StatefulSet environment variable"
+    name: "Secret-named environment variable in StatefulSet (potential plain-text secret)"
     resource_type: "k8s_statefulset"
     check:
       attribute: "containers.env.name"
@@ -1396,14 +1392,14 @@ rules:
       values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
     severity: "High"
     stride: "Information Disclosure"
-    description: "StatefulSet container has environment variable names suggesting hardcoded secrets."
+    description: "StatefulSet container has environment variable names suggesting plain-text secrets."
     mitigation: "Use valueFrom.secretKeyRef for sensitive environment variables."
     references:
       - "https://kubernetes.io/docs/concepts/configuration/secret/"
     tags: ["secrets", "environment-variables"]
 
   - id: TMAC-K8S-SEC-012
-    name: "Hardcoded secret-like value in DaemonSet environment variable"
+    name: "Secret-named environment variable in DaemonSet (potential plain-text secret)"
     resource_type: "k8s_daemonset"
     check:
       attribute: "containers.env.name"
@@ -1411,7 +1407,7 @@ rules:
       values: ["(?i)(password|secret|token|api.?key|private.?key|credentials?)"]
     severity: "High"
     stride: "Information Disclosure"
-    description: "DaemonSet container has environment variable names suggesting hardcoded secrets."
+    description: "DaemonSet container has environment variable names suggesting plain-text secrets."
     mitigation: "Use valueFrom.secretKeyRef for sensitive environment variables."
     references:
       - "https://kubernetes.io/docs/concepts/configuration/secret/"
@@ -1545,7 +1541,7 @@ rules:
     name: "Ingress without SSL redirect annotation"
     resource_type: "k8s_ingress"
     check:
-      attribute: "spec.rules.http"
+      attribute: "rules.http"
       condition: "exists"
     severity: "Medium"
     stride: "Information Disclosure"
@@ -1558,3 +1554,110 @@ rules:
     references:
       - "https://kubernetes.io/docs/concepts/services-networking/ingress/#tls"
     tags: ["ingress", "tls"]
+
+  # ==============================================================
+  # INIT CONTAINERS — security rules (GAP-1 fix)
+  # Rules covering initContainers.*; mirrors the existing containers.* rules.
+  # init containers run before app containers with identical kernel/namespace
+  # access, so the same privilege-escalation risks apply.
+  # ==============================================================
+
+  - id: TMAC-K8S-INIT-001
+    name: "Privileged init container"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "initContainers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      An init container runs with securityContext.privileged: true.
+      A privileged init container has unrestricted host access and can be used to
+      escape the container boundary or modify host configuration before the main
+      application starts.
+    mitigation: "Set securityContext.privileged: false in all initContainers."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation", "init-containers"]
+
+  - id: TMAC-K8S-INIT-002
+    name: "Privileged init container (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "initContainers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "A Deployment init container runs with securityContext.privileged: true."
+    mitigation: "Set securityContext.privileged: false in all initContainers."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation", "init-containers"]
+
+  - id: TMAC-K8S-INIT-003
+    name: "Privileged init container (DaemonSet)"
+    resource_type: "k8s_daemonset"
+    check:
+      attribute: "initContainers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "A DaemonSet init container runs with securityContext.privileged: true."
+    mitigation: "Set securityContext.privileged: false in all initContainers."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation", "init-containers"]
+
+  - id: TMAC-K8S-INIT-004
+    name: "Privileged init container (StatefulSet)"
+    resource_type: "k8s_statefulset"
+    check:
+      attribute: "initContainers.securityContext.privileged"
+      condition: "equals"
+      values: [true]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: "A StatefulSet init container runs with securityContext.privileged: true."
+    mitigation: "Set securityContext.privileged: false in all initContainers."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation", "init-containers"]
+
+  - id: TMAC-K8S-INIT-005
+    name: "Init container uses latest image tag"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "initContainers.image"
+      condition: "regex"
+      values: ["(?:^[^:]+$|:latest$)"]
+    severity: "Medium"
+    stride: "Tampering"
+    description: >
+      An init container uses the 'latest' image tag (or no tag), making image
+      updates unpredictable. The pulled image may change between deployments,
+      introducing unreviewed code or vulnerabilities.
+    mitigation: "Pin initContainer images to a specific digest or immutable tag."
+    references:
+      - "https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy"
+    tags: ["image", "supply-chain", "init-containers"]
+
+  - id: TMAC-K8S-INIT-006
+    name: "Init container allows privilege escalation (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "initContainers.securityContext.allowPrivilegeEscalation"
+      condition: "equals"
+      values: [true, null]
+    severity: "High"
+    stride: "Elevation of Privilege"
+    description: >
+      A Deployment init container does not set allowPrivilegeEscalation: false.
+      Without this setting, an init container process can gain more privileges than
+      its parent (via setuid binaries or file capabilities).
+    mitigation: "Add securityContext.allowPrivilegeEscalation: false to all initContainers."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security", "privilege-escalation", "init-containers"]
