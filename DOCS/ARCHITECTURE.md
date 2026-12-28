@@ -1,4 +1,4 @@
-# Architecture — TMAC v2.4.0 "Monte Albán"
+# Architecture — TMAC v2.5.0 "Monte Albán"
 
 ## Project layout
 

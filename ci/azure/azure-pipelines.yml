@@ -1,0 +1,144 @@
+# TMAC Azure DevOps Pipeline — v2.5.0
+#
+# Drop this file in the root of your repository or import it from a
+# shared template library.  It runs TMAC on every pull request and
+# posts a Markdown summary as a build artifact (and optionally as a
+# PR comment via the Azure DevOps REST API).
+#
+# Required Azure DevOps settings:
+#   • A pipeline variable (or variable group) named GITHUB_TOKEN or
+#     SYSTEM_ACCESSTOKEN (project-scoped PAT with Code: Read and
+#     Pull Request Contribute scopes).
+#   • "Allow scripts to access the OAuth token" enabled on the job
+#     (or pass the token explicitly as an env variable).
+#
+# Template re-use:
+#   - template: 'ci/azure/azure-pipelines.yml@tmac-templates'
+#     parameters:
+#       failOn: high
+#       format: all
+
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+pr:
+  branches:
+    include:
+      - '*'
+
+parameters:
+  - name: tmacVersion
+    type: string
+    default: "2.5.0"
+  - name: format
+    type: string
+    default: "all"
+    values: [all, terraform, cfn, k8s, bicep, compose]
+  - name: failOn
+    type: string
+    default: "high"
+    values: [critical, high, medium, low]
+  - name: dir
+    type: string
+    default: "."
+  - name: deltaOnly
+    type: boolean
+    default: true
+  - name: comment
+    type: boolean
+    default: true
+
+variables:
+  TMAC_NO_UPDATE_CHECK: "1"
+  PythonVersion: "3.11"
+
+pool:
+  vmImage: "ubuntu-latest"
+
+jobs:
+  - job: ThreatModelAnalysis
+    displayName: "TMAC Threat Model Analysis"
+    timeoutInMinutes: 20
+
+    steps:
+      # ── Setup ──────────────────────────────────────────────────────────
+      - task: UsePythonVersion@0
+        displayName: "Set up Python $(PythonVersion)"
+        inputs:
+          versionSpec: "$(PythonVersion)"
+          addToPath: true
+
+      - script: |
+          pip install --quiet "tmac-stride==${{ parameters.tmacVersion }}"
+          tmac --version
+        displayName: "Install TMAC v${{ parameters.tmacVersion }}"
+
+      # ── Run TMAC ───────────────────────────────────────────────────────
+      - script: |
+          # Determine base/head refs
+          if [ "$(Build.Reason)" = "PullRequest" ]; then
+            HEAD_REF="$(System.PullRequest.SourceCommitId)"
+            BASE_REF="$(System.PullRequest.TargetBranchName)"
+            COMMENT_FLAG="${{ parameters.comment }}" && COMMENT_FLAG="--comment"
+          else
+            HEAD_REF="$(Build.SourceVersion)"
+            BASE_REF="HEAD~1"
+            COMMENT_FLAG="--no-comment"
+          fi
+
+          DELTA_FLAG="--no-delta-only"
+          if [ "${{ parameters.deltaOnly }}" = "True" ]; then
+            DELTA_FLAG="--delta-only"
+          fi
+
+          echo "HEAD:  $HEAD_REF"
+          echo "BASE:  $BASE_REF"
+          echo "Delta: $DELTA_FLAG"
+
+          tmac ci \
+            --dir      "${{ parameters.dir }}" \
+            --format   "${{ parameters.format }}" \
+            --fail-on  "${{ parameters.failOn }}" \
+            --base-ref "$BASE_REF" \
+            --head-ref "$HEAD_REF" \
+            --output   "$(Build.ArtifactStagingDirectory)/tmac-report.md" \
+            --report   md \
+            $DELTA_FLAG \
+            $COMMENT_FLAG
+
+          echo "##vso[task.setvariable variable=TmacExitCode]$?"
+        displayName: "Run TMAC CI scan"
+        env:
+          GITHUB_TOKEN: $(GITHUB_TOKEN)       # pipeline secret / variable group
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+          TMAC_NO_UPDATE_CHECK: $(TMAC_NO_UPDATE_CHECK)
+        continueOnError: false
+
+      # ── Publish artifact ───────────────────────────────────────────────
+      - task: PublishBuildArtifacts@1
+        displayName: "Publish TMAC report"
+        inputs:
+          PathtoPublish: "$(Build.ArtifactStagingDirectory)/tmac-report.md"
+          ArtifactName: "tmac-report"
+          publishLocation: "Container"
+        condition: always()
+
+      # ── Optional: post as a PR comment ─────────────────────────────────
+      # Uncomment to post the Markdown report directly as a PR thread comment
+      # using the Azure DevOps REST API (requires SYSTEM_ACCESSTOKEN).
+      #
+      # - script: |
+      #     REPORT=$(cat "$(Build.ArtifactStagingDirectory)/tmac-report.md")
+      #     ORG_URL="${SYSTEM_TEAMFOUNDATIONCOLLECTIONURI}"
+      #     PROJECT="${SYSTEM_TEAMPROJECT}"
+      #     PR_ID="${SYSTEM_PULLREQUEST_PULLREQUESTID}"
+      #     curl -s -X POST \
+      #       "${ORG_URL}${PROJECT}/_apis/git/repositories/$(Build.Repository.ID)/pullRequests/${PR_ID}/threads?api-version=7.0" \
+      #       -H "Authorization: Bearer $(System.AccessToken)" \
+      #       -H "Content-Type: application/json" \
+      #       -d "{\"comments\":[{\"commentType\":1,\"content\":\"$REPORT\"}],\"status\":1}"
+      #   displayName: "Post TMAC findings as PR comment"
+      #   condition: and(succeeded(), eq(variables['Build.Reason'], 'PullRequest'))

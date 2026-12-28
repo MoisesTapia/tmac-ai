@@ -6,7 +6,7 @@
 
 **Static STRIDE security analysis for every major IaC format, powered by a pluggable rule engine.**
 
-![Version](https://img.shields.io/badge/version-2.4.0%20%22Monte%20Alb%C3%A1n%22-blue)
+![Version](https://img.shields.io/badge/version-2.5.0%20%22Palenque%22-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Rules](https://img.shields.io/badge/rules-1486%2B-orange)
@@ -64,7 +64,7 @@ It also ships as a **VSCode extension** that surfaces findings inline as squiggl
 
 ```bash
 # From PyPI (recommended)
-pip install tmac-stride
+pip install tmac-stride==2.5.0
 
 # From source
 git clone https://github.com/MoisesTapia/tmac-ai.git && cd tmac-ai
@@ -86,7 +86,7 @@ The TMAC VSCode Plugin brings threat analysis directly into your editor. It shel
 
 ```bash
 # 1. Clone the repo and install the CLI first
-pip install tmac-stride
+pip install tmac-stride==2.5.0
 
 # 2. Package the extension
 cd tmac-ai
@@ -230,7 +230,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: MoisesTapia/tmac-ai@v2.4.0
+      - uses: MoisesTapia/tmac-ai@v2.5.0
         with:
           format: all          # scan every IaC format in the diff
           fail-on: high

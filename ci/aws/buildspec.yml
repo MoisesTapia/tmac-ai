@@ -1,0 +1,111 @@
+# TMAC AWS CodeBuild buildspec — v2.5.0
+#
+# Drop this file in the root of your repository as "buildspec.yml",
+# or reference it from a CodeBuild project using buildspecOverride.
+#
+# Required CodeBuild environment variables (set in the project or
+# in AWS Secrets Manager / Parameter Store):
+#
+#   GITHUB_TOKEN      — PAT with repo:read and pull-requests:write
+#                       (only needed when TMAC_COMMENT=true on a PR build)
+#
+# Recommended project settings:
+#   Runtime: Amazon Linux 2 / Standard 7.0 (Python 3.11 included)
+#   Source:  GitHub / CodeCommit
+#   Service role: needs ssm:GetParameter if reading token from Parameter Store
+#
+# Integration with pull request builds (CodeBuild GitHub source + webhook):
+#   Trigger: PULL_REQUEST_CREATED, PULL_REQUEST_UPDATED, PULL_REQUEST_REOPENED
+#   The variables CODEBUILD_WEBHOOK_HEAD_REF and CODEBUILD_WEBHOOK_BASE_REF
+#   are automatically populated for PR builds.
+
+version: 0.2
+
+env:
+  variables:
+    # ── TMAC settings ──────────────────────────────────────────────────────
+    TMAC_VERSION: "2.5.0"          # pin to a specific release
+    TMAC_DIR: "."                  # root directory to scan
+    TMAC_FAIL_ON: "high"           # critical | high | medium | low
+    TMAC_FORMAT: "all"             # all | terraform | cfn | k8s | bicep | compose
+    TMAC_DELTA_ONLY: "true"        # true = PR diff only, false = full scan
+    TMAC_COMMENT: "true"           # post findings as a PR comment (requires token)
+    TMAC_NO_UPDATE_CHECK: "1"      # suppress PyPI version check in CI
+    # ── Optional ───────────────────────────────────────────────────────────
+    # TMAC_FAIL_ON: "critical"     # stricter threshold for production repos
+
+  # Uncomment to read GITHUB_TOKEN from Parameter Store:
+  # parameter-store:
+  #   GITHUB_TOKEN: /codebuild/tmac/github-token
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "Installing TMAC v${TMAC_VERSION}..."
+      - pip install --quiet "tmac-stride==${TMAC_VERSION}"
+      - tmac --version
+
+  pre_build:
+    commands:
+      # Determine base and head refs for delta mode.
+      # CodeBuild PR builds populate CODEBUILD_WEBHOOK_HEAD_REF /
+      # CODEBUILD_WEBHOOK_BASE_REF automatically.  For non-PR (push) builds,
+      # fall back to HEAD~1 / HEAD.
+      - |
+        HEAD_REF="${CODEBUILD_WEBHOOK_HEAD_REF:-HEAD}"
+        BASE_REF="${CODEBUILD_WEBHOOK_BASE_REF:-HEAD~1}"
+        echo "HEAD:  ${HEAD_REF}"
+        echo "BASE:  ${BASE_REF}"
+
+      # Determine flags
+      - |
+        if [ "${TMAC_DELTA_ONLY}" = "true" ]; then
+          DELTA_FLAG="--delta-only"
+        else
+          DELTA_FLAG="--no-delta-only"
+        fi
+
+        # Only comment when this is a genuine PR build AND TMAC_COMMENT is set
+        if [ "${TMAC_COMMENT}" = "true" ] && [ -n "${CODEBUILD_WEBHOOK_HEAD_REF}" ]; then
+          COMMENT_FLAG="--comment"
+        else
+          COMMENT_FLAG="--no-comment"
+        fi
+
+        echo "DELTA_FLAG:  ${DELTA_FLAG}"
+        echo "COMMENT_FLAG: ${COMMENT_FLAG}"
+
+  build:
+    commands:
+      - |
+        echo "Running TMAC threat model analysis..."
+        tmac ci \
+          --dir       "${TMAC_DIR}" \
+          --format    "${TMAC_FORMAT}" \
+          --fail-on   "${TMAC_FAIL_ON}" \
+          --base-ref  "${BASE_REF}" \
+          --head-ref  "${HEAD_REF}" \
+          --output    tmac-report.md \
+          --report    md \
+          ${DELTA_FLAG} \
+          ${COMMENT_FLAG}
+      - echo "TMAC scan complete."
+
+  post_build:
+    commands:
+      - echo "Uploading TMAC report as artifact..."
+
+artifacts:
+  files:
+    - tmac-report.md
+  name: "tmac-report-$(date +%Y%m%d-%H%M%S)"
+  discard-paths: yes
+
+# Optional: fail the build based on TMAC exit code.
+# CodeBuild uses the exit code of the last command in the build phase.
+# TMAC exits:
+#   0 = no findings at or above threshold
+#   1 = findings found at or above threshold (build should fail)
+#   3 = execution error

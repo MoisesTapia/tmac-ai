@@ -1,0 +1,120 @@
+// TMAC Jenkins Pipeline — v2.5.0
+//
+// Declarative pipeline that runs TMAC on every pull request or branch push.
+// Saves the Markdown report as a build artifact.
+//
+// Prerequisites:
+//   • Jenkins with the Pipeline plugin (included in BlueOcean or Pipeline Suite)
+//   • Python 3.10+ available on the agent (or use the Docker agent below)
+//   • (Optional) GITHUB_TOKEN credential stored as a Jenkins Secret Text
+//     with the ID 'github-token' for PR comment publishing.
+//
+// Quick start — place this file at the root of your repository as "Jenkinsfile".
+//
+// Docker-based alternative: uncomment the `agent { docker ... }` block below and
+// comment out `agent any` to run TMAC inside a Python container without installing
+// Python on the Jenkins node.
+
+pipeline {
+    // ── Agent ───────────────────────────────────────────────────────────
+    agent any
+    // agent {
+    //     docker {
+    //         image 'python:3.11-slim'
+    //         args  '--user root'
+    //     }
+    // }
+
+    // ── Environment ─────────────────────────────────────────────────────
+    environment {
+        TMAC_VERSION      = '2.5.0'
+        TMAC_DIR          = '.'
+        TMAC_FORMAT       = 'all'          // all | terraform | cfn | k8s | bicep | compose
+        TMAC_FAIL_ON      = 'high'         // critical | high | medium | low
+        TMAC_DELTA_ONLY   = 'true'
+        TMAC_COMMENT      = 'true'
+        TMAC_NO_UPDATE_CHECK = '1'
+
+        // GitHub token for PR comments (Jenkins credential ID)
+        // Set to '' to disable PR commenting.
+        GITHUB_TOKEN = credentials('github-token')
+    }
+
+    // ── Options ─────────────────────────────────────────────────────────
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        timestamps()
+        disableConcurrentBuilds()
+    }
+
+    stages {
+        // ── Install ─────────────────────────────────────────────────────
+        stage('Install TMAC') {
+            steps {
+                sh """
+                    echo "Installing TMAC v${TMAC_VERSION}..."
+                    pip install --quiet "tmac-stride==${TMAC_VERSION}"
+                    tmac --version
+                """
+            }
+        }
+
+        // ── Threat Model Analysis ────────────────────────────────────────
+        stage('TMAC Analysis') {
+            steps {
+                script {
+                    // Determine base and head refs
+                    def headRef  = env.GIT_COMMIT  ?: 'HEAD'
+                    def baseRef  = env.CHANGE_TARGET ? "origin/${env.CHANGE_TARGET}" : 'HEAD~1'
+
+                    // Build flags
+                    def deltaFlag   = (env.TMAC_DELTA_ONLY == 'true') ? '--delta-only'  : '--no-delta-only'
+                    // Post PR comments only inside a pull-request build (CHANGE_ID is set by SCM plugin)
+                    def commentFlag = (env.TMAC_COMMENT == 'true' && env.CHANGE_ID) ? '--comment' : '--no-comment'
+
+                    echo "HEAD:  ${headRef}"
+                    echo "BASE:  ${baseRef}"
+                    echo "Delta: ${deltaFlag}"
+
+                    // Run TMAC; propagate exit code
+                    def tmacCmd = """
+                        tmac ci \\
+                          --dir       '${env.TMAC_DIR}' \\
+                          --format    '${env.TMAC_FORMAT}' \\
+                          --fail-on   '${env.TMAC_FAIL_ON}' \\
+                          --base-ref  '${baseRef}' \\
+                          --head-ref  '${headRef}' \\
+                          --output    tmac-report.md \\
+                          --report    md \\
+                          ${deltaFlag} \\
+                          ${commentFlag}
+                    """
+                    sh tmacCmd
+                }
+            }
+        }
+    }
+
+    // ── Post-build ───────────────────────────────────────────────────────
+    post {
+        always {
+            // Archive report regardless of build outcome
+            archiveArtifacts artifacts: 'tmac-report.md', allowEmptyArchive: true
+
+            // Publish Markdown as a build description (requires Groovy HTML Publisher or Description Setter plugin)
+            script {
+                def report = fileExists('tmac-report.md') ? readFile('tmac-report.md') : 'No TMAC report generated.'
+                currentBuild.description = "TMAC: ${currentBuild.currentResult}"
+            }
+        }
+
+        failure {
+            echo 'TMAC found threats at or above the configured severity threshold.'
+            echo 'Review tmac-report.md for details.'
+        }
+
+        success {
+            echo 'TMAC scan passed — no threats above threshold.'
+        }
+    }
+}

@@ -1238,7 +1238,7 @@ rules:
   # NEW RULES — added in compose audit
   # ==============================================================
 
-  - id: TMAC-DC-PRIV-010
+  - id: TMAC-DC-PRIV-020
     name: "All Linux capabilities added (cap_add: ALL)"
     resource_type: "docker_service"
     check:
@@ -1258,7 +1258,7 @@ rules:
       - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
     tags: ["privilege", "capabilities", "container-escape"]
 
-  - id: TMAC-DC-PRIV-011
+  - id: TMAC-DC-PRIV-021
     name: "No non-root user configured (implicit root)"
     resource_type: "docker_service"
     check:

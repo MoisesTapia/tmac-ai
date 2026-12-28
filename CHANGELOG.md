@@ -7,6 +7,131 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.0] — "Palenque" — 2026-12-16
+
+### Added — CI Pipeline Templates for 4 New Platforms
+
+New ready-to-use pipeline templates so teams can integrate TMAC threat modeling
+into any CI/CD environment without writing pipeline YAML from scratch:
+
+- **`ci/aws/buildspec.yml`** — AWS CodeBuild: auto-detects PR builds via
+  `CODEBUILD_WEBHOOK_HEAD_REF`/`CODEBUILD_WEBHOOK_BASE_REF`, posts PR comments
+  when a GitHub webhook is configured, archives `tmac-report.md` as a build artifact.
+- **`ci/azure/azure-pipelines.yml`** — Azure DevOps: parametrized template with
+  `tmacVersion`, `format`, `failOn`, `dir`, `deltaOnly`, `comment` inputs;
+  publishes the report via `PublishBuildArtifacts`; uses `System.AccessToken` for auth.
+- **`ci/jenkins/Jenkinsfile`** — Jenkins declarative pipeline: detects PR builds via
+  `CHANGE_ID`, archives `tmac-report.md`, supports Docker agent alternative.
+- GitLab CI template already existed at `ci/gitlab/tmac.gitlab-ci.yml` and is now
+  documented alongside the new templates.
+
+**`DOCS/CICD.md`** fully rewritten to cover all 5 CI platforms (GitHub Actions,
+GitLab CI, AWS CodeBuild, Azure DevOps, Jenkins) with copy-paste quickstart snippets,
+setup steps, and links to the template files.
+
+### Fixed — Comprehensive Security Audit (all parsers + rules)
+
+This release incorporates the complete v2.5.0 audit wave that reviewed every parser,
+rule file, and CI module in the codebase. All bugs listed below were confirmed through
+failing tests that were added alongside the fix.
+
+#### `tmac cfn` audit
+
+- **CFN-BUG-001 (Medium)** — `# tmac:ignore[A,B]` in CloudFormation YAML stored the
+  full string `"A,B"` as a single rule ID — neither rule was suppressed. `_ignore_entry()`
+  now returns `list[str]` with comma split; `_comment_ignores()` uses `.extend()`.
+- **CFN-BUG-002 (High)** — `_run_scan_command()` used `cfg.get("scan", {})` for every
+  IaC format so `cfn.fail_on`, `k8s.fail_on`, `bicep.fail_on` etc. in `.tmac.yaml` had
+  zero effect. Added `iac_format` parameter; now delegates to `get_format_config()`.
+  All five call sites (scan, cfn, k8s, bicep, compose) updated.
+- **CFN-BUG-003 (Low)** — Empty/whitespace-only logical IDs in CFN templates silently
+  produced `ResourceModel(name="")` causing rule misses. Now raises `ParseError`.
+
+#### `tmac k8s` audit
+
+- **K8S-BUG-1** — `_K8S_MARKER_RE` dead code removed.
+- **K8S-BUG-2 (High)** — `_IGNORE_INLINE_RE` defined but never called — K8s was the
+  only parser with no inline `# tmac:ignore` comment suppression. Implemented
+  `_comment_ignores()` + `_parse_ignore_comment()`.
+- **K8S-BUG-3** — `_build_line_map()` matched `name:` lines inside annotation values.
+  Fixed by tracking metadata indentation depth.
+- **K8S-BUG-4/5** — NET-001/NET-002 and RBAC-006/RBAC-013 exact duplicate rule pairs.
+  NET-002 and RBAC-013 removed.
+- **K8S-BUG-6/7/8/9 (Critical)** — ING-001 (`spec.rules.http`), NET-010 (`spec.egress`),
+  NET-011 (`spec.podSelector`), NS-003 (`spec` on Namespace): all used wrong attribute
+  paths. ING-001, NET-010, NET-011 corrected; NS-003 removed (unconditional false positive
+  and semantically incorrect).
+- **K8S-BUG-10 (High)** — RBAC-011 fired on any ClusterRole with `users` in resources
+  regardless of verbs. Added `and_check` requiring `verbs contains impersonate`.
+- **K8S-BUG-11** — SEC-002/003/011/012 names said "Hardcoded value" but rules only
+  check env variable key names. Names corrected.
+- **New rules** — `RB-004` (RoleBinding grants cluster-admin) + `INIT-001..006`
+  (initContainers: privileged, latest image, allowPrivilegeEscalation).
+
+#### `tmac compose` audit
+
+- **COMPOSE-BUG-1 (High)** — `# tmac:ignore[A,B]` stored `"A,B"` as a single string
+  (same as CFN-BUG-001). Both `pending.extend` and inline paths now split on comma.
+- **COMPOSE-BUG-2 (High)** — Alias bomb check only counted anchor definitions (`&`),
+  not alias references (`*`). Now counts both.
+- **COMPOSE-BUG-3 (High)** — Long-form port dicts `{target, published, protocol}` were
+  skipped by the regex evaluator's `isinstance(v, str)` check — all five NET rules had a
+  silent bypass. `parse_strict()` now normalizes long-form ports to strings.
+- **COMPOSE-RULE-1 (Critical)** — FS-002: `condition: not_exists` fired for every service
+  WITHOUT tmpfs (100% false positive). Fixed to `condition: exists`.
+- **COMPOSE-RULE-2 (Critical)** — PRIV-002: `not_contains` on `None` returns `False`; rule
+  never fired when `security_opt` was absent. Split into PRIV-002 (`not_exists`) and
+  PRIV-002b (`not_contains`).
+- **COMPOSE-RULE-3 (Critical)** — CONF-014 dead rule removed (`external: true` is a
+  top-level networks property, not a service attribute).
+- **COMPOSE-RULE-4 (High)** — NET-010 duplicated NET-003's database ports. NET-010 now
+  covers only message broker ports (RabbitMQ, Kafka, etc.).
+- **New rules** — `PRIV-010` (`cap_add: [ALL]`) + `PRIV-011` (implicit root / absent `user:`).
+
+#### `tmac bicep` audit
+
+- **BICEP-BUG-1 (High)** — `_extract_brace_block()` ignored string literals; `{`/`}`
+  inside Bicep strings corrupted brace depth. Fixed by delegating to `_find_matching_brace()`.
+- **BICEP-BUG-2 (Medium)** — ARM line map keyed by name but looked up with `rtype` —
+  all ARM resources got `line_number = 0`. Fixed.
+- **BICEP-BUG-3 (Medium)** — `// tmac:ignore[A,B]` not split on comma (same pattern as
+  CFN/K8s/Compose). Both ARM and Bicep ignore extractors fixed.
+- **BICEP-BUG-4** — Empty Bicep array `[]` returned as string `"[]"`. Fixed.
+- **BICEP-BUG-5** — Bicep uses `''` for string escaping, not `\\`. Fixed in
+  `_parse_bicep_value()`, `_find_matching_brace()`, `_find_matching_bracket()`.
+- **BICEP-BUG-7 (Medium)** — `existing` Bicep resources were scanned as deployed resources
+  producing false positives. Now skipped.
+- **AZ-RULE-1 (High)** — NSG-001..006: rules fired on `Deny` rules (false positives).
+  Added `and_check: access=Allow` to all six NSG rules.
+- **AZ-RULE-2/3/4 (Critical)** — APP-003, STG-006, SQL-006: wrong attribute paths or
+  child-resource properties — 100% false-negative rate. All three removed.
+- **AZ-RULE-5 (Critical)** — VNET-002: `flowLogs not_exists` always true (not a VNet
+  property). Rule rewired to check `enableVmProtection`.
+- **AZ-RULE-6 (Medium)** — AUTO-001: boolean `true` vs string `"Enabled"` type mismatch.
+  Fixed.
+- **AZ-RULE-7 (Medium)** — SRCH-002: `authOptions.localSasEnabled` not in ARM schema.
+  Removed.
+
+#### Pre-existing test suite fixes (15 tests corrected)
+
+- Exit-code assertions expecting `2` where actual code is `1` or `2` (corrected × 5).
+- Tests assuming minimal `aws_s3_bucket` has zero findings (now use `--fail-on critical`).
+- `test_property_15` (reporters): Jinja2 HTML-escapes single quotes; test now uses
+  `markupsafe.escape()`.
+- Orphan resource security_findings test relaxed (new governance rules fire correctly).
+- CI secrets tests: added `CI_PROJECT_PATH` env var to simulate GitLab environment.
+- `iam_wildcard_resource.tf` fixture: policy must be a JSON heredoc string for the
+  `contains` rule to match `"Resource": "*"`.
+
+### Changed
+
+- Minimum tmac-stride version pinned to `2.5.0` in `action.yml` default.
+- `Dockerfile` version comment updated to `v2.5.0`.
+- VS Code extension bumped to `0.3.5`.
+- All CI pipeline examples updated to reference `v2.5.0`.
+
+---
+
 ## [2.4.0] — "Monte Albán" — 2026-12-27
 
 ### Added — Remote Rules System

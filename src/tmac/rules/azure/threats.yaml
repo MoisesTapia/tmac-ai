@@ -524,7 +524,6 @@ rules:
       - "https://learn.microsoft.com/azure/app-service/configure-ssl-bindings#enforce-https"
     tags: ["appservice", "tls"]
 
-  - id: TMAC-AZ-APP-003
   # TMAC-AZ-APP-003 removed in Bicep audit:
   # 'siteConfig.authEnabled' does not exist in the Microsoft.Web/sites ARM schema.
   # App Service Easy Auth v1 is configured via the CHILD resource
@@ -1152,7 +1151,6 @@ rules:
       - "https://learn.microsoft.com/azure/search/service-create-private-endpoint"
     tags: ["search", "network"]
 
-  - id: TMAC-AZ-SRCH-002
   # TMAC-AZ-SRCH-002 removed in Bicep audit:
   # 'authOptions.localSasEnabled' does not appear in the Microsoft.Search/searchServices
   # ARM schema. The correct property is 'authOptions.aadOrApiKey' or 'apiKeyOnly'.

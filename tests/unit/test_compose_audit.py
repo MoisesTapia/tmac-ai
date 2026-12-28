@@ -384,7 +384,7 @@ class TestNewRulePRIV010:
     def test_priv010_fires_on_cap_add_all(self):
         """PRIV-010 must fire when cap_add includes ALL."""
         r = _resource(cap_add=["ALL"])
-        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-010"]
+        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-020"]
         assert rules, "PRIV-010 must exist"
         findings = _matcher.match([r], rules)
         assert len(findings) == 1
@@ -392,7 +392,7 @@ class TestNewRulePRIV010:
     def test_priv010_does_not_fire_for_specific_cap(self):
         """PRIV-010 must not fire when only specific caps are added (not ALL)."""
         r = _resource(cap_add=["NET_BIND_SERVICE"])
-        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-010"]
+        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-020"]
         findings = _matcher.match([r], rules)
         assert len(findings) == 0
 
@@ -405,7 +405,7 @@ class TestNewRulePRIV010:
                   - ALL
         """
         findings = _scan(content)
-        assert "TMAC-DC-PRIV-010" in _ids(findings)
+        assert "TMAC-DC-PRIV-020" in _ids(findings)
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +416,7 @@ class TestNewRulePRIV011:
     def test_priv011_fires_when_user_absent(self):
         """PRIV-011 must fire when no user: key is configured."""
         r = _resource(image="alpine:3.18")
-        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-011"]
+        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-021"]
         assert rules, "PRIV-011 must exist"
         findings = _matcher.match([r], rules)
         assert len(findings) == 1
@@ -424,7 +424,7 @@ class TestNewRulePRIV011:
     def test_priv011_does_not_fire_when_user_set(self):
         """PRIV-011 must not fire when a non-root user is configured."""
         r = _resource(image="alpine:3.18", user="1000:1000")
-        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-011"]
+        rules = [x for x in _all_dc_rules if x.id == "TMAC-DC-PRIV-021"]
         findings = _matcher.match([r], rules)
         assert len(findings) == 0
 
@@ -435,7 +435,7 @@ class TestNewRulePRIV011:
                 image: alpine:3.18
         """
         findings = _scan(content)
-        assert "TMAC-DC-PRIV-011" in _ids(findings)
+        assert "TMAC-DC-PRIV-021" in _ids(findings)
 
 
 # ---------------------------------------------------------------------------
