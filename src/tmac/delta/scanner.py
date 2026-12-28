@@ -136,6 +136,15 @@ class DeltaScanner:
 
         if not os.path.exists(plan_file):
             raise DeltaScanError(f"Plan file not found: {plan_file}")
+
+        # Size guard: huge plan files cause two full json.load() calls (here + TfplanParser)
+        MAX_PLAN_BYTES = 100 * 1024 * 1024  # 100 MB
+        size = os.path.getsize(plan_file)
+        if size > MAX_PLAN_BYTES:
+            raise DeltaScanError(
+                f"Plan file {plan_file} is too large ({size:,} bytes). "
+                f"Maximum allowed size: {MAX_PLAN_BYTES:,} bytes (100 MB)."
+            )
         try:
             with open(plan_file, "r", encoding="utf-8") as fh:
                 data = json.load(fh)

@@ -22,6 +22,17 @@ from tmac.parsers.base import BaseParser, ParseError
 logger = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB guard
+MAX_YAML_ANCHORS = 200  # alias bomb protection
+
+
+def _check_yaml_anchor_bomb(content: str, file_path: str) -> None:
+    if content.count("&") > MAX_YAML_ANCHORS:
+        real = len(re.findall(r"&[a-zA-Z0-9_-]+", content))
+        if real > MAX_YAML_ANCHORS:
+            raise ParseError(
+                f"Failed to parse {file_path}: too many YAML anchors ({real}) — "
+                f"possible alias bomb. Limit: {MAX_YAML_ANCHORS}."
+            )
 
 # A Compose file has a top-level 'services:' key.
 _COMPOSE_MARKER_RE = re.compile(r"^\s*services\s*:", re.MULTILINE)
@@ -84,6 +95,7 @@ class DockerComposeParser(BaseParser):
             raise ParseError(f"Failed to parse {file_path}: {e}") from e
 
         try:
+            _check_yaml_anchor_bomb(content, file_path)
             data = yaml.safe_load(content)
         except yaml.YAMLError as e:
             raise ParseError(f"Failed to parse {file_path}: {e}") from e

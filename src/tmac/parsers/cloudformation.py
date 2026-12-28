@@ -20,6 +20,28 @@ MAX_TEMPLATE_BYTES = 5 * 1024 * 1024
 DETECTION_BYTES = 1024 * 1024
 # Upper bound on values visited while normalizing (guards against YAML alias bombs).
 MAX_NODES = 1_000_000
+# Max YAML anchor definitions allowed before parsing (pre-expansion alias bomb guard).
+# A CFN template legitimately using anchors for reuse rarely needs more than 50.
+MAX_YAML_ANCHORS = 200
+
+
+def _check_yaml_anchor_bomb(content: str, file_path: str) -> None:
+    """Raise ParseError if content has suspiciously many YAML anchors.
+
+    YAML alias bombs define a small anchor and reference it exponentially.
+    Counting anchor definitions before calling yaml.load() prevents heap
+    exhaustion that the MAX_NODES budget (enforced during _normalize) cannot
+    catch — yaml.load() fully expands anchors *before* we enter _normalize.
+    """
+    anchor_count = content.count("&")  # fast pre-check (anchors start with &)
+    if anchor_count > MAX_YAML_ANCHORS:
+        import re as _re
+        real_count = len(_re.findall(r"&[a-zA-Z0-9_-]+", content))
+        if real_count > MAX_YAML_ANCHORS:
+            raise ParseError(
+                f"Failed to parse {file_path}: too many YAML anchors ({real_count}) — "
+                f"possible alias bomb. Limit: {MAX_YAML_ANCHORS}."
+            )
 
 _CFN_MARKER_RE = re.compile(r"AWSTemplateFormatVersion|[\"']?Type[\"']?\s*:\s*[\"']?AWS::")
 _IGNORE_RE = re.compile(r"#\s*tmac:ignore(?:\[([^\]]+)\])?")
@@ -93,7 +115,9 @@ class CloudFormationParser(BaseParser):
         except (OSError, ValueError) as e:
             raise ParseError(f"Failed to parse {file_path}: {e}") from e
 
-        is_json = content.lstrip().startswith("{")
+        is_json = content.lstrip().startswith("{") or file_path.endswith(".json")
+        if not is_json:
+            _check_yaml_anchor_bomb(content, file_path)
         try:
             data = json.loads(content) if is_json else yaml.load(content, Loader=_CfnLoader)
         except (yaml.YAMLError, ValueError, RecursionError) as e:

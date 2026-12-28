@@ -1,4 +1,5 @@
 import json
+import os
 from tmac.reporters.base import BaseReporter
 from tmac.models.finding import ScanResult
 from tmac.delta.models import DeltaFinding
@@ -10,6 +11,21 @@ SARIF_SEVERITY_MAP = {
     "low": "note",
     "info": "none",
 }
+
+
+def _sarif_uri(file_path: str) -> str:
+    """Convert an absolute filesystem path to a relative URI for SARIF.
+
+    SARIF requires URIs relative to the repository root (not absolute OS paths).
+    GitHub Code Scanning rejects absolute paths. Use CWD as the base.
+    """
+    try:
+        rel = os.path.relpath(file_path)
+        # Replace backslashes on Windows and ensure forward slashes
+        return rel.replace("\\", "/")
+    except ValueError:
+        # On Windows, relpath can fail across drives — fall back to basename
+        return os.path.basename(file_path)
 
 
 class JSONReporter(BaseReporter):
@@ -41,8 +57,11 @@ class JSONReporter(BaseReporter):
                 "message": {"text": finding.description},
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": {"uri": finding.file_path},
-                        "region": {"startLine": finding.line_number},
+                        # Use relative URI (SARIF requirement — absolute paths rejected
+                        # by GitHub Code Scanning and other consumers)
+                        "artifactLocation": {"uri": _sarif_uri(finding.file_path)},
+                        # SARIF startLine must be ≥ 1; 0 is an invalid value
+                        "region": {"startLine": max(1, finding.line_number)},
                     }
                 }],
             }

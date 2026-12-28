@@ -35,9 +35,9 @@ class TerraformParser(BaseParser):
     """Parser for Terraform HCL format (.tf files) and OpenTofu (.tofu files)."""
 
     iac_format: str = "terraform"
-    """Parser for Terraform HCL format (.tf files) and OpenTofu (.tofu files)."""
-
     file_patterns: tuple = ("*.tf", "*.tofu")
+    # 10 MB guard — consistent with KubernetesParser; real .tf files are rarely > 1 MB
+    MAX_FILE_BYTES: int = 10 * 1024 * 1024
 
     def can_parse(self, file_path: str) -> bool:
         """Accept .tf and .tofu files."""
@@ -46,6 +46,11 @@ class TerraformParser(BaseParser):
     def parse(self, file_path: str) -> List[ResourceModel]:
         resources: List[ResourceModel] = []
         try:
+            if os.path.getsize(file_path) > self.MAX_FILE_BYTES:
+                logger.warning(
+                    "Skipping %s: file exceeds %d bytes", file_path, self.MAX_FILE_BYTES
+                )
+                return []
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
 
@@ -87,6 +92,8 @@ class TerraformParser(BaseParser):
         """Like parse() but raises ParseError on failure instead of returning []."""
         resources: List[ResourceModel] = []
         try:
+            if os.path.getsize(file_path) > self.MAX_FILE_BYTES:
+                raise ParseError(f"Failed to parse {file_path}: file exceeds {self.MAX_FILE_BYTES} bytes")
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
             line_map, ignore_map = self._prescan(content)

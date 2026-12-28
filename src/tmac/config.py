@@ -194,11 +194,19 @@ def _validate_section(section: dict, allowed: set, name: str, config_path: str) 
 
 def _validate_fail_on(section: dict, name: str, config_path: str) -> None:
     val = section.get("fail_on", "")
-    if isinstance(val, str) and val.lower() not in ALLOWED_FAIL_ON:
+    if not isinstance(val, str):
+        # Non-string value (int, bool) would crash with AttributeError later when
+        # cli.py calls threshold.lower(). Discard it and use the CLI default.
+        logger.warning(
+            "'%s.fail_on' must be a string, got %s (%r) — ignoring",
+            name, type(val).__name__, val,
+        )
+        del section["fail_on"]
+    elif val.lower() not in ALLOWED_FAIL_ON:
         logger.warning("'%s.fail_on' value '%s' is not valid (allowed: %s) — ignoring",
                        name, val, sorted(ALLOWED_FAIL_ON))
         del section["fail_on"]
-    elif isinstance(val, str):
+    else:
         section["fail_on"] = val.lower()
 
 

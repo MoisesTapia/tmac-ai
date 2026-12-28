@@ -23,6 +23,18 @@ logger = logging.getLogger(__name__)
 
 MAX_MANIFEST_BYTES = 10 * 1024 * 1024  # 10 MB guard
 DETECTION_BYTES = 512 * 1024
+MAX_YAML_ANCHORS = 200  # alias bomb protection — same limit as CFN parser
+
+
+def _check_yaml_anchor_bomb(content: str, file_path: str) -> None:
+    """Raise ParseError if content has too many YAML anchors (alias bomb guard)."""
+    if content.count("&") > MAX_YAML_ANCHORS:
+        real = len(re.findall(r"&[a-zA-Z0-9_-]+", content))
+        if real > MAX_YAML_ANCHORS:
+            raise ParseError(
+                f"Failed to parse {file_path}: too many YAML anchors ({real}) — "
+                f"possible alias bomb. Limit: {MAX_YAML_ANCHORS}."
+            )
 
 # Kubernetes manifests always have apiVersion + kind at the top.
 _K8S_MARKER_RE = re.compile(r"apiVersion\s*:\s*\S+.*kind\s*:\s*\S+|kind\s*:\s*\S+.*apiVersion\s*:\s*\S+", re.DOTALL)
@@ -110,6 +122,7 @@ class KubernetesParser(BaseParser):
         except (OSError, ValueError) as e:
             raise ParseError(f"Failed to parse {file_path}: {e}") from e
 
+        _check_yaml_anchor_bomb(content, file_path)
         try:
             docs = list(yaml.safe_load_all(content))
         except yaml.YAMLError as e:
@@ -203,6 +216,19 @@ class KubernetesParser(BaseParser):
         # Admission webhook configurations store webhooks at the doc root.
         elif kind in ("ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"):
             attrs = {"webhooks": doc.get("webhooks") or []}
+        elif kind == "ConfigMap":
+            # ConfigMap stores its content at the document root, not under spec
+            attrs = {
+                "data":       doc.get("data") or {},
+                "binaryData": doc.get("binaryData") or {},
+            }
+        elif kind == "Secret":
+            # Secret stores its content at the document root, not under spec
+            attrs = {
+                "data":       doc.get("data") or {},
+                "stringData": doc.get("stringData") or {},
+                "type":       doc.get("type", "Opaque"),
+            }
         elif kind == "CronJob":
             # CronJob: spec.jobTemplate.spec.template.spec.containers
             job_spec = (spec.get("jobTemplate") or {}).get("spec") or {}

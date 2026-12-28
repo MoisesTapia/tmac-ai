@@ -44,15 +44,25 @@ class Evaluator:
 
         # If the resolved value is a list of dicts (e.g. multiple ingress blocks),
         # evaluate against every element and return True if any element matches (any-semantics).
-        # Also apply any-semantics to lists of scalars collected from multiple blocks
-        # (e.g. ingress.from_port → [443, 22]).  Native scalar lists (e.g. cidr_blocks)
-        # are handled by _evaluate_condition directly.
+        # IMPORTANT: when and_check is present, evaluate it against the SAME block element
+        # that satisfied the primary condition — not against the full resource attributes.
+        # Evaluating and_check against `attributes` would cause false positives when
+        # block A satisfies condition 1 and block B satisfies condition 2, even though
+        # no single block satisfies both simultaneously.
         if isinstance(val, list) and val and all(isinstance(v, dict) for v in val):
-            # List of block dicts — evaluate each block
-            matched = any(
-                self._evaluate_condition(condition.condition, condition.values, item)
-                for item in val
-            )
+            # List of block dicts — evaluate each block with both conditions together
+            if condition.and_check:
+                matched = any(
+                    self._evaluate_condition(condition.condition, condition.values, item)
+                    and self.evaluate(condition.and_check, item)
+                    for item in val
+                )
+            else:
+                matched = any(
+                    self._evaluate_condition(condition.condition, condition.values, item)
+                    for item in val
+                )
+            return matched  # and_check already applied inline; skip the bottom check
         elif isinstance(val, list) and val and not all(isinstance(v, dict) for v in val):
             # Could be scalars collected from multiple blocks OR a native scalar list.
             # Try per-element any-semantics first; if the whole-list evaluation differs,
@@ -121,12 +131,17 @@ class Evaluator:
                 return any(v in actual_value for v in expected_values)
             elif isinstance(actual_value, str) and expected_values:
                 return expected_values[0] in actual_value
+            elif isinstance(actual_value, dict) and expected_values:
+                # Test for key presence in a dict
+                return any(v in actual_value for v in expected_values)
             return False
         if condition == "not_contains":
             if isinstance(actual_value, list):
                 return all(v not in actual_value for v in expected_values)
             elif isinstance(actual_value, str) and expected_values:
                 return expected_values[0] not in actual_value
+            elif isinstance(actual_value, dict) and expected_values:
+                return all(v not in actual_value for v in expected_values)
             return False
         if condition == "regex":
             if not actual_value or not expected_values:

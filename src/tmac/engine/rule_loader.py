@@ -101,10 +101,12 @@ class RuleLoader:
                         "; ".join(err["msg"] for err in e.errors()),
                     )
                     continue
-                # Warn if rule ID already exists (silent overwrite could mask conflicts)
+                # Warn if rule ID already exists — a custom rules_dir can silently
+                # override built-in security rules, which is a security concern.
                 if rule.id in rules_dict:
-                    logger.debug(
-                        "Rule ID '%s' in %s overrides an existing rule with the same ID.",
+                    logger.warning(
+                        "Rule ID '%s' in %s overrides an existing rule with the same ID. "
+                        "Use --allow-override to suppress this warning.",
                         rule.id, file_path,
                     )
                 rules_dict[rule.id] = rule

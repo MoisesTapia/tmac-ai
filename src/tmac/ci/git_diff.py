@@ -145,6 +145,10 @@ def changed_tf_files(
 
 def _validate_ref(ref_label: str, ref_value: str, repo_path: str) -> None:
     """Run ``git rev-parse --verify`` for *ref_value*; raise GitRefError if it fails."""
+    # Explicit check for refs starting with '-': git may interpret them as options,
+    # and rev-parse might not reliably reject all dangerous variants in future git versions.
+    if ref_value.startswith("-"):
+        raise GitRefError(ref_label=ref_label, ref_value=ref_value)
     proc = subprocess.run(
         ["git", "-C", repo_path, "rev-parse", "--verify", ref_value],
         capture_output=True,
