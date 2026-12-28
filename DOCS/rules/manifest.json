@@ -1,9 +1,9 @@
 {
-  "version": "2.4.0",
-  "generated_at": "2026-12-28T03:39:45.607506+00:00",
-  "rules_count": 1486,
+  "version": "2.5.0",
+  "generated_at": "2026-12-28T20:22:52.243573+00:00",
+  "rules_count": 1489,
   "rules_file": "threats_remote.yaml",
-  "sha256": "041151d5718b34121e6e3926adf24ee1c04f6fde7b2e2f9ff82f64cda981d3c2",
+  "sha256": "df544fc8280db38ca5562d41acdbdc14d3693546da50dda27f59708f8b824d2c",
   "download_url": "https://moisestapia.github.io/tmac-ai/rules/threats_remote.yaml",
   "changelog_url": "https://github.com/MoisesTapia/tmac-ai/blob/main/CHANGELOG.md"
 }

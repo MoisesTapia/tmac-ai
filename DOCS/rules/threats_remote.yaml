@@ -1,8 +1,8 @@
 version: '1.0'
 metadata:
-  description: TMAC consolidated remote rules v2.4.0
-  generated_at: '2026-12-28T03:39:45.281524+00:00'
-  rules_count: 1486
+  description: TMAC consolidated remote rules v2.5.0
+  generated_at: '2026-12-28T20:22:51.921794+00:00'
+  rules_count: 1489
   source: https://github.com/MoisesTapia/tmac-ai
 rules:
 - id: TMAC-AWS-S3-001
@@ -24956,14 +24956,16 @@ rules:
   resource_type: AWS::GuardDuty::Detector
   check:
     attribute: FindingPublishingFrequency
-    condition: in
+    condition: equals
     values:
     - SIX_HOURS
-    - null
   severity: Low
   stride: Repudiation
-  description: 'GuardDuty is configured to publish findings every 6 hours (default).
+  description: 'GuardDuty is explicitly configured to publish findings every 6 hours.
     For active incidents, this delay can significantly slow detection and response.
+    Note: this rule only fires when the value is explicitly set to SIX_HOURS — omitting
+    the attribute uses the same default but is not flagged (use tooling to enforce
+    explicit values).
 
     '
   mitigation: 'Set FindingPublishingFrequency: FIFTEEN_MINUTES for production accounts.'
@@ -25066,19 +25068,44 @@ rules:
   - data-discovery
   - cfn
 - id: TMAC-CFN-ECSC-001
-  name: ECS cluster without Container Insights
+  name: ECS cluster without Container Insights enabled
   resource_type: AWS::ECS::Cluster
   check:
     attribute: ClusterSettings
     condition: not_exists
   severity: Low
   stride: Repudiation
-  description: 'Container Insights is not configured for the ECS cluster. Without
-    it, CPU, memory, network, and disk metrics for tasks and services are not collected
-    in CloudWatch, limiting observability for security investigations.
+  description: 'No ClusterSettings block is present. Without it, Container Insights
+    is not enabled — CPU, memory, network, and disk metrics for tasks and services
+    are not collected in CloudWatch, limiting observability for security investigations.
 
     '
   mitigation: 'Add ClusterSettings with [{Name: containerInsights, Value: enabled}].
+
+    '
+  references:
+  - https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-container-insights.html
+  tags:
+  - ecs
+  - monitoring
+  - observability
+  - cfn
+- id: TMAC-CFN-ECSC-003
+  name: ECS cluster with Container Insights explicitly disabled
+  resource_type: AWS::ECS::Cluster
+  check:
+    attribute: ClusterSettings
+    condition: regex
+    values:
+    - (?i)disabled
+  severity: Medium
+  stride: Repudiation
+  description: 'Container Insights is explicitly disabled via ClusterSettings. CPU,
+    memory, network, and disk metrics for tasks and services are not collected in
+    CloudWatch, making security incident investigation and anomaly detection impossible.
+
+    '
+  mitigation: 'Change ClusterSettings to [{Name: containerInsights, Value: enabled}].
 
     '
   references:
@@ -25099,9 +25126,11 @@ rules:
     - null
   severity: Medium
   stride: Repudiation
-  description: 'ECS Exec logging is disabled or not configured. When developers use
-    `ecs execute-command` to shell into containers, the commands are not logged, making
-    forensic investigation impossible.
+  description: 'ECS Exec logging is disabled or not configured. This rule fires on
+    ALL AWS::ECS::Cluster resources whose Configuration.ExecuteCommandConfiguration.Logging
+    is set to "NONE" or is absent. When developers use `ecs execute-command` to shell
+    into containers, the commands are not logged, making forensic investigation and
+    incident response impossible.
 
     '
   mitigation: 'Set Configuration.ExecuteCommandConfiguration.Logging: OVERRIDE or
@@ -26212,6 +26241,32 @@ rules:
   - rbac
   - privilege-escalation
   - cluster-admin
+- id: TMAC-K8S-RB-004
+  name: RoleBinding grants cluster-admin
+  resource_type: k8s_role_binding
+  check:
+    attribute: roleRef.name
+    condition: equals
+    values:
+    - cluster-admin
+  severity: Critical
+  stride: Elevation of Privilege
+  description: 'This RoleBinding references the cluster-admin ClusterRole. Even within
+    a namespace scope, binding cluster-admin grants the subject unrestricted access
+    to all resources in that namespace and can be escalated to cluster-wide access
+    depending on the subject''s other bindings.
+
+    '
+  mitigation: 'Remove the binding and create a least-privilege Role scoped to only
+    the permissions required. Reserve cluster-admin for break-glass accounts only.
+
+    '
+  references:
+  - https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles
+  tags:
+  - rbac
+  - privilege-escalation
+  - cluster-admin
 - id: TMAC-K8S-RB-002
   name: Binding to system:anonymous subject
   resource_type: k8s_cluster_role_binding
@@ -26300,22 +26355,6 @@ rules:
   - network
   - tls
   - information-disclosure
-- id: TMAC-K8S-NET-002
-  name: Ingress without ssl-redirect annotation
-  resource_type: k8s_ingress
-  check:
-    attribute: tls
-    condition: not_exists
-  severity: Medium
-  stride: Information Disclosure
-  description: Ingress has no TLS configuration; HTTP traffic is not encrypted.
-  mitigation: Configure TLS in the Ingress spec or add an ssl-redirect annotation
-    for the Ingress controller.
-  references:
-  - https://kubernetes.io/docs/concepts/services-networking/ingress/#tls
-  tags:
-  - network
-  - tls
 - id: TMAC-K8S-SEC-001
   name: Secret of type Opaque (data stored in etcd unencrypted by default)
   resource_type: k8s_secret
@@ -26344,7 +26383,7 @@ rules:
   - encryption
   - information-disclosure
 - id: TMAC-K8S-SEC-002
-  name: Hardcoded secret-like value in Pod environment variable
+  name: Secret-named environment variable in Pod (potential plain-text secret)
   resource_type: k8s_pod
   check:
     attribute: containers.env.name
@@ -26353,9 +26392,10 @@ rules:
     - (?i)(password|secret|token|api.?key|private.?key|credentials?)
   severity: High
   stride: Information Disclosure
-  description: 'A container environment variable has a name that suggests it contains
-    a secret (PASSWORD, SECRET, TOKEN, API_KEY, etc.). Hardcoded values in manifests
-    are exposed in etcd, kubectl describe, and audit logs.
+  description: 'A container environment variable name matches a known secret-related
+    pattern (PASSWORD, SECRET, TOKEN, API_KEY, etc.). If the value is a plain string
+    (not a secretKeyRef/configMapKeyRef), it is stored in etcd and visible via kubectl
+    describe, CI logs, and audit logs.
 
     '
   mitigation: 'Use valueFrom.secretKeyRef or valueFrom.configMapKeyRef instead of
@@ -26369,7 +26409,7 @@ rules:
   - environment-variables
   - information-disclosure
 - id: TMAC-K8S-SEC-003
-  name: Hardcoded secret-like value in Deployment environment variable
+  name: Secret-named environment variable in Deployment (potential plain-text secret)
   resource_type: k8s_deployment
   check:
     attribute: containers.env.name
@@ -26378,7 +26418,7 @@ rules:
     - (?i)(password|secret|token|api.?key|private.?key|credentials?)
   severity: High
   stride: Information Disclosure
-  description: Deployment container has environment variable names suggesting hardcoded
+  description: Deployment container has environment variable names suggesting plain-text
     secrets.
   mitigation: Use secretKeyRef or configMapKeyRef for sensitive environment variables.
   references:
@@ -26646,7 +26686,7 @@ rules:
   name: NetworkPolicy allows unrestricted egress
   resource_type: k8s_network_policy
   check:
-    attribute: spec.egress
+    attribute: egress
     condition: not_exists
   severity: Medium
   stride: Information Disclosure
@@ -26669,7 +26709,7 @@ rules:
   name: NetworkPolicy applies to all pods (empty podSelector)
   resource_type: k8s_network_policy
   check:
-    attribute: spec.podSelector
+    attribute: podSelector
     condition: equals
     values:
     - {}
@@ -26802,12 +26842,16 @@ rules:
     condition: contains
     values:
     - users
+    and_check:
+      attribute: rules.verbs
+      condition: contains
+      values:
+      - impersonate
   severity: Critical
   stride: Spoofing
-  description: 'This ClusterRole includes ''users'' in its resources with potential
-    impersonate verbs. Impersonation allows a subject to act as any user or service
-    account, completely bypassing their own permission set — a critical privilege
-    escalation vector.
+  description: 'This ClusterRole includes ''users'' in its resources with the ''impersonate''
+    verb. Impersonation allows a subject to act as any user or service account, completely
+    bypassing their own permission set — a critical privilege escalation vector.
 
     '
   mitigation: Remove impersonation rights from all non-administrative roles.
@@ -26840,25 +26884,6 @@ rules:
   - rbac
   - token
   - spoofing
-- id: TMAC-K8S-RBAC-013
-  name: Role with access to Secrets
-  resource_type: k8s_role
-  check:
-    attribute: rules.resources
-    condition: contains
-    values:
-    - secrets
-  severity: Medium
-  stride: Information Disclosure
-  description: Namespaced Role allows access to Kubernetes Secrets in this namespace.
-  mitigation: 'Restrict secret access to only the specific secrets needed using resourceNames.
-
-    '
-  references:
-  - https://kubernetes.io/docs/reference/access-authn-authz/rbac/
-  tags:
-  - rbac
-  - secrets
 - id: TMAC-K8S-RBAC-014
   name: ClusterRole can patch/update deployments and daemonsets
   resource_type: k8s_cluster_role
@@ -26931,28 +26956,6 @@ rules:
   - pod-security
   - k01
   - k04
-- id: TMAC-K8S-NS-003
-  name: Namespace missing ResourceQuota
-  resource_type: k8s_namespace
-  check:
-    attribute: spec
-    condition: not_exists
-  severity: Low
-  stride: Denial of Service
-  description: 'No ResourceQuota is defined in this namespace. Without quotas, a single
-    namespace can consume all cluster CPU and memory, starving other workloads (DoS).
-    Note: ResourceQuota is a separate resource — this rule fires on bare namespace
-    specs.
-
-    '
-  mitigation: Create a ResourceQuota resource in this namespace with CPU, memory,
-    and pod limits.
-  references:
-  - https://kubernetes.io/docs/concepts/policy/resource-quotas/
-  tags:
-  - namespace
-  - resources
-  - denial-of-service
 - id: TMAC-K8S-POD-100
   name: Privileged container (Job)
   resource_type: k8s_job
@@ -27116,7 +27119,7 @@ rules:
   - secrets
   - configmap
 - id: TMAC-K8S-SEC-011
-  name: Hardcoded secret-like value in StatefulSet environment variable
+  name: Secret-named environment variable in StatefulSet (potential plain-text secret)
   resource_type: k8s_statefulset
   check:
     attribute: containers.env.name
@@ -27125,7 +27128,7 @@ rules:
     - (?i)(password|secret|token|api.?key|private.?key|credentials?)
   severity: High
   stride: Information Disclosure
-  description: StatefulSet container has environment variable names suggesting hardcoded
+  description: StatefulSet container has environment variable names suggesting plain-text
     secrets.
   mitigation: Use valueFrom.secretKeyRef for sensitive environment variables.
   references:
@@ -27134,7 +27137,7 @@ rules:
   - secrets
   - environment-variables
 - id: TMAC-K8S-SEC-012
-  name: Hardcoded secret-like value in DaemonSet environment variable
+  name: Secret-named environment variable in DaemonSet (potential plain-text secret)
   resource_type: k8s_daemonset
   check:
     attribute: containers.env.name
@@ -27143,7 +27146,7 @@ rules:
     - (?i)(password|secret|token|api.?key|private.?key|credentials?)
   severity: High
   stride: Information Disclosure
-  description: DaemonSet container has environment variable names suggesting hardcoded
+  description: DaemonSet container has environment variable names suggesting plain-text
     secrets.
   mitigation: Use valueFrom.secretKeyRef for sensitive environment variables.
   references:
@@ -27292,7 +27295,7 @@ rules:
   name: Ingress without SSL redirect annotation
   resource_type: k8s_ingress
   check:
-    attribute: spec.rules.http
+    attribute: rules.http
     condition: exists
   severity: Medium
   stride: Information Disclosure
@@ -27309,6 +27312,129 @@ rules:
   tags:
   - ingress
   - tls
+- id: TMAC-K8S-INIT-001
+  name: Privileged init container
+  resource_type: k8s_pod
+  check:
+    attribute: initContainers.securityContext.privileged
+    condition: equals
+    values:
+    - true
+  severity: Critical
+  stride: Elevation of Privilege
+  description: 'An init container runs with securityContext.privileged: true. A privileged
+    init container has unrestricted host access and can be used to escape the container
+    boundary or modify host configuration before the main application starts.
+
+    '
+  mitigation: 'Set securityContext.privileged: false in all initContainers.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+  - privilege-escalation
+  - init-containers
+- id: TMAC-K8S-INIT-002
+  name: Privileged init container (Deployment)
+  resource_type: k8s_deployment
+  check:
+    attribute: initContainers.securityContext.privileged
+    condition: equals
+    values:
+    - true
+  severity: Critical
+  stride: Elevation of Privilege
+  description: 'A Deployment init container runs with securityContext.privileged:
+    true.'
+  mitigation: 'Set securityContext.privileged: false in all initContainers.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+  - privilege-escalation
+  - init-containers
+- id: TMAC-K8S-INIT-003
+  name: Privileged init container (DaemonSet)
+  resource_type: k8s_daemonset
+  check:
+    attribute: initContainers.securityContext.privileged
+    condition: equals
+    values:
+    - true
+  severity: Critical
+  stride: Elevation of Privilege
+  description: 'A DaemonSet init container runs with securityContext.privileged: true.'
+  mitigation: 'Set securityContext.privileged: false in all initContainers.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+  - privilege-escalation
+  - init-containers
+- id: TMAC-K8S-INIT-004
+  name: Privileged init container (StatefulSet)
+  resource_type: k8s_statefulset
+  check:
+    attribute: initContainers.securityContext.privileged
+    condition: equals
+    values:
+    - true
+  severity: Critical
+  stride: Elevation of Privilege
+  description: 'A StatefulSet init container runs with securityContext.privileged:
+    true.'
+  mitigation: 'Set securityContext.privileged: false in all initContainers.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+  - privilege-escalation
+  - init-containers
+- id: TMAC-K8S-INIT-005
+  name: Init container uses latest image tag
+  resource_type: k8s_pod
+  check:
+    attribute: initContainers.image
+    condition: regex
+    values:
+    - (?:^[^:]+$|:latest$)
+  severity: Medium
+  stride: Tampering
+  description: 'An init container uses the ''latest'' image tag (or no tag), making
+    image updates unpredictable. The pulled image may change between deployments,
+    introducing unreviewed code or vulnerabilities.
+
+    '
+  mitigation: Pin initContainer images to a specific digest or immutable tag.
+  references:
+  - https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy
+  tags:
+  - image
+  - supply-chain
+  - init-containers
+- id: TMAC-K8S-INIT-006
+  name: Init container allows privilege escalation (Deployment)
+  resource_type: k8s_deployment
+  check:
+    attribute: initContainers.securityContext.allowPrivilegeEscalation
+    condition: equals
+    values:
+    - true
+    - null
+  severity: High
+  stride: Elevation of Privilege
+  description: 'A Deployment init container does not set allowPrivilegeEscalation:
+    false. Without this setting, an init container process can gain more privileges
+    than its parent (via setuid binaries or file capabilities).
+
+    '
+  mitigation: 'Add securityContext.allowPrivilegeEscalation: false to all initContainers.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+  - privilege-escalation
+  - init-containers
 - id: TMAC-AZ-STG-001
   name: Storage account allows HTTP traffic
   resource_type: Microsoft.Storage/storageAccounts
@@ -27407,27 +27533,6 @@ rules:
   tags:
   - storage
   - authentication
-- id: TMAC-AZ-STG-006
-  name: Storage account blob soft delete not enabled
-  resource_type: Microsoft.Storage/storageAccounts
-  check:
-    attribute: blobServiceProperties.deleteRetentionPolicy.enabled
-    condition: not_equals
-    values:
-    - true
-  severity: Medium
-  stride: Tampering
-  description: 'Blob soft delete is not enabled. Deleted blobs cannot be recovered
-    after accidental deletion or a ransomware attack that deletes storage objects.
-
-    '
-  mitigation: 'Enable blobServiceProperties.deleteRetentionPolicy.enabled: true with
-    retentionDays >= 7.'
-  references:
-  - https://learn.microsoft.com/azure/storage/blobs/soft-delete-blob-overview
-  tags:
-  - storage
-  - data-protection
 - id: TMAC-AZ-STG-007
   name: Storage account infrastructure encryption not enabled
   resource_type: Microsoft.Storage/storageAccounts
@@ -27458,10 +27563,17 @@ rules:
     - '*'
     - Internet
     - 0.0.0.0/0
+    and_check:
+      attribute: securityRules.properties.access
+      condition: equals
+      values:
+      - Allow
   severity: Critical
   stride: Tampering
-  description: 'A Network Security Group rule allows inbound traffic from the entire
-    internet. Any source can connect to resources protected by this NSG.
+  description: 'A Network Security Group Allow rule accepts inbound traffic from the
+    entire internet. Any source can connect to resources protected by this NSG. (Note:
+    Deny rules with wildcard source are security controls and do NOT trigger this
+    rule.)
 
     '
   mitigation: Replace '*' source with specific IP ranges or Application Security Groups.
@@ -27478,10 +27590,15 @@ rules:
     condition: equals
     values:
     - '*'
+    and_check:
+      attribute: securityRules.properties.access
+      condition: equals
+      values:
+      - Allow
   severity: High
   stride: Tampering
-  description: 'A Network Security Group rule uses destinationPortRange: ''*'', allowing
-    inbound traffic on every port.'
+  description: 'A Network Security Group Allow rule uses destinationPortRange: ''*'',
+    allowing inbound traffic on every port.'
   mitigation: Enumerate only the required ports. Never use '*' for destination port
     ranges.
   references:
@@ -27497,10 +27614,18 @@ rules:
     condition: equals
     values:
     - '22'
+    and_check:
+      attribute: securityRules.properties.access
+      condition: equals
+      values:
+      - Allow
   severity: Critical
   stride: Tampering
-  description: Port 22 (SSH) is exposed to the internet. SSH is subject to brute-force
-    attacks.
+  description: 'Port 22 (SSH) is accessible via an Allow rule. SSH is subject to brute-force
+    attacks. (Deny rules for port 22 are security controls and do NOT trigger this
+    rule.)
+
+    '
   mitigation: Restrict SSH to specific IPs. Use Azure Bastion for secure remote access.
   references:
   - https://learn.microsoft.com/azure/bastion/bastion-overview
@@ -27515,9 +27640,18 @@ rules:
     condition: equals
     values:
     - '3389'
+    and_check:
+      attribute: securityRules.properties.access
+      condition: equals
+      values:
+      - Allow
   severity: Critical
   stride: Tampering
-  description: Port 3389 (RDP) is exposed to the internet. RDP is frequently exploited.
+  description: 'Port 3389 (RDP) is accessible via an Allow rule. RDP is frequently
+    exploited. (Deny rules for port 3389 are security controls and do NOT trigger
+    this rule.)
+
+    '
   mitigation: Remove public RDP. Use Azure Bastion or VPN for remote desktop access.
   references:
   - https://learn.microsoft.com/azure/bastion/bastion-overview
@@ -27533,10 +27667,15 @@ rules:
     values:
     - '5985'
     - '5986'
+    and_check:
+      attribute: securityRules.properties.access
+      condition: equals
+      values:
+      - Allow
   severity: High
   stride: Tampering
-  description: WinRM ports 5985/5986 are exposed. WinRM provides remote management
-    access to Windows VMs.
+  description: WinRM ports 5985/5986 are exposed via an Allow rule. WinRM provides
+    remote management access to Windows VMs.
   mitigation: Restrict WinRM to management subnets. Use Azure Bastion instead.
   references:
   - https://learn.microsoft.com/azure/virtual-machines/windows/winrm
@@ -27552,9 +27691,14 @@ rules:
     values:
     - '445'
     - '139'
+    and_check:
+      attribute: securityRules.properties.access
+      condition: equals
+      values:
+      - Allow
   severity: Critical
   stride: Tampering
-  description: SMB ports 445/139 exposed to the internet enable EternalBlue-class
+  description: SMB ports 445/139 are exposed via an Allow rule, enabling EternalBlue-class
     exploits and lateral movement.
   mitigation: Block ports 445 and 139 from all external sources in the NSG.
   references:
@@ -27830,24 +27974,6 @@ rules:
   tags:
   - sql
   - auditing
-- id: TMAC-AZ-SQL-006
-  name: SQL Database Transparent Data Encryption disabled
-  resource_type: Microsoft.Sql/servers/databases
-  check:
-    attribute: transparentDataEncryption.state
-    condition: equals
-    values:
-    - Disabled
-  severity: High
-  stride: Information Disclosure
-  description: Transparent Data Encryption (TDE) is disabled. Data at rest in the
-    database is not encrypted.
-  mitigation: 'Enable TDE by setting transparentDataEncryption.state: ''Enabled''.'
-  references:
-  - https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview
-  tags:
-  - sql
-  - encryption
 - id: TMAC-AZ-APP-001
   name: App Service minimum TLS version below 1.2
   resource_type: Microsoft.Web/sites
@@ -27884,25 +28010,6 @@ rules:
   tags:
   - appservice
   - tls
-- id: TMAC-AZ-APP-003
-  name: App Service authentication not enabled
-  resource_type: Microsoft.Web/sites
-  check:
-    attribute: siteConfig.authEnabled
-    condition: not_equals
-    values:
-    - true
-  severity: Medium
-  stride: Spoofing
-  description: Azure App Service Easy Auth is not enabled. The application handles
-    all authentication.
-  mitigation: Enable Azure AD authentication via App Service Authentication, or document
-    the app's own auth.
-  references:
-  - https://learn.microsoft.com/azure/app-service/overview-authentication-authorization
-  tags:
-  - appservice
-  - authentication
 - id: TMAC-AZ-APP-004
   name: App Service remote debugging enabled
   resource_type: Microsoft.Web/sites
@@ -28602,23 +28709,6 @@ rules:
   tags:
   - search
   - network
-- id: TMAC-AZ-SRCH-002
-  name: Azure Search local authentication not disabled
-  resource_type: Microsoft.Search/searchServices
-  check:
-    attribute: authOptions.localSasEnabled
-    condition: equals
-    values:
-    - true
-  severity: Medium
-  stride: Spoofing
-  description: Local SAS/API key authentication is enabled on the Search service.
-  mitigation: Disable local auth and use Azure AD role-based access instead.
-  references:
-  - https://learn.microsoft.com/azure/search/search-security-overview
-  tags:
-  - search
-  - authentication
 - id: TMAC-AZ-PG-001
   name: PostgreSQL SSL enforcement disabled
   resource_type: Microsoft.DBforPostgreSQL/servers
@@ -28927,12 +29017,20 @@ rules:
   name: Virtual network flow logs not configured
   resource_type: Microsoft.Network/virtualNetworks
   check:
-    attribute: flowLogs
-    condition: not_exists
-  severity: Low
+    attribute: enableVmProtection
+    condition: not_equals
+    values:
+    - true
+  severity: Info
   stride: Repudiation
-  description: VNet flow logs are not configured. Network traffic patterns cannot
-    be audited or investigated.
+  description: 'VM protection is not enabled on the VNet. Note: VNet flow logs are
+    configured via the separate Microsoft.Network/networkWatchers/flowLogs resource
+    and cannot be detected from the VNet object itself. This rule checks enableVmProtection
+    as a proxy for VNet security hygiene. (Original rule was checking ''flowLogs''
+    which is not a VNet property — it fired unconditionally on every VNet. Fixed in
+    Bicep audit.)
+
+    '
   mitigation: Enable NSG flow logs on associated Network Security Groups with a retention
     of at least 90 days.
   references:
@@ -28947,15 +29045,17 @@ rules:
     attribute: publicNetworkAccess
     condition: equals
     values:
-    - true
+    - Enabled
   severity: Medium
   stride: Elevation of Privilege
   description: 'Automation account is accessible from the public internet. Runbooks
-    and automation jobs may be triggered or inspected by unauthorized parties.
+    and automation jobs may be triggered or inspected by unauthorized parties. (Note:
+    publicNetworkAccess uses string values "Enabled"/"Disabled", not booleans. Original
+    rule used values: [true] which never matched — fixed in Bicep audit.)
 
     '
-  mitigation: 'Set publicNetworkAccess: false and use Hybrid Runbook Workers in a
-    private VNet.'
+  mitigation: 'Set publicNetworkAccess: ''Disabled'' and use Hybrid Runbook Workers
+    in a private VNet.'
   references:
   - https://learn.microsoft.com/azure/automation/automation-create-standalone-account
   tags:
@@ -29027,18 +29127,38 @@ rules:
   resource_type: docker_service
   check:
     attribute: security_opt
+    condition: not_exists
+  severity: Medium
+  stride: Elevation of Privilege
+  description: 'security_opt is not set. Without ''no-new-privileges:true'', a process
+    inside the container can gain more privileges than its parent (e.g. via setuid/setgid
+    binaries). (CIS 5.26 / OWASP Rule #4)
+
+    '
+  mitigation: "Add security_opt:\n  - no-new-privileges:true\n"
+  references:
+  - https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html
+  tags:
+  - privilege
+  - cis-5.26
+  - owasp-rule4
+- id: TMAC-DC-PRIV-002b
+  name: no-new-privileges flag missing from security_opt
+  resource_type: docker_service
+  check:
+    attribute: security_opt
     condition: not_contains
     values:
     - no-new-privileges:true
     - no-new-privileges
   severity: Medium
   stride: Elevation of Privilege
-  description: 'security_opt does not include ''no-new-privileges:true''. Without
-    this flag, a process inside the container can gain more privileges than its parent
-    (e.g. via setuid/setgid binaries). (CIS 5.26 / OWASP Rule #4)
+  description: 'security_opt is defined but does not include ''no-new-privileges:true''.
+    A process inside the container can still gain more privileges than its parent
+    via setuid/setgid binaries. (CIS 5.26 / OWASP Rule #4)
 
     '
-  mitigation: "Add security_opt:\n  - no-new-privileges:true\n"
+  mitigation: Add 'no-new-privileges:true' to security_opt.
   references:
   - https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html
   tags:
@@ -29718,17 +29838,18 @@ rules:
   - read-only
   - cis-5.13
 - id: TMAC-DC-FS-002
-  name: tmpfs mount with exec or suid enabled
+  name: tmpfs mount configured — verify exec/suid options
   resource_type: docker_service
   check:
     attribute: tmpfs
-    condition: not_exists
+    condition: exists
   severity: Info
   stride: Elevation of Privilege
   description: 'A tmpfs volume is mounted. By default tmpfs mounts are noexec and
     nosuid, but if options re-enable exec or suid (exec, suid), attackers can execute
     code from the in-memory filesystem. This is an informational reminder to review
-    tmpfs options.
+    tmpfs options. (Note: rule was previously inverted — it fired for every service
+    WITHOUT tmpfs. Fixed to fire only when tmpfs IS configured.)
 
     '
   mitigation: Ensure tmpfs mounts use 'noexec,nosuid' options (the default if not
@@ -30083,30 +30204,6 @@ rules:
   - ulimits
   - dos
   - resources
-- id: TMAC-DC-CONF-014
-  name: Service uses external network (bypasses network isolation)
-  resource_type: docker_service
-  check:
-    attribute: networks
-    condition: regex
-    values:
-    - external.*true|host
-  severity: Medium
-  stride: Information Disclosure
-  description: 'The service joins an external or host network, bypassing Compose''s
-    network isolation. The service can communicate with any container on that network,
-    including those in other Compose projects.
-
-    '
-  mitigation: 'Use internal Compose networks instead of external networks where possible.
-    Document why external network access is required.
-
-    '
-  references:
-  - https://docs.docker.com/compose/networking/
-  tags:
-  - network
-  - isolation
 - id: TMAC-DC-CONF-015
   name: Docker Compose profiles can bypass security settings
   resource_type: docker_service
@@ -30210,30 +30307,30 @@ rules:
   - cloud-credentials
   - information-disclosure
 - id: TMAC-DC-NET-010
-  name: Service exposes database or message broker port
+  name: Service exposes message broker or queue port
   resource_type: docker_service
   check:
     attribute: ports
     condition: regex
     values:
-    - :3306$|:3306/|:5432$|:5432/|:27017$|:6379$|:9200$|:5672$|:15672$|:2181$|:9092$|:8086$|:9000$
+    - :5672$|:5672/|:15672$|:15672/|:2181$|:2181/|:9092$|:9092/|:8086$|:8086/|:9000$|:9000/
   severity: High
   stride: Information Disclosure
-  description: 'A database or message broker port is published (MySQL 3306, PostgreSQL
-    5432, MongoDB 27017, Redis 6379, Elasticsearch 9200, RabbitMQ 5672, Kafka 9092,
-    etc.). These services should only be accessible via Docker networks, not via published
-    ports.
+  description: 'A message broker or queue port is published (RabbitMQ 5672/15672,
+    ZooKeeper 2181, Kafka 9092, InfluxDB 8086, MinIO 9000). These services should
+    only be accessible via Docker networks, not via published ports. (Database ports
+    are covered by NET-003.)
 
     '
   mitigation: 'Remove the ports: mapping for internal services. Access from application
-    containers using the service name as hostname: DATABASE_URL=postgresql://db:5432/mydb
+    containers using the service name as hostname.
 
     '
   references:
   - https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html
   tags:
   - network
-  - database
+  - broker
   - port-exposure
 - id: TMAC-DC-NET-011
   name: Service exposes admin/management port
@@ -30393,3 +30490,52 @@ rules:
   - resources
   - dos
   - pids
+- id: TMAC-DC-PRIV-020
+  name: 'All Linux capabilities added (cap_add: ALL)'
+  resource_type: docker_service
+  check:
+    attribute: cap_add
+    condition: contains
+    values:
+    - ALL
+  severity: Critical
+  stride: Elevation of Privilege
+  description: 'cap_add: [ALL] grants the container every Linux capability — equivalent
+    to giving it root access with no restrictions. This is more dangerous than individual
+    dangerous capabilities (SYS_ADMIN, SYS_MODULE, etc.) since it enables ALL known
+    and future container escape techniques simultaneously.
+
+    '
+  mitigation: 'Remove ''ALL'' from cap_add. Add cap_drop: [ALL] and then explicitly
+    add only the specific capabilities required.'
+  references:
+  - https://man7.org/linux/man-pages/man7/capabilities.7.html
+  - https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html
+  tags:
+  - privilege
+  - capabilities
+  - container-escape
+- id: TMAC-DC-PRIV-021
+  name: No non-root user configured (implicit root)
+  resource_type: docker_service
+  check:
+    attribute: user
+    condition: not_exists
+  severity: Medium
+  stride: Elevation of Privilege
+  description: 'The service does not set a ''user:'' field. Unless the Dockerfile''s
+    USER instruction sets a non-root user, the container runs as root (UID 0). Running
+    as root means any container escape grants immediate root on the host. (OWASP Docker
+    Rule #2 / CIS Docker Benchmark)
+
+    '
+  mitigation: 'Add user: ''1000:1000'' (or the appropriate UID:GID) to the service
+    definition. Ensure the image''s entrypoint/application supports non-root execution.
+
+    '
+  references:
+  - https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html
+  tags:
+  - privilege
+  - user
+  - owasp-rule2
