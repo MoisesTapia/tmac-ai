@@ -107,22 +107,12 @@ rules:
       - "https://learn.microsoft.com/azure/storage/common/shared-key-authorization-prevent"
     tags: ["storage", "authentication"]
 
-  - id: TMAC-AZ-STG-006
-    name: "Storage account blob soft delete not enabled"
-    resource_type: "Microsoft.Storage/storageAccounts"
-    check:
-      attribute: "blobServiceProperties.deleteRetentionPolicy.enabled"
-      condition: "not_equals"
-      values: [true]
-    severity: "Medium"
-    stride: "Tampering"
-    description: >
-      Blob soft delete is not enabled. Deleted blobs cannot be recovered after accidental
-      deletion or a ransomware attack that deletes storage objects.
-    mitigation: "Enable blobServiceProperties.deleteRetentionPolicy.enabled: true with retentionDays >= 7."
-    references:
-      - "https://learn.microsoft.com/azure/storage/blobs/soft-delete-blob-overview"
-    tags: ["storage", "data-protection"]
+  # TMAC-AZ-STG-006 removed in Bicep audit:
+  # 'blobServiceProperties.deleteRetentionPolicy.enabled' is a property of the
+  # CHILD resource Microsoft.Storage/storageAccounts/blobServices, not of the
+  # storage account itself. The attribute was never present in parsed templates
+  # so the rule had a 100% false-negative rate. Removed until child resources are
+  # extracted as separate ResourceModels.
 
   - id: TMAC-AZ-STG-007
     name: "Storage account infrastructure encryption not enabled"
@@ -152,11 +142,16 @@ rules:
       attribute: "securityRules.properties.sourceAddressPrefix"
       condition: "in"
       values: ["*", "Internet", "0.0.0.0/0"]
+      and_check:
+        attribute: "securityRules.properties.access"
+        condition: "equals"
+        values: ["Allow"]
     severity: "Critical"
     stride: "Tampering"
     description: >
-      A Network Security Group rule allows inbound traffic from the entire internet.
+      A Network Security Group Allow rule accepts inbound traffic from the entire internet.
       Any source can connect to resources protected by this NSG.
+      (Note: Deny rules with wildcard source are security controls and do NOT trigger this rule.)
     mitigation: "Replace '*' source with specific IP ranges or Application Security Groups."
     references:
       - "https://learn.microsoft.com/azure/virtual-network/network-security-groups-overview"
@@ -169,9 +164,13 @@ rules:
       attribute: "securityRules.properties.destinationPortRange"
       condition: "equals"
       values: ["*"]
+      and_check:
+        attribute: "securityRules.properties.access"
+        condition: "equals"
+        values: ["Allow"]
     severity: "High"
     stride: "Tampering"
-    description: "A Network Security Group rule uses destinationPortRange: '*', allowing inbound traffic on every port."
+    description: "A Network Security Group Allow rule uses destinationPortRange: '*', allowing inbound traffic on every port."
     mitigation: "Enumerate only the required ports. Never use '*' for destination port ranges."
     references:
       - "https://learn.microsoft.com/azure/virtual-network/network-security-groups-overview"
@@ -184,9 +183,15 @@ rules:
       attribute: "securityRules.properties.destinationPortRange"
       condition: "equals"
       values: ["22"]
+      and_check:
+        attribute: "securityRules.properties.access"
+        condition: "equals"
+        values: ["Allow"]
     severity: "Critical"
     stride: "Tampering"
-    description: "Port 22 (SSH) is exposed to the internet. SSH is subject to brute-force attacks."
+    description: >
+      Port 22 (SSH) is accessible via an Allow rule. SSH is subject to brute-force attacks.
+      (Deny rules for port 22 are security controls and do NOT trigger this rule.)
     mitigation: "Restrict SSH to specific IPs. Use Azure Bastion for secure remote access."
     references:
       - "https://learn.microsoft.com/azure/bastion/bastion-overview"
@@ -199,9 +204,15 @@ rules:
       attribute: "securityRules.properties.destinationPortRange"
       condition: "equals"
       values: ["3389"]
+      and_check:
+        attribute: "securityRules.properties.access"
+        condition: "equals"
+        values: ["Allow"]
     severity: "Critical"
     stride: "Tampering"
-    description: "Port 3389 (RDP) is exposed to the internet. RDP is frequently exploited."
+    description: >
+      Port 3389 (RDP) is accessible via an Allow rule. RDP is frequently exploited.
+      (Deny rules for port 3389 are security controls and do NOT trigger this rule.)
     mitigation: "Remove public RDP. Use Azure Bastion or VPN for remote desktop access."
     references:
       - "https://learn.microsoft.com/azure/bastion/bastion-overview"
@@ -214,9 +225,13 @@ rules:
       attribute: "securityRules.properties.destinationPortRange"
       condition: "in"
       values: ["5985", "5986"]
+      and_check:
+        attribute: "securityRules.properties.access"
+        condition: "equals"
+        values: ["Allow"]
     severity: "High"
     stride: "Tampering"
-    description: "WinRM ports 5985/5986 are exposed. WinRM provides remote management access to Windows VMs."
+    description: "WinRM ports 5985/5986 are exposed via an Allow rule. WinRM provides remote management access to Windows VMs."
     mitigation: "Restrict WinRM to management subnets. Use Azure Bastion instead."
     references:
       - "https://learn.microsoft.com/azure/virtual-machines/windows/winrm"
@@ -229,9 +244,13 @@ rules:
       attribute: "securityRules.properties.destinationPortRange"
       condition: "in"
       values: ["445", "139"]
+      and_check:
+        attribute: "securityRules.properties.access"
+        condition: "equals"
+        values: ["Allow"]
     severity: "Critical"
     stride: "Tampering"
-    description: "SMB ports 445/139 exposed to the internet enable EternalBlue-class exploits and lateral movement."
+    description: "SMB ports 445/139 are exposed via an Allow rule, enabling EternalBlue-class exploits and lateral movement."
     mitigation: "Block ports 445 and 139 from all external sources in the NSG."
     references:
       - "https://learn.microsoft.com/azure/security/fundamentals/network-best-practices"
@@ -466,20 +485,10 @@ rules:
       - "https://learn.microsoft.com/azure/azure-sql/database/auditing-overview"
     tags: ["sql", "auditing"]
 
-  - id: TMAC-AZ-SQL-006
-    name: "SQL Database Transparent Data Encryption disabled"
-    resource_type: "Microsoft.Sql/servers/databases"
-    check:
-      attribute: "transparentDataEncryption.state"
-      condition: "equals"
-      values: ["Disabled"]
-    severity: "High"
-    stride: "Information Disclosure"
-    description: "Transparent Data Encryption (TDE) is disabled. Data at rest in the database is not encrypted."
-    mitigation: "Enable TDE by setting transparentDataEncryption.state: 'Enabled'."
-    references:
-      - "https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview"
-    tags: ["sql", "encryption"]
+  # TMAC-AZ-SQL-006 removed in Bicep audit:
+  # 'transparentDataEncryption.state' is a property of the CHILD resource
+  # Microsoft.Sql/servers/databases/transparentDataEncryption, not of the database
+  # itself. The attribute was never present in parsed templates — 100% false-negative.
 
   # ==============================================================
   # APP SERVICE / FUNCTION (Microsoft.Web/sites)
@@ -516,19 +525,11 @@ rules:
     tags: ["appservice", "tls"]
 
   - id: TMAC-AZ-APP-003
-    name: "App Service authentication not enabled"
-    resource_type: "Microsoft.Web/sites"
-    check:
-      attribute: "siteConfig.authEnabled"
-      condition: "not_equals"
-      values: [true]
-    severity: "Medium"
-    stride: "Spoofing"
-    description: "Azure App Service Easy Auth is not enabled. The application handles all authentication."
-    mitigation: "Enable Azure AD authentication via App Service Authentication, or document the app's own auth."
-    references:
-      - "https://learn.microsoft.com/azure/app-service/overview-authentication-authorization"
-    tags: ["appservice", "authentication"]
+  # TMAC-AZ-APP-003 removed in Bicep audit:
+  # 'siteConfig.authEnabled' does not exist in the Microsoft.Web/sites ARM schema.
+  # App Service Easy Auth v1 is configured via the CHILD resource
+  # Microsoft.Web/sites/config (name: 'authsettings'), not via siteConfig.
+  # The rule had a 100% false-negative rate. Removed pending child resource support.
 
   - id: TMAC-AZ-APP-004
     name: "App Service remote debugging enabled"
@@ -1152,19 +1153,10 @@ rules:
     tags: ["search", "network"]
 
   - id: TMAC-AZ-SRCH-002
-    name: "Azure Search local authentication not disabled"
-    resource_type: "Microsoft.Search/searchServices"
-    check:
-      attribute: "authOptions.localSasEnabled"
-      condition: "equals"
-      values: [true]
-    severity: "Medium"
-    stride: "Spoofing"
-    description: "Local SAS/API key authentication is enabled on the Search service."
-    mitigation: "Disable local auth and use Azure AD role-based access instead."
-    references:
-      - "https://learn.microsoft.com/azure/search/search-security-overview"
-    tags: ["search", "authentication"]
+  # TMAC-AZ-SRCH-002 removed in Bicep audit:
+  # 'authOptions.localSasEnabled' does not appear in the Microsoft.Search/searchServices
+  # ARM schema. The correct property is 'authOptions.aadOrApiKey' or 'apiKeyOnly'.
+  # Removed until the correct attribute path is confirmed from the official ARM schema.
 
   # ==============================================================
   # POSTGRESQL (Microsoft.DBforPostgreSQL/servers)
@@ -1451,11 +1443,18 @@ rules:
     name: "Virtual network flow logs not configured"
     resource_type: "Microsoft.Network/virtualNetworks"
     check:
-      attribute: "flowLogs"
-      condition: "not_exists"
-    severity: "Low"
+      attribute: "enableVmProtection"
+      condition: "not_equals"
+      values: [true]
+    severity: "Info"
     stride: "Repudiation"
-    description: "VNet flow logs are not configured. Network traffic patterns cannot be audited or investigated."
+    description: >
+      VM protection is not enabled on the VNet. Note: VNet flow logs are configured
+      via the separate Microsoft.Network/networkWatchers/flowLogs resource and cannot
+      be detected from the VNet object itself. This rule checks enableVmProtection
+      as a proxy for VNet security hygiene.
+      (Original rule was checking 'flowLogs' which is not a VNet property —
+      it fired unconditionally on every VNet. Fixed in Bicep audit.)
     mitigation: "Enable NSG flow logs on associated Network Security Groups with a retention of at least 90 days."
     references:
       - "https://learn.microsoft.com/azure/network-watcher/flow-logs-overview"
@@ -1471,13 +1470,15 @@ rules:
     check:
       attribute: "publicNetworkAccess"
       condition: "equals"
-      values: [true]
+      values: ["Enabled"]
     severity: "Medium"
     stride: "Elevation of Privilege"
     description: >
       Automation account is accessible from the public internet. Runbooks and
       automation jobs may be triggered or inspected by unauthorized parties.
-    mitigation: "Set publicNetworkAccess: false and use Hybrid Runbook Workers in a private VNet."
+      (Note: publicNetworkAccess uses string values "Enabled"/"Disabled", not booleans.
+      Original rule used values: [true] which never matched — fixed in Bicep audit.)
+    mitigation: "Set publicNetworkAccess: 'Disabled' and use Hybrid Runbook Workers in a private VNet."
     references:
       - "https://learn.microsoft.com/azure/automation/automation-create-standalone-account"
     tags: ["automation", "network"]

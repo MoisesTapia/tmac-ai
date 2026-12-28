@@ -26,11 +26,23 @@ MAX_YAML_ANCHORS = 200  # alias bomb protection
 
 
 def _check_yaml_anchor_bomb(content: str, file_path: str) -> None:
-    if content.count("&") > MAX_YAML_ANCHORS:
-        real = len(re.findall(r"&[a-zA-Z0-9_-]+", content))
-        if real > MAX_YAML_ANCHORS:
+    """Raise ParseError if content has suspiciously many YAML anchors OR aliases.
+
+    YAML alias bombs define a small anchor and reference it exponentially.  The
+    original check only counted anchor *definitions* (&name) but NOT alias
+    *uses* (*name).  With 2–9 definitions but thousands of alias references the
+    check would pass while yaml.safe_load() still expands all aliases in memory.
+    Both definitions and references are now counted.
+    """
+    anchor_count = content.count("&")
+    alias_count = content.count("*")
+    if max(anchor_count, alias_count) > MAX_YAML_ANCHORS:
+        real_anchors = len(re.findall(r"&[a-zA-Z0-9_-]+", content))
+        real_aliases = len(re.findall(r"\*[a-zA-Z0-9_-]+", content))
+        if max(real_anchors, real_aliases) > MAX_YAML_ANCHORS:
             raise ParseError(
-                f"Failed to parse {file_path}: too many YAML anchors ({real}) — "
+                f"Failed to parse {file_path}: too many YAML anchors/aliases "
+                f"({real_anchors} anchors, {real_aliases} aliases) — "
                 f"possible alias bomb. Limit: {MAX_YAML_ANCHORS}."
             )
 
@@ -127,6 +139,27 @@ class DockerComposeParser(BaseParser):
             elif not isinstance(env, list):
                 attrs.pop("environment", None)
 
+            # Normalize ports: Compose allows either short-form strings
+            # ("127.0.0.1:8080:80") or long-form dicts ({target, published, ...}).
+            # Port rules use regex matching against strings, so long-form dicts are
+            # converted to "published:target/protocol" strings here to avoid silent
+            # bypasses of NET-001/002/003/010/011.
+            raw_ports = attrs.get("ports")
+            if isinstance(raw_ports, list):
+                normalized_ports: list[str] = []
+                for p in raw_ports:
+                    if isinstance(p, str):
+                        normalized_ports.append(p)
+                    elif isinstance(p, dict):
+                        published = p.get("published", "")
+                        target = p.get("target", "")
+                        protocol = p.get("protocol", "tcp")
+                        if published and target:
+                            normalized_ports.append(f"{published}:{target}/{protocol}")
+                        elif target:
+                            normalized_ports.append(f"{target}/{protocol}")
+                attrs["ports"] = normalized_ports
+
             # Inject suppress list from inline comments
             ignores = inline_ignores.get(svc_name, [])
             if ignores:
@@ -215,8 +248,12 @@ class DockerComposeParser(BaseParser):
                 inline = _IGNORE_RE.search(line)
                 if inline:
                     rule_id = inline.group(1)
-                    entry = "*" if rule_id is None else rule_id.strip()
-                    ignores.setdefault(svc_name, []).append(entry)
+                    if rule_id is None:
+                        ignores.setdefault(svc_name, []).append("*")
+                    else:
+                        ignores.setdefault(svc_name, []).extend(
+                            r.strip() for r in rule_id.split(",") if r.strip()
+                        )
                 continue
 
             # Comment line (any indentation level)
@@ -224,8 +261,12 @@ class DockerComposeParser(BaseParser):
                 m = _IGNORE_RE.search(line)
                 if m:
                     rule_id = m.group(1)
-                    entry = "*" if rule_id is None else rule_id.strip()
-                    pending.append(entry)
+                    if rule_id is None:
+                        pending.append("*")
+                    else:
+                        # COMPOSE-BUG-1 fix: split comma-separated rule IDs so
+                        # # tmac:ignore[A,B] correctly suppresses both A and B.
+                        pending.extend(r.strip() for r in rule_id.split(",") if r.strip())
                 else:
                     # Non-ignore comment resets accumulator
                     pending = []

@@ -29,8 +29,13 @@ _ARM_SCHEMA_RE = re.compile(
 
 # Bicep resource declaration:
 #   resource <symbol> '<type>@<apiVersion>' [existing] = { ... }
+#
+# BUG-7 fix: 'existing' resources are REFERENCES to already-deployed resources
+# that this template does not manage. Including them in the scan would produce
+# false positives for configurations the template author cannot change.
+# The regex now captures whether 'existing' is present so it can be skipped.
 _BICEP_RESOURCE_RE = re.compile(
-    r"^resource\s+(\w+)\s+'([^']+)'\s*(?:existing\s*)?=\s*\{",
+    r"^resource\s+(\w+)\s+'([^']+)'\s*(existing\s*)?=\s*\{",
     re.MULTILINE,
 )
 
@@ -146,7 +151,7 @@ class BicepParser(BaseParser):
         sku: dict[str, Any] = res.get("sku") or {}
         kind: str = res.get("kind", "")
 
-        line_number = line_map.get(rtype, 0)
+        line_number = line_map.get(name, 0)  # BUG-2 fix: was line_map.get(rtype, 0)
         # Look for inline tmac:ignore in the JSON (search around the resource in source)
         ignores = _extract_arm_ignores(content, name, rtype)
 
@@ -182,6 +187,12 @@ class BicepParser(BaseParser):
         for m in _BICEP_RESOURCE_RE.finditer(content):
             symbol = m.group(1)
             type_ver = m.group(2)
+            is_existing = bool(m.group(3))  # BUG-7 fix: skip existing references
+
+            if is_existing:
+                logger.debug("Skipping 'existing' resource reference: %s in %s", symbol, file_path)
+                continue
+
             rtype = type_ver.split("@")[0]
 
             # Extract the brace body starting at the opening {
@@ -229,19 +240,17 @@ class BicepParser(BaseParser):
 # ------------------------------------------------------------------
 
 def _extract_brace_block(text: str, start: int) -> str:
-    """Return the text of a balanced {...} block starting at ``start``."""
+    """Return the text of a balanced {...} block starting at ``start``.
+
+    BUG-1 fix: the original loop did not skip single-quoted string literals,
+    so a ``{`` or ``}`` inside a Bicep string value (e.g. ``'Server=tcp:{host}'``)
+    would corrupt the brace-depth counter, truncating or overshooting the resource
+    body.  Now delegates to ``_find_matching_brace()``, which correctly skips strings.
+    """
     if text[start] != "{":
         raise ValueError(f"Expected '{{' at position {start}")
-    depth = 0
-    for i in range(start, len(text)):
-        c = text[i]
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start + 1 : i]
-    raise ValueError("Unbalanced braces")
+    end = _find_matching_brace(text, start)
+    return text[start + 1 : end]
 
 
 def _parse_bicep_object(text: str) -> dict[str, Any]:
@@ -308,6 +317,11 @@ def _parse_bicep_value(text: str, pos: int) -> tuple[Any, int]:
         # Check if it's an ARM expression (no line breaks inside, single bracket)
         bracket_end = _find_matching_bracket(text, pos)
         inner = text[pos + 1 : bracket_end]
+        # BUG-4 fix: empty brackets are always a Bicep empty array [], never an ARM
+        # expression. The original code returned the string "[]" for empty brackets,
+        # which broke rules that check array attributes via not_exists/contains.
+        if not inner.strip():
+            return [], bracket_end + 1
         if "\n" not in inner and not inner.strip().startswith("'"):
             # ARM expression — keep as string
             return f"[{inner}]", bracket_end + 1
@@ -316,13 +330,20 @@ def _parse_bicep_value(text: str, pos: int) -> tuple[Any, int]:
         return items, bracket_end + 1
 
     # Single-quoted string: 'value'
+    # BUG-5 fix: Bicep uses '' (doubled single-quote) for escaping, not backslash.
+    # The original code broke on strings like 'it''s a value', terminating at the
+    # first ' of the '' escape sequence.
     if c == "'":
         end = pos + 1
         while end < len(text):
-            if text[end] == "'" and text[end - 1] != "\\":
+            if text[end] == "'":
+                # Check for doubled quote ('' escape)
+                if end + 1 < len(text) and text[end + 1] == "'":
+                    end += 2  # skip both quotes of the '' escape
+                    continue
                 break
             end += 1
-        value = text[pos + 1 : end]
+        value = text[pos + 1 : end].replace("''", "'")
         return value, end + 1
 
     # Number
@@ -382,19 +403,23 @@ def _skip_whitespace_and_comments(text: str, pos: int) -> int:
 def _find_matching_brace(text: str, start: int) -> int:
     """Return the index of the closing } matching the { at start.
 
-    Skips braces that appear inside single-quoted strings to avoid
-    premature depth-count changes from literal brace characters in values.
+    BUG-5/6 fix: use Bicep's '' doubling escape (not backslash) when skipping
+    single-quoted string literals inside brace blocks.
     """
     depth = 0
     i = start
     while i < len(text):
         c = text[i]
-        if c == "'" and i > 0 and text[i - 1] != "\\":
-            # Enter a single-quoted string — skip to closing quote
+        if c == "'":
+            # Enter a single-quoted string — skip to closing quote.
+            # Bicep escapes ' as '' (doubled), not backslash.
             i += 1
             while i < len(text):
-                if text[i] == "'" and text[i - 1] != "\\":
-                    break
+                if text[i] == "'":
+                    if i + 1 < len(text) and text[i + 1] == "'":
+                        i += 2  # '' escape — continue inside string
+                        continue
+                    break  # closing quote
                 i += 1
         elif c == "{":
             depth += 1
@@ -409,16 +434,19 @@ def _find_matching_brace(text: str, start: int) -> int:
 def _find_matching_bracket(text: str, start: int) -> int:
     """Return the index of the closing ] matching the [ at start.
 
-    Skips brackets inside single-quoted strings.
+    BUG-5/6 fix: use Bicep's '' doubling escape when skipping string literals.
     """
     depth = 0
     i = start
     while i < len(text):
         c = text[i]
-        if c == "'" and i > 0 and text[i - 1] != "\\":
+        if c == "'":
             i += 1
             while i < len(text):
-                if text[i] == "'" and text[i - 1] != "\\":
+                if text[i] == "'":
+                    if i + 1 < len(text) and text[i + 1] == "'":
+                        i += 2
+                        continue
                     break
                 i += 1
         elif c == "[":
@@ -436,22 +464,31 @@ def _find_matching_bracket(text: str, start: int) -> int:
 # ------------------------------------------------------------------
 
 def _extract_bicep_ignores(content: str, resource_start: int) -> list[str]:
-    """Find tmac:ignore comments on the lines immediately before the resource."""
+    """Find tmac:ignore comments on the lines immediately before the resource.
+
+    BUG-3 fix: comma-separated rule IDs in ``// tmac:ignore[A,B]`` were stored
+    as the full string ``"A,B"`` rather than being split into ``["A", "B"]``.
+    """
     lines_before = content[:resource_start].splitlines()
     ignores: list[str] = []
     for line in reversed(lines_before[-5:]):
         m = _IGNORE_RE.search(line)
         if m:
             rule_id = m.group(1)
-            entry = "*" if rule_id is None else rule_id.strip()
-            ignores.insert(0, entry)
+            if rule_id is None:
+                ignores.insert(0, "*")
+            else:
+                ignores[0:0] = [r.strip() for r in rule_id.split(",") if r.strip()]
         elif line.strip() and not line.strip().startswith("//"):
             break
     return ["*"] if "*" in ignores else ignores
 
 
 def _extract_arm_ignores(content: str, name: str, rtype: str) -> list[str]:
-    """Find // tmac:ignore comments near the resource name in ARM JSON."""
+    """Find // tmac:ignore comments near the resource name in ARM JSON.
+
+    BUG-3 fix: same comma-split fix as _extract_bicep_ignores().
+    """
     # Simple heuristic: scan 3 lines before the resource type appears
     idx = content.find(f'"{rtype}"')
     if idx == -1:
@@ -463,7 +500,10 @@ def _extract_arm_ignores(content: str, name: str, rtype: str) -> list[str]:
         m = _IGNORE_RE.search(line)
         if m:
             rule_id = m.group(1)
-            ignores.append("*" if rule_id is None else rule_id.strip())
+            if rule_id is None:
+                ignores.append("*")
+            else:
+                ignores.extend(r.strip() for r in rule_id.split(",") if r.strip())
     return ["*"] if "*" in ignores else ignores
 
 

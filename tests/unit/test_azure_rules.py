@@ -115,7 +115,12 @@ def _resource(rtype: str, **attrs) -> ResourceModel:
 def test_rdp_rule_fires():
     r = _resource(
         "Microsoft.Network/networkSecurityGroups",
-        securityRules=[{"properties": {"destinationPortRange": "3389", "sourceAddressPrefix": "0.0.0.0/0"}}]
+        securityRules=[{"properties": {
+            "destinationPortRange": "3389",
+            "sourceAddressPrefix": "0.0.0.0/0",
+            "access": "Allow",
+            "direction": "Inbound",
+        }}]
     )
     rule = next(x for x in _rules if x.id == "TMAC-AZ-NSG-004")
     findings = _matcher.match([r], [rule])

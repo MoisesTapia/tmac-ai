@@ -54,17 +54,34 @@ rules:
     resource_type: "docker_service"
     check:
       attribute: "security_opt"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      security_opt is not set. Without 'no-new-privileges:true', a process inside
+      the container can gain more privileges than its parent (e.g. via setuid/setgid
+      binaries). (CIS 5.26 / OWASP Rule #4)
+    mitigation: >
+      Add security_opt:
+        - no-new-privileges:true
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["privilege", "cis-5.26", "owasp-rule4"]
+
+  - id: TMAC-DC-PRIV-002b
+    name: "no-new-privileges flag missing from security_opt"
+    resource_type: "docker_service"
+    check:
+      attribute: "security_opt"
       condition: "not_contains"
       values: ["no-new-privileges:true", "no-new-privileges"]
     severity: "Medium"
     stride: "Elevation of Privilege"
     description: >
-      security_opt does not include 'no-new-privileges:true'. Without this flag,
-      a process inside the container can gain more privileges than its parent
-      (e.g. via setuid/setgid binaries). (CIS 5.26 / OWASP Rule #4)
-    mitigation: >
-      Add security_opt:
-        - no-new-privileges:true
+      security_opt is defined but does not include 'no-new-privileges:true'. A
+      process inside the container can still gain more privileges than its parent
+      via setuid/setgid binaries. (CIS 5.26 / OWASP Rule #4)
+    mitigation: "Add 'no-new-privileges:true' to security_opt."
     references:
       - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
     tags: ["privilege", "cis-5.26", "owasp-rule4"]
@@ -648,11 +665,11 @@ rules:
     tags: ["filesystem", "read-only", "cis-5.13"]
 
   - id: TMAC-DC-FS-002
-    name: "tmpfs mount with exec or suid enabled"
+    name: "tmpfs mount configured — verify exec/suid options"
     resource_type: "docker_service"
     check:
       attribute: "tmpfs"
-      condition: "not_exists"
+      condition: "exists"
     severity: "Info"
     stride: "Elevation of Privilege"
     description: >
@@ -660,6 +677,8 @@ rules:
       but if options re-enable exec or suid (exec, suid), attackers can execute
       code from the in-memory filesystem. This is an informational reminder
       to review tmpfs options.
+      (Note: rule was previously inverted — it fired for every service WITHOUT
+      tmpfs. Fixed to fire only when tmpfs IS configured.)
     mitigation: "Ensure tmpfs mounts use 'noexec,nosuid' options (the default if not specified)."
     references:
       - "https://docs.docker.com/storage/tmpfs/"
@@ -957,25 +976,13 @@ rules:
       - "https://docs.docker.com/compose/compose-file/05-services/#ulimits"
     tags: ["ulimits", "dos", "resources"]
 
-  - id: TMAC-DC-CONF-014
-    name: "Service uses external network (bypasses network isolation)"
-    resource_type: "docker_service"
-    check:
-      attribute: "networks"
-      condition: "regex"
-      values: ["external.*true|host"]
-    severity: "Medium"
-    stride: "Information Disclosure"
-    description: >
-      The service joins an external or host network, bypassing Compose's network
-      isolation. The service can communicate with any container on that network,
-      including those in other Compose projects.
-    mitigation: >
-      Use internal Compose networks instead of external networks where possible.
-      Document why external network access is required.
-    references:
-      - "https://docs.docker.com/compose/networking/"
-    tags: ["network", "isolation"]
+  # TMAC-DC-CONF-014 was removed in the compose audit:
+  # The rule checked service-level 'networks' for 'external.*true|host'.
+  # In Docker Compose, 'external: true' is a property of the TOP-LEVEL networks
+  # block, not of a service's networks list. A service's 'networks' attribute is
+  # a list of network names or a mapping of name → config — neither ever contains
+  # the string 'external.*true'. The rule never fired on any real Compose file.
+  # Removed until top-level volumes/networks are extracted as ResourceModels.
 
   - id: TMAC-DC-CONF-015
     name: "Docker Compose profiles can bypass security settings"
@@ -1074,25 +1081,25 @@ rules:
   # ==============================================================
 
   - id: TMAC-DC-NET-010
-    name: "Service exposes database or message broker port"
+    name: "Service exposes message broker or queue port"
     resource_type: "docker_service"
     check:
       attribute: "ports"
       condition: "regex"
-      values: [":3306$|:3306/|:5432$|:5432/|:27017$|:6379$|:9200$|:5672$|:15672$|:2181$|:9092$|:8086$|:9000$"]
+      values: [":5672$|:5672/|:15672$|:15672/|:2181$|:2181/|:9092$|:9092/|:8086$|:8086/|:9000$|:9000/"]
     severity: "High"
     stride: "Information Disclosure"
     description: >
-      A database or message broker port is published (MySQL 3306, PostgreSQL 5432,
-      MongoDB 27017, Redis 6379, Elasticsearch 9200, RabbitMQ 5672, Kafka 9092, etc.).
+      A message broker or queue port is published (RabbitMQ 5672/15672,
+      ZooKeeper 2181, Kafka 9092, InfluxDB 8086, MinIO 9000).
       These services should only be accessible via Docker networks, not via published ports.
+      (Database ports are covered by NET-003.)
     mitigation: >
       Remove the ports: mapping for internal services.
-      Access from application containers using the service name as hostname:
-      DATABASE_URL=postgresql://db:5432/mydb
+      Access from application containers using the service name as hostname.
     references:
       - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
-    tags: ["network", "database", "port-exposure"]
+    tags: ["network", "broker", "port-exposure"]
 
   - id: TMAC-DC-NET-011
     name: "Service exposes admin/management port"
@@ -1226,3 +1233,47 @@ rules:
     references:
       - "https://docs.docker.com/compose/compose-file/05-services/#pids_limit"
     tags: ["resources", "dos", "pids"]
+
+  # ==============================================================
+  # NEW RULES — added in compose audit
+  # ==============================================================
+
+  - id: TMAC-DC-PRIV-010
+    name: "All Linux capabilities added (cap_add: ALL)"
+    resource_type: "docker_service"
+    check:
+      attribute: "cap_add"
+      condition: "contains"
+      values: ["ALL"]
+    severity: "Critical"
+    stride: "Elevation of Privilege"
+    description: >
+      cap_add: [ALL] grants the container every Linux capability — equivalent to
+      giving it root access with no restrictions. This is more dangerous than
+      individual dangerous capabilities (SYS_ADMIN, SYS_MODULE, etc.) since it
+      enables ALL known and future container escape techniques simultaneously.
+    mitigation: "Remove 'ALL' from cap_add. Add cap_drop: [ALL] and then explicitly add only the specific capabilities required."
+    references:
+      - "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["privilege", "capabilities", "container-escape"]
+
+  - id: TMAC-DC-PRIV-011
+    name: "No non-root user configured (implicit root)"
+    resource_type: "docker_service"
+    check:
+      attribute: "user"
+      condition: "not_exists"
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      The service does not set a 'user:' field. Unless the Dockerfile's USER
+      instruction sets a non-root user, the container runs as root (UID 0).
+      Running as root means any container escape grants immediate root on the host.
+      (OWASP Docker Rule #2 / CIS Docker Benchmark)
+    mitigation: >
+      Add user: '1000:1000' (or the appropriate UID:GID) to the service definition.
+      Ensure the image's entrypoint/application supports non-root execution.
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    tags: ["privilege", "user", "owasp-rule2"]
