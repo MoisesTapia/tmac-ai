@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TMAC — Command Examples</title>
+  <meta name="description" content="Complete command examples for every TMAC flag — scan, cfn, k8s, bicep, compose, helm, plan, ci, diagram, aws-scan, and more." />
+  <style>
+    :root {
+      --bg: #0d1117; --surface: #161b22; --border: #30363d;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent-dark: #1f6feb; --green: #3fb950; --orange: #d29922;
+      --red: #f85149; --purple: #bc8cff; --teal: #39d353;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+
+    /* ---- NAV ---- */
+    nav { position: sticky; top: 0; z-index: 200; background: rgba(13,17,23,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); padding: 0 2rem; display: flex; align-items: center; justify-content: space-between; height: 56px; }
+    .nav-logo { font-weight: 700; font-size: 1.1rem; color: var(--accent); letter-spacing: -.02em; text-decoration: none; }
+    .nav-links { display: flex; gap: 1.5rem; }
+    .nav-links a { color: var(--muted); text-decoration: none; font-size: .9rem; transition: color .15s; }
+    .nav-links a:hover, .nav-links a.active { color: var(--text); }
+    .nav-links a.active { font-weight: 600; color: var(--accent); }
+    .nav-cta { background: var(--accent-dark) !important; color: white !important; padding: .35rem .9rem; border-radius: 6px; font-size: .85rem; font-weight: 600; }
+    .nav-cta:hover { background: var(--accent) !important; }
+
+    /* ---- LAYOUT ---- */
+    .page-layout { display: flex; min-height: calc(100vh - 56px); max-width: 1280px; margin: 0 auto; }
+
+    /* ---- SIDEBAR ---- */
+    .sidebar {
+      width: 220px; flex-shrink: 0; padding: 2rem 0 2rem 1.5rem;
+      position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto;
+      border-right: 1px solid var(--border);
+    }
+    .sidebar-title { font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: .75rem; padding-left: .4rem; }
+    .sidebar-group { margin-bottom: 1.2rem; }
+    .sidebar a {
+      display: flex; align-items: center; gap: .5rem;
+      padding: .32rem .6rem; border-radius: 6px; font-size: .85rem;
+      color: var(--muted); text-decoration: none; transition: all .12s;
+    }
+    .sidebar a:hover { color: var(--text); background: rgba(255,255,255,.04); }
+    .sidebar a.active { color: var(--accent); background: rgba(88,166,255,.08); font-weight: 600; }
+    .cmd-badge { font-family: monospace; font-size: .72rem; background: rgba(88,166,255,.1); color: var(--accent); padding: .05rem .35rem; border-radius: 3px; }
+
+    /* ---- MAIN ---- */
+    .main-content { flex: 1; padding: 2.5rem 2.5rem 4rem; min-width: 0; }
+
+    /* ---- HERO ---- */
+    .page-hero { margin-bottom: 3rem; }
+    .page-hero .breadcrumb { font-size: .8rem; color: var(--muted); margin-bottom: .6rem; }
+    .page-hero .breadcrumb a { color: var(--accent); text-decoration: none; }
+    .page-hero h1 { font-size: 2rem; font-weight: 800; letter-spacing: -.03em; margin-bottom: .6rem; }
+    .page-hero p { color: var(--muted); font-size: 1rem; max-width: 640px; }
+
+    /* ---- COMMAND SECTION ---- */
+    .cmd-section { margin-bottom: 4rem; scroll-margin-top: 72px; }
+    .cmd-header { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+    .cmd-icon { font-size: 1.8rem; }
+    .cmd-title { font-size: 1.4rem; font-weight: 700; letter-spacing: -.02em; }
+    .cmd-mono { font-family: monospace; font-size: 1.1rem; color: var(--accent); }
+    .cmd-desc { color: var(--muted); font-size: .9rem; margin-bottom: 1.5rem; max-width: 680px; }
+
+    /* ---- FLAGS TABLE ---- */
+    .flags-wrap { overflow-x: auto; margin-bottom: 1.5rem; }
+    table.flags { width: 100%; border-collapse: collapse; font-size: .83rem; }
+    table.flags thead tr { background: var(--surface); border-bottom: 1px solid var(--border); }
+    table.flags th { padding: .55rem .75rem; text-align: left; color: var(--muted); font-weight: 600; font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
+    table.flags td { padding: .5rem .75rem; border-bottom: 1px solid rgba(48,54,61,.5); vertical-align: top; }
+    table.flags tr:last-child td { border-bottom: none; }
+    table.flags tr:hover td { background: rgba(255,255,255,.02); }
+    .flag-name { font-family: monospace; color: var(--green); white-space: nowrap; }
+    .flag-short { font-family: monospace; color: var(--muted); font-size: .8rem; }
+    .flag-type { font-family: monospace; font-size: .78rem; color: var(--orange); }
+    .flag-default { font-family: monospace; font-size: .78rem; color: var(--purple); }
+    .flag-desc { color: var(--text); font-size: .82rem; }
+    .flag-new { display: inline-block; background: rgba(63,185,80,.15); color: var(--green); font-size: .62rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: .08rem .3rem; border-radius: 3px; margin-left: .3rem; vertical-align: middle; }
+
+    /* ---- EXAMPLES ---- */
+    .examples-stack { display: flex; flex-direction: column; gap: 1.2rem; }
+    .example-block { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .example-label { background: var(--surface); padding: .5rem 1rem; font-size: .78rem; color: var(--muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: .5rem; }
+    .example-label strong { color: var(--text); font-size: .82rem; }
+    .terminal { background: #0d1117; font-family: 'SF Mono', 'Fira Code', monospace; font-size: .82rem; line-height: 1.65; }
+    .term-bar { background: #21262d; padding: .55rem .9rem; display: flex; align-items: center; gap: .5rem; }
+    .term-btn { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+    .term-btn.r { background: #ff5f57; } .term-btn.y { background: #febc2e; } .term-btn.g { background: #28c840; }
+    .term-title { color: var(--muted); font-size: .73rem; margin-left: .4rem; }
+    .term-body { padding: 1rem 1.3rem; }
+    .term-line { margin: 0; padding: .04rem 0; }
+    .p { color: #3fb950; margin-right: .4rem; }
+    .c { color: #79c0ff; } .o { color: #c9d1d9; } .t { color: #8b949e; font-size: .78rem; }
+    .e { color: #f85149; } .hl { color: #ffa657; font-weight: 600; }
+    .sev-c { color: #f85149; font-weight: 700; } .sev-h { color: #d29922; font-weight: 700; }
+    .sev-m { color: #e3b341; font-weight: 700; } .sev-l { color: #3fb950; font-weight: 700; }
+    .ok { color: #3fb950; font-weight: 600; }
+
+    /* ---- CALLOUT ---- */
+    .callout { border-left: 3px solid var(--accent); background: rgba(88,166,255,.06); border-radius: 0 8px 8px 0; padding: .75rem 1rem; margin: 1rem 0; font-size: .85rem; }
+    .callout.tip { border-color: var(--green); background: rgba(63,185,80,.06); }
+    .callout.warn { border-color: var(--orange); background: rgba(210,153,34,.06); }
+    .callout strong { color: var(--accent); }
+    .callout.tip strong { color: var(--green); }
+    .callout.warn strong { color: var(--orange); }
+
+    /* ---- CODE INLINE ---- */
+    code { font-family: monospace; font-size: .85em; background: rgba(88,166,255,.08); color: var(--accent); padding: .1em .35em; border-radius: 3px; }
+
+    /* ---- DIVIDER ---- */
+    hr.section-div { border: none; border-top: 1px solid var(--border); margin: 0 0 3.5rem; }
+
+    /* ---- FOOTER ---- */
+    footer { border-top: 1px solid var(--border); padding: 2rem; text-align: center; font-size: .85rem; color: var(--muted); }
+    footer a { color: var(--accent); text-decoration: none; }
+
+    /* ---- MOBILE ---- */
+    @media (max-width: 768px) {
+      .sidebar { display: none; }
+      .main-content { padding: 1.5rem 1rem 3rem; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav>
+  <a href="index.html" class="nav-logo">
+    <img src="https://raw.githubusercontent.com/MoisesTapia/tmac-ai/main/images/tmac-second-logo.jpeg" alt="TMAC" style="height:30px;width:30px;border-radius:5px;vertical-align:middle;margin-right:7px;">TMAC
+  </a>
+  <div class="nav-links">
+    <a href="index.html#formats">Formats</a>
+    <a href="index.html#features">Features</a>
+    <a href="index.html#mcp">MCP</a>
+    <a href="examples.html" class="active">Examples</a>
+    <a href="https://github.com/MoisesTapia/tmac-ai/blob/main/DOCS/COMMANDS.md">Docs</a>
+    <a href="https://github.com/MoisesTapia/tmac-ai" class="nav-cta">GitHub →</a>
+  </div>
+</nav>
+
+<div class="page-layout">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="sidebar-group">
+      <div class="sidebar-title">IaC Scan</div>
+      <a href="#scan"><span class="cmd-badge">tmac scan</span> Terraform</a>
+      <a href="#cfn"><span class="cmd-badge">tmac cfn</span> CloudFormation</a>
+      <a href="#k8s"><span class="cmd-badge">tmac k8s</span> Kubernetes</a>
+      <a href="#bicep"><span class="cmd-badge">tmac bicep</span> Azure Bicep</a>
+      <a href="#compose"><span class="cmd-badge">tmac compose</span> Docker Compose</a>
+      <a href="#helm"><span class="cmd-badge">tmac helm</span> Helm Charts</a>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-title">Plan &amp; Delta</div>
+      <a href="#plan"><span class="cmd-badge">tmac plan</span> TF Plan</a>
+      <a href="#cfn-plan"><span class="cmd-badge">tmac cfn-plan</span> CFN Delta</a>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-title">CI/CD</div>
+      <a href="#ci"><span class="cmd-badge">tmac ci</span> CI Agent</a>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-title">Visualization</div>
+      <a href="#diagram"><span class="cmd-badge">tmac diagram</span> Diagram</a>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-title">AWS Runtime</div>
+      <a href="#aws-scan"><span class="cmd-badge">tmac aws-scan</span> Live Scan</a>
+      <a href="#aws-drift"><span class="cmd-badge">tmac aws-drift</span> Drift</a>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-title">Maintenance</div>
+      <a href="#version-check"><span class="cmd-badge">version-check</span></a>
+      <a href="#update-rules"><span class="cmd-badge">update-rules</span></a>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="main-content">
+    <div class="page-hero">
+      <div class="breadcrumb"><a href="index.html">TMAC</a> / Examples</div>
+      <h1>Command Reference &amp; Examples</h1>
+      <p>Every flag for every command — with real terminal examples you can copy and run.</p>
+    </div>
+
+    <!-- ======================================================= -->
+    <!-- tmac scan -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="scan">
+      <div class="cmd-header">
+        <span class="cmd-icon">🏗️</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac scan</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Scan Terraform / OpenTofu code</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Static STRIDE analysis for Terraform (.tf) and OpenTofu files. 1,072+ rules across 269 AWS resource types.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">Directory containing <code>.tf</code> files to scan.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format. <code>json</code> produces SARIF 2.1.0.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-report.html</td><td class="flag-desc">Custom output file path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|medium|low|info</td><td class="flag-default">critical</td><td class="flag-desc">Exit 1 when any finding at or above this severity is found.</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|medium|low|info</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to include in the report (does not affect exit code).</td></tr>
+            <tr><td class="flag-name">--rules-dir</td><td></td><td class="flag-type">PATH</td><td class="flag-default">—</td><td class="flag-desc">Additional custom rules directory (YAML files).</td></tr>
+            <tr><td class="flag-name">--config</td><td></td><td class="flag-type">PATH</td><td class="flag-default">.tmac.yaml</td><td class="flag-desc">Configuration file path. Loaded automatically if present.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td>-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern to exclude (repeatable: <code>-e "test/**" -e "*.bak"</code>).</td></tr>
+            <tr><td class="flag-name">--diagram</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Embed a Mermaid architecture diagram in HTML/MD reports.</td></tr>
+            <tr><td class="flag-name">--remote-rules</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Download latest rules from GitHub Pages when a newer version is available. <span class="flag-new">NEW</span></td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout output (only errors go to stderr).</td></tr>
+            <tr><td class="flag-name">--no-color</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Disable ANSI color output (useful for log pipelines).</td></tr>
+            <tr><td class="flag-name">--verbose</td><td>-v</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Enable debug logging (parser steps, rule loading, graph building).</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🏁 <strong>Quick scan — current directory</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan</span></div>
+            <div class="term-line o">Scan complete: 12 findings. Report saved to <span class="hl">tmac-report.html</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">📊 <strong>Scan specific dir, output Markdown, fail on High</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan --dir ./infra --report md --output security.md --fail-on high</span></div>
+            <div class="term-line o">Scan complete: 8 findings. Report saved to <span class="hl">security.md</span></div>
+            <div class="term-line e">Exit code 1 — findings at or above 'high'</div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">📋 <strong>SARIF output for GitHub Code Scanning, exclude tests</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan --dir . --report json --output results.sarif \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;--exclude "tests/**" --exclude "*.bak" --quiet</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🗺️ <strong>HTML report with embedded architecture diagram</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan --dir ./infra --report html --diagram --output report.html</span></div>
+            <div class="term-line o">Scan complete: 12 findings. Report saved to <span class="hl">report.html</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🔍 <strong>Show only Critical and High, with custom rules</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan --severity high --fail-on critical --rules-dir ./my-rules</span></div>
+            <div class="term-line t">&nbsp;# Report shows only Critical+High. Exit code uses only Critical threshold.</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">☁️ <strong>Use latest remote rules (fetched from GitHub Pages)</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan --dir ./infra --remote-rules</span></div>
+            <div class="term-line t">&nbsp;# Downloads newer rules from GitHub Pages if available, then scans.</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac cfn -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="cfn">
+      <div class="cmd-header">
+        <span class="cmd-icon">☁️</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac cfn</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Scan AWS CloudFormation templates</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Scans CloudFormation YAML and JSON templates. 145+ rules covering 50+ AWS services. Supports <code># tmac:ignore</code> comments and Metadata suppressions.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">Directory containing <code>.yaml</code>/<code>.yml</code>/<code>.json</code>/<code>.template</code> CFN files.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-cfn-report.html</td><td class="flag-desc">Custom output file path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|medium|low|info</td><td class="flag-default">critical</td><td class="flag-desc">Exit 1 when findings at or above this severity are found.</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|…</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to include in the report.</td></tr>
+            <tr><td class="flag-name">--rules-dir</td><td></td><td class="flag-type">PATH</td><td class="flag-default">—</td><td class="flag-desc">Additional CFN-specific rules directory.</td></tr>
+            <tr><td class="flag-name">--config</td><td></td><td class="flag-type">PATH</td><td class="flag-default">.tmac.yaml</td><td class="flag-desc">Config file path.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td>-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern(s) to exclude (repeatable).</td></tr>
+            <tr><td class="flag-name">--diagram</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Embed a Mermaid CFN resource graph in HTML/MD reports.</td></tr>
+            <tr><td class="flag-name">--remote-rules</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Download latest rules from GitHub Pages. <span class="flag-new">NEW</span></td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+            <tr><td class="flag-name">--verbose</td><td>-v</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Enable debug logging.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout tip"><strong>Suppression in YAML:</strong> Add <code># tmac:ignore</code> above a LogicalId to suppress all rules, or <code># tmac:ignore[TMAC-CFN-S3-001]</code> to suppress a specific rule. JSON templates support Metadata-based suppression.</div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🏁 <strong>Scan a CloudFormation template directory</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac cfn --dir ./stacks --fail-on high</span></div>
+            <div class="term-line o">Scan complete: 23 findings. Report saved to <span class="hl">tmac-cfn-report.html</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">📋 <strong>SARIF output for GitHub Code Scanning</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac cfn --dir ./stacks --report json --output cfn.sarif --quiet</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">💡 <strong>Suppress a rule in a template</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t"># In your YAML template:</div>
+            <div class="term-line c">Resources:</div>
+            <div class="term-line c">&nbsp;&nbsp;<span class="t"># tmac:ignore[TMAC-CFN-S3-005]</span></div>
+            <div class="term-line c">&nbsp;&nbsp;LogsBucket:</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;Type: AWS::S3::Bucket</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;Properties: {}</div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🗺️ <strong>Scan with architecture diagram embedded</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac cfn --dir ./stacks --report html --diagram --output cfn-report.html</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac k8s -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="k8s">
+      <div class="cmd-header">
+        <span class="cmd-icon">⎈</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac k8s</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Scan Kubernetes YAML manifests</div>
+        </div>
+      </div>
+      <p class="cmd-desc">85 rules covering OWASP Kubernetes Top 10, CIS Kubernetes Benchmark, pod security, RBAC, network policies, and secrets handling.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">Directory containing <code>.yaml</code>/<code>.yml</code> Kubernetes manifests.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-k8s-report.html</td><td class="flag-desc">Custom output file path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">critical</td><td class="flag-desc">Exit-1 severity threshold.</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|…</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to show in report.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td>-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern(s) to exclude.</td></tr>
+            <tr><td class="flag-name">--diagram</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Embed serviceAccount → Role dependency graph.</td></tr>
+            <tr><td class="flag-name">--remote-rules</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Download latest K8s rules from GitHub Pages. <span class="flag-new">NEW</span></td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+            <tr><td class="flag-name">--verbose</td><td>-v</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Debug logging.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🏁 <strong>Scan a Kubernetes manifest directory</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac k8s --dir ./k8s --fail-on high --report md --output k8s-security.md</span></div>
+            <div class="term-line o">Scan complete: 27 findings. Report saved to <span class="hl">k8s-security.md</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🔴 <strong>Focus on Critical only (strict CI gate)</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac k8s --dir ./manifests --severity critical --fail-on critical --quiet</span></div>
+            <div class="term-line t">&nbsp;# Only Critical findings in report. Exit 1 only on Critical.</div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🗺️ <strong>RBAC dependency diagram</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac diagram --iac-format k8s --dir ./k8s --format mermaid --output rbac.mmd</span></div>
+            <div class="term-line t">&nbsp;# Generates a Mermaid graph of serviceAccount → Role → ClusterRole bindings</div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac bicep -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="bicep">
+      <div class="cmd-header">
+        <span class="cmd-icon">🔷</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac bicep</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Scan Azure Bicep and ARM templates</div>
+        </div>
+      </div>
+      <p class="cmd-desc">88 rules covering 24 Azure services including AKS, Key Vault, Storage, SQL, App Service, and more.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">Directory containing <code>.bicep</code> files or ARM JSON templates.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-azure-report.html</td><td class="flag-desc">Custom output file path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">critical</td><td class="flag-desc">Exit-1 severity threshold.</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|…</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to include in report.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td>-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern(s) to exclude.</td></tr>
+            <tr><td class="flag-name">--diagram</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Embed Azure resource dependency graph.</td></tr>
+            <tr><td class="flag-name">--remote-rules</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Download latest Azure rules. <span class="flag-new">NEW</span></td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🏁 <strong>Scan Azure Bicep files</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac bicep --dir ./azure --fail-on high --report md</span></div>
+            <div class="term-line o">Scan complete: 15 findings. Report saved to <span class="hl">tmac-azure-report.md</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🔵 <strong>Scan ARM JSON templates only (exclude bicep)</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac bicep --dir . --exclude "**/*.bicep" --report json --output arm.sarif</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac compose -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="compose">
+      <div class="cmd-header">
+        <span class="cmd-icon">🐳</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac compose</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Scan Docker Compose files</div>
+        </div>
+      </div>
+      <p class="cmd-desc">60 rules based on CIS Docker Benchmark — privileged containers, docker.sock mounts, hardcoded secrets, missing read-only filesystems, and more.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">Directory containing <code>docker-compose.yml</code> / <code>compose.yaml</code>.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-compose-report.html</td><td class="flag-desc">Custom output path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">critical</td><td class="flag-desc">Exit-1 severity threshold.</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|…</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to include in report.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td>-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern(s) to exclude.</td></tr>
+            <tr><td class="flag-name">--remote-rules</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Fetch latest Compose rules. <span class="flag-new">NEW</span></td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🏁 <strong>Scan docker-compose.yml in current directory</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac compose --fail-on high --report md --no-color</span></div>
+            <div class="term-line o">Scan complete: 6 findings. Report saved to <span class="hl">tmac-compose-report.md</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🔒 <strong>Strict security gate — fail on any Medium+</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac compose --dir ./docker --fail-on medium --severity medium --quiet</span></div>
+            <div class="term-line t">&nbsp;# Exits 1 if any finding of Medium or higher exists.</div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac helm -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="helm">
+      <div class="cmd-header">
+        <span class="cmd-icon">⛵</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac helm</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Scan Helm charts</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Renders Helm templates (using the Helm CLI if available, or the built-in renderer) and applies all Kubernetes rules. Detects charts via <code>Chart.yaml</code>.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">Directory containing one or more Helm charts (detected by <code>Chart.yaml</code>).</td></tr>
+            <tr><td class="flag-name">--values</td><td class="flag-short">-f</td><td class="flag-type">PATH</td><td class="flag-default">—</td><td class="flag-desc">Additional values file (repeatable, like <code>helm -f</code>). Later files override earlier ones.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-helm-report.html</td><td class="flag-desc">Custom output path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">high</td><td class="flag-desc">Exit-1 severity threshold.</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|…</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to include in report.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td>-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern(s) to exclude.</td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout"><strong>Tip:</strong> Pass production values with <code>--values prod-values.yaml</code> to scan your actual rendered templates, not just the defaults.</div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🏁 <strong>Scan a Helm chart directory</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac helm --dir ./charts/my-app --report html</span></div>
+            <div class="term-line o">Helm scan complete: 8 findings across <span class="hl">1 chart(s)</span>. Report saved to <span class="hl">tmac-helm-report.html</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🌐 <strong>Scan with production values overrides</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac helm --dir ./charts \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;--values base-values.yaml \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;--values prod-overrides.yaml \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;--fail-on critical --report md</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac plan -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="plan">
+      <div class="cmd-header">
+        <span class="cmd-icon">📐</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac plan</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Analyze a Terraform plan file for STRIDE risk delta</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Answers: <em>"what new threats does this Terraform apply introduce?"</em> Scans only the resources being Created or Modified — not the entire state.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--plan-file</td><td class="flag-short">-p</td><td class="flag-type">PATH</td><td class="flag-default">required</td><td class="flag-desc">Path to <code>tfplan.json</code> from <code>terraform show -json plan.bin</code>.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-delta-report.html</td><td class="flag-desc">Custom output path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">critical</td><td class="flag-desc">Exit-1 severity threshold (applies to <em>introduced</em> findings only).</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|…</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to show in report.</td></tr>
+            <tr><td class="flag-name">--rules-dir</td><td></td><td class="flag-type">PATH</td><td class="flag-default">—</td><td class="flag-desc">Additional custom rules directory.</td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">📋 <strong>Generate plan file, then analyze risk delta</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t"># Step 1: create the plan</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">terraform plan -out=plan.bin</span></div>
+            <div class="term-line"><span class="p">$</span> <span class="c">terraform show -json plan.bin > tfplan.json</span></div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Step 2: analyze with TMAC</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac plan --plan-file tfplan.json --fail-on high --report md</span></div>
+            <div class="term-line o">Delta scan: <span class="sev-c">3 introduced</span>, 1 resolved (net: +2). Report saved to <span class="hl">tmac-delta-report.md</span></div>
+            <div class="term-line e">Exit code 1 — High findings introduced</div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🔁 <strong>OpenTofu workflow</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tofu plan -out=plan.bin && tofu show -json plan.bin > tfplan.json</span></div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac plan --plan-file tfplan.json --severity critical --quiet</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac cfn-plan -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="cfn-plan">
+      <div class="cmd-header">
+        <span class="cmd-icon">☁️📐</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac cfn-plan</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Analyze a CloudFormation change set for STRIDE risk delta</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Scans only Added/Modified resources in a CFN change set — answers "what new threat does this stack update introduce?"</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--template</td><td class="flag-short">-t</td><td class="flag-type">PATH</td><td class="flag-default">required</td><td class="flag-desc">Path to the CloudFormation template file (YAML or JSON).</td></tr>
+            <tr><td class="flag-name">--change-set</td><td class="flag-short">-c</td><td class="flag-type">PATH</td><td class="flag-default">required</td><td class="flag-desc">Path to change set JSON (from <code>aws cloudformation describe-change-set</code>).</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">md</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-cfn-delta.md</td><td class="flag-desc">Custom output path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">high</td><td class="flag-desc">Exit-1 threshold on introduced findings.</td></tr>
+            <tr><td class="flag-name">--rules-dir</td><td></td><td class="flag-type">PATH</td><td class="flag-default">—</td><td class="flag-desc">Additional CFN rules directory.</td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">📋 <strong>Create change set and analyze risk delta</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t"># Create the change set</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">aws cloudformation create-change-set \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--stack-name MyStack --change-set-name review \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--template-body file://template.yaml</span></div>
+            <div class="term-line"><span class="p">$</span> <span class="c">aws cloudformation describe-change-set \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--stack-name MyStack --change-set-name review > changes.json</span></div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Analyze with TMAC</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac cfn-plan --template template.yaml --change-set changes.json</span></div>
+            <div class="term-line o">CFN plan: 5 threats introduced, 1 resolved (net: +4). Report saved to <span class="hl">tmac-cfn-delta.md</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac ci -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="ci">
+      <div class="cmd-header">
+        <span class="cmd-icon">🔀</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac ci</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">CI/CD native delta scan with PR comment</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Detects changed IaC files in a PR diff, routes each to the right parser, posts a unified PR comment with findings. Supports GitHub and GitLab.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">IaC root directory to analyze.</td></tr>
+            <tr><td class="flag-name">--format</td><td></td><td class="flag-type">terraform|cfn|k8s|bicep|compose|all</td><td class="flag-default">terraform</td><td class="flag-desc">IaC format. Use <code>all</code> to auto-detect every changed IaC file type.</td></tr>
+            <tr><td class="flag-name">--base-ref</td><td></td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">Base git ref (PR target branch). Required for delta-only mode.</td></tr>
+            <tr><td class="flag-name">--head-ref</td><td></td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">Head git ref (PR source branch). Required for delta-only mode.</td></tr>
+            <tr><td class="flag-name">--delta-only</td><td></td><td class="flag-type">flag</td><td class="flag-default">on</td><td class="flag-desc">Restrict scan to changed files only (default). Use <code>--no-delta-only</code> for full scan.</td></tr>
+            <tr><td class="flag-name">--comment</td><td></td><td class="flag-type">flag</td><td class="flag-default">on</td><td class="flag-desc">Publish a PR/MR comment. Requires <code>GITHUB_TOKEN</code> in the environment.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">high</td><td class="flag-desc">Exit-1 severity threshold.</td></tr>
+            <tr><td class="flag-name">--report</td><td class="flag-short">-r</td><td class="flag-type">html|json|md</td><td class="flag-default">md</td><td class="flag-desc">Report format for the generated artifact.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-report.md</td><td class="flag-desc">Report output path.</td></tr>
+            <tr><td class="flag-name">--platform</td><td></td><td class="flag-type">github|gitlab</td><td class="flag-default">auto</td><td class="flag-desc">CI platform (auto-detected from env vars).</td></tr>
+            <tr><td class="flag-name">--suggest-fixes</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Use AI (OpenAI/Anthropic/Ollama) to generate fix suggestions in the PR comment.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td>-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern(s) to exclude.</td></tr>
+            <tr><td class="flag-name">--quiet</td><td>-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout warn"><strong>Token:</strong> Set <code>GITHUB_TOKEN</code> (or <code>CI_JOB_TOKEN</code> for GitLab) in the environment to enable PR comment publishing. Without a token, TMAC writes the report to disk but skips the comment.</div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🔀 <strong>All formats — typical GitHub Actions usage</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t"># In your GitHub Actions step:</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac ci \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--format all \</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--dir . \</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--base-ref "$TMAC_BASE_REF" \</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--head-ref "$TMAC_HEAD_REF" \</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--comment --fail-on high \</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--report json --output tmac-report.json</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🌐 <strong>Local full scan (no delta, no comment)</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac ci --format all --dir . --no-delta-only --no-comment --report html</span></div>
+            <div class="term-line o">Scan complete across all IaC formats. Report saved to <span class="hl">tmac-report.html</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🤖 <strong>With AI fix suggestions</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t"># Requires: pip install 'tmac-stride[remediation]'</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac ci --format terraform --dir . \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--base-ref main --head-ref feature/new-sg \</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--comment --suggest-fixes --fail-on high</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">📦 <strong>GitHub Marketplace action (recommended)</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t"># .github/workflows/tmac.yml</div>
+            <div class="term-line c">- uses: MoisesTapia/tmac-ai@v2.3.1</div>
+            <div class="term-line c">&nbsp;&nbsp;with:</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;format: all</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;fail-on: high</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;comment: 'true'</div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;sarif-upload: 'true'</div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac diagram -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="diagram">
+      <div class="cmd-header">
+        <span class="cmd-icon">🗺️</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac diagram</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Generate architecture diagrams from IaC dependency graphs</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Builds a resource dependency graph and exports it as Mermaid, DOT, draw.io XML, PNG, SVG, or PDF.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">IaC directory to analyze.</td></tr>
+            <tr><td class="flag-name">--iac-format</td><td></td><td class="flag-type">terraform|cfn|k8s|bicep|compose</td><td class="flag-default">terraform</td><td class="flag-desc">IaC format to build graph from.</td></tr>
+            <tr><td class="flag-name">--format</td><td class="flag-short">-f</td><td class="flag-type">mermaid|dot|drawio|png|svg|pdf</td><td class="flag-default">mermaid</td><td class="flag-desc">Diagram output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-diagram.mmd</td><td class="flag-desc">Custom output path.</td></tr>
+            <tr><td class="flag-name">--simplify</td><td class="flag-short">-s</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Hide IAM/plumbing resources for a cleaner diagram.</td></tr>
+            <tr><td class="flag-name">--group</td><td class="flag-short">-g</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Group resources by inferred microservice (subgraph clusters).</td></tr>
+            <tr><td class="flag-name">--metadata</td><td></td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Also generate a document with per-resource configuration.</td></tr>
+            <tr><td class="flag-name">--metadata-format</td><td></td><td class="flag-type">md|json</td><td class="flag-default">md</td><td class="flag-desc">Metadata document format.</td></tr>
+            <tr><td class="flag-name">--exclude-type</td><td></td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">Resource type to hide (repeatable).</td></tr>
+            <tr><td class="flag-name">--exclude</td><td class="flag-short">-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob pattern(s) to exclude files.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🗺️ <strong>Terraform dependency graph as Mermaid</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac diagram --dir ./infra --simplify --output arch.mmd</span></div>
+            <div class="term-line o">Diagram generated: <span class="hl">24 resources</span>, <span class="hl">31 connections</span>. Saved to <span class="hl">arch.mmd</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">📄 <strong>K8s RBAC graph as draw.io XML</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac diagram --iac-format k8s --dir ./k8s --format drawio --group</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🖼️ <strong>Export as PNG (requires Graphviz)</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac diagram --dir ./infra --format png --simplify --output arch.png</span></div>
+            <div class="term-line t">&nbsp;# Requires: brew install graphviz (macOS) or apt-get install graphviz</div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">📊 <strong>Diagram + per-resource metadata document</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac diagram --dir . --metadata --metadata-format json --output arch.mmd</span></div>
+            <div class="term-line o">Diagram saved to <span class="hl">arch.mmd</span>. Metadata for 24 resources saved to <span class="hl">tmac-metadata.json</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac aws-scan -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="aws-scan">
+      <div class="cmd-header">
+        <span class="cmd-icon">☁️🔎</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac aws-scan</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Scan live AWS infrastructure via boto3</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Fetches real AWS resources via API and applies STRIDE rules. Finds threats in resources not managed by Terraform (manual console changes, legacy resources).</p>
+
+      <div class="callout warn"><strong>Requires:</strong> <code>pip install 'tmac-stride[aws]'</code> and AWS credentials (<code>~/.aws/credentials</code>, environment variables, or an IAM instance profile).</div>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--profile</td><td class="flag-short">-p</td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">AWS profile from <code>~/.aws/credentials</code>. Omit to use the default chain.</td></tr>
+            <tr><td class="flag-name">--region</td><td class="flag-short">-r</td><td class="flag-type">STRING</td><td class="flag-default">us-east-1</td><td class="flag-desc">AWS region to scan.</td></tr>
+            <tr><td class="flag-name">--role-arn</td><td></td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">IAM role ARN to assume (cross-account scanning).</td></tr>
+            <tr><td class="flag-name">--external-id</td><td></td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">External ID for the role assumption trust policy.</td></tr>
+            <tr><td class="flag-name">--services</td><td class="flag-short">-s</td><td class="flag-type">STRING</td><td class="flag-default">ec2,s3,rds,iam,lambda,kms,cloudtrail</td><td class="flag-desc">Comma-separated AWS services to scan.</td></tr>
+            <tr><td class="flag-name">--report</td><td></td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-aws-report.html</td><td class="flag-desc">Custom output path.</td></tr>
+            <tr><td class="flag-name">--fail-on</td><td></td><td class="flag-type">critical|high|…</td><td class="flag-default">high</td><td class="flag-desc">Exit-1 severity threshold.</td></tr>
+            <tr><td class="flag-name">--severity</td><td></td><td class="flag-type">all|critical|high|…</td><td class="flag-default">all</td><td class="flag-desc">Minimum severity to include in report.</td></tr>
+            <tr><td class="flag-name">--quiet</td><td class="flag-short">-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🔎 <strong>Scan default profile, us-east-1</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">pip install 'tmac-stride[aws]'</span></div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac aws-scan --region us-east-1 --fail-on high</span></div>
+            <div class="term-line o">AWS scan complete: 7 findings. Report saved to <span class="hl">tmac-aws-report.html</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🌐 <strong>Cross-account scan with role assumption</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac aws-scan \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--region eu-west-1 \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--role-arn arn:aws:iam::123456789012:role/SecurityAuditor \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--external-id my-external-id \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--services ec2,rds,s3 --fail-on critical</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🔬 <strong>Scan specific services only</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac aws-scan --profile prod --region ap-southeast-1 \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--services iam,kms,cloudtrail --report md --output iam-audit.md</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- tmac aws-drift -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="aws-drift">
+      <div class="cmd-header">
+        <span class="cmd-icon">🔀☁️</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac aws-drift</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Compare IaC declarations against live AWS state</div>
+        </div>
+      </div>
+      <p class="cmd-desc">Detects three drift types: <strong>DRIFT</strong> (IaC says X, AWS says Y), <strong>GHOST</strong> (AWS resource not in Terraform), <strong>ORPHAN</strong> (Terraform declares it but AWS doesn't have it).</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">Terraform workspace directory.</td></tr>
+            <tr><td class="flag-name">--profile</td><td class="flag-short">-p</td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">AWS profile name.</td></tr>
+            <tr><td class="flag-name">--region</td><td class="flag-short">-r</td><td class="flag-type">STRING</td><td class="flag-default">us-east-1</td><td class="flag-desc">AWS region to compare against.</td></tr>
+            <tr><td class="flag-name">--role-arn</td><td></td><td class="flag-type">STRING</td><td class="flag-default">—</td><td class="flag-desc">IAM role ARN to assume.</td></tr>
+            <tr><td class="flag-name">--services</td><td class="flag-short">-s</td><td class="flag-type">STRING</td><td class="flag-default">ec2,s3,rds,iam,lambda</td><td class="flag-desc">Comma-separated services to compare.</td></tr>
+            <tr><td class="flag-name">--report</td><td></td><td class="flag-type">html|json|md</td><td class="flag-default">html</td><td class="flag-desc">Output format.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tmac-drift-report.html</td><td class="flag-desc">Custom output path.</td></tr>
+            <tr><td class="flag-name">--quiet</td><td class="flag-short">-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">🔀 <strong>Compare Terraform workspace against live AWS</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac aws-drift --dir ./infra --region us-east-1 --services ec2,rds,s3</span></div>
+            <div class="term-line o">Drift check: <span class="sev-c">2 DRIFT</span>, <span class="sev-h">1 GHOST</span>, 0 ORPHAN. Report saved to <span class="hl">tmac-drift-report.html</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">🌐 <strong>Cross-account drift detection</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac aws-drift --dir . --region eu-west-1 \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--role-arn arn:aws:iam::999888777666:role/SecurityAuditor \</span></div>
+            <div class="term-line c">&nbsp;&nbsp;&nbsp;&nbsp;--report md --output drift.md</span></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+    <hr class="section-div"/>
+
+    <!-- ======================================================= -->
+    <!-- version-check / update-rules -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="version-check">
+      <div class="cmd-header">
+        <span class="cmd-icon">📦</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac version-check</span> &amp; <span class="cmd-mono">tmac update-rules</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Stay up to date — versions and remote rules <span class="flag-new">NEW</span></div>
+        </div>
+      </div>
+      <p class="cmd-desc">TMAC auto-checks PyPI for new versions on each run (cached 24h). Use <code>version-check --force</code> to query immediately. Use <code>update-rules</code> to fetch the latest threat rules from GitHub Pages without upgrading the package.</p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Command</th><th>Flag</th><th>Type</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">version-check</td><td class="flag-name">--force</td><td class="flag-type">flag</td><td class="flag-desc">Bypass 24-hour cache and always query PyPI.</td></tr>
+            <tr><td class="flag-name">update-rules</td><td class="flag-name">--force</td><td class="flag-type">flag</td><td class="flag-desc">Force re-download of rules even if cache is fresh.</td></tr>
+            <tr><td class="flag-name">update-rules</td><td class="flag-name">--clear</td><td class="flag-type">flag</td><td class="flag-desc">Delete the local rules cache.</td></tr>
+            <tr><td class="flag-name">update-rules</td><td class="flag-name">--status</td><td class="flag-type">flag</td><td class="flag-desc">Show cache status (local version, cached manifest, cached rules file).</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout"><strong>CI/CD:</strong> Set <code>TMAC_NO_UPDATE_CHECK=1</code> to disable the auto-check in pipelines. Set <code>TMAC_NO_REMOTE_RULES=1</code> to disable remote rules fetching.</div>
+
+      <div class="examples-stack">
+        <div class="example-block">
+          <div class="example-label">📦 <strong>Check for a new TMAC version</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac version-check</span></div>
+            <div class="term-line o">TMAC 2.3.1 — checking for updates…</div>
+            <div class="term-line ok">✓  You are on the latest version.</div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Or, with a new release available:</div>
+            <div class="term-line o">  📦  A new version of TMAC is available: 2.4.0  (current: 2.3.1)</div>
+            <div class="term-line o">     Upgrade:  pip install --upgrade tmac-stride</div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">☁️ <strong>Update threat rules without upgrading TMAC</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac update-rules</span></div>
+            <div class="term-line o">Checking for remote rules update…</div>
+            <div class="term-line ok">✓  Remote rules downloaded and cached in: ~/.tmac/rules_cache/</div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Now scan with the new rules:</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan --remote-rules --dir ./infra</span></div>
+          </div></div>
+        </div>
+
+        <div class="example-block">
+          <div class="example-label">📊 <strong>Show cache status</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac update-rules --status</span></div>
+            <div class="term-line o">Local rules version : 2.3.1</div>
+            <div class="term-line o">Cache directory     : ~/.tmac/rules_cache</div>
+            <div class="term-line o">Cached manifest     : v2.3.1 (1486 rules)</div>
+            <div class="term-line o">Cached rules file   : ~/.tmac/rules_cache/threats_remote.yaml (939K)</div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= -->
+    <!-- Back to top -->
+    <!-- ======================================================= -->
+    <div style="text-align:center;margin-top:2rem;">
+      <a href="#" style="color:var(--muted);text-decoration:none;font-size:.85rem;">↑ Back to top</a>
+      &nbsp;·&nbsp;
+      <a href="index.html" style="color:var(--accent);text-decoration:none;font-size:.85rem;">← TMAC Home</a>
+      &nbsp;·&nbsp;
+      <a href="https://github.com/MoisesTapia/tmac-ai/blob/main/DOCS/COMMANDS.md" style="color:var(--accent);text-decoration:none;font-size:.85rem;">Full CLI Reference →</a>
+    </div>
+
+  </main>
+</div>
+
+<footer>
+  <span>TMAC v2.3.1 "Mitla" · MIT License · <a href="https://github.com/MoisesTapia/tmac-ai">GitHub</a> · <a href="https://pypi.org/project/tmac-stride/">PyPI</a></span>
+</footer>
+
+<!-- Sidebar scroll-spy (pure JS, no deps) -->
+<script>
+  const sections = document.querySelectorAll('.cmd-section[id]');
+  const links = document.querySelectorAll('.sidebar a[href^="#"]');
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        links.forEach(l => l.classList.remove('active'));
+        const active = document.querySelector(`.sidebar a[href="#${e.target.id}"]`);
+        if (active) active.classList.add('active');
+      }
+    });
+  }, { rootMargin: '-56px 0px -60% 0px', threshold: 0 });
+  sections.forEach(s => obs.observe(s));
+</script>
+
+</body>
+</html>

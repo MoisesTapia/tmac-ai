@@ -71,6 +71,29 @@ mcp = FastMCP(
 _FORMAT_CHOICES = ["terraform", "cfn", "k8s", "bicep", "compose"]
 
 
+def _safe_path(path: str) -> str:
+    """Expand user and resolve the path. Raises ValueError for unsafe system paths.
+
+    Prevents MCP clients (or prompt-injected agents) from directing the scanner
+    at credential directories or OS system paths.
+    """
+    resolved = os.path.realpath(os.path.expanduser(path))
+    _BLOCKED_PREFIXES = (
+        "/etc", "/proc", "/sys", "/dev", "/run", "/boot",
+        os.path.expanduser("~/.aws"),
+        os.path.expanduser("~/.ssh"),
+        os.path.expanduser("~/.kube"),
+        os.path.expanduser("~/.gnupg"),
+    )
+    for blocked in _BLOCKED_PREFIXES:
+        if resolved == blocked or resolved.startswith(blocked + os.sep):
+            raise ValueError(
+                f"Scanning system or credential directory is not permitted: {path!r}. "
+                "Point the scanner at your IaC workspace directory."
+            )
+    return resolved
+
+
 def _get_parser(iac_format: str) -> "BaseParser":
     """Return the right BaseParser for the given format name."""
     from tmac.parsers.base import BaseParser  # noqa: F401 — imported for type hint only
@@ -144,8 +167,18 @@ def tmac_scan(
     from tmac.scanner import Scanner, ScanError
     from tmac.engine.severity import SEVERITY_LEVELS
 
+    _VALID_FAIL_ON = set(SEVERITY_LEVELS.keys())
+    if fail_on.lower() not in _VALID_FAIL_ON:
+        return json.dumps({
+            "error": f"Invalid fail_on value: '{fail_on}'. "
+                     f"Valid values: {', '.join(sorted(_VALID_FAIL_ON))}"
+        })
+
     exclude_patterns = [p.strip() for p in exclude.split(",") if p.strip()]
-    directory = os.path.expanduser(directory)
+    try:
+        directory = _safe_path(directory)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
 
     try:
         parser = _get_parser(iac_format)
@@ -228,7 +261,10 @@ def tmac_get_findings(
     """
     from tmac.scanner import Scanner, ScanError
 
-    directory = os.path.expanduser(directory)
+    try:
+        directory = _safe_path(directory)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
     try:
         parser = _get_parser(iac_format)
     except ValueError as e:
@@ -387,7 +423,10 @@ def tmac_summary(directory: str, iac_format: str = "terraform") -> str:
     """
     from tmac.scanner import Scanner, ScanError
 
-    directory = os.path.expanduser(directory)
+    try:
+        directory = _safe_path(directory)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
     try:
         parser = _get_parser(iac_format)
     except ValueError as e:
@@ -493,7 +532,10 @@ def tmac_diagram(
     from tmac.graph.service import DiagramService, DiagramError
     from tmac.graph.diagrams import render_graph
 
-    directory = os.path.expanduser(directory)
+    try:
+        directory = _safe_path(directory)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
     try:
         parser = _get_parser(iac_format)
     except ValueError as e:
@@ -538,6 +580,7 @@ def tmac_plan(plan_file: str, fail_on: str = "critical") -> str:
     from tmac.delta.scanner import DeltaScanner, DeltaScanError
 
     plan_file = os.path.expanduser(plan_file)
+    # Path validation: plan files must be actual files, not directories
     if not os.path.exists(plan_file):
         return json.dumps({"error": f"Plan file not found: {plan_file}"})
 
@@ -628,15 +671,22 @@ def tmac_runtime_scan(
         resource_index=resource_index,
     )
 
-    sev_order = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
+    # Sort findings by severity for the top-10 list
+    _sev_sort = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
     findings_sorted = sorted(
         findings,
-        key=lambda f: sev_order.get(f.severity.lower(), 0),
+        key=lambda f: _sev_sort.get(f.severity.lower(), 0),
         reverse=True,
     )
 
-    max_sev = sev_order.get(findings_sorted[0].severity.lower(), 0) if findings_sorted else -1
-    threshold = SEVERITY_LEVELS.get(fail_on.lower(), 3)
+    # Use SEVERITY_LEVELS (0-4 scale) consistently — the previous code mixed a 1-5
+    # local sev_order with the 0-4 SEVERITY_LEVELS, causing HIGH findings to
+    # incorrectly produce "blocked" (5 >= 4 when compared to critical threshold).
+    max_sev = max(
+        (SEVERITY_LEVELS.get(f.severity.lower(), -1) for f in findings),
+        default=-1,
+    )
+    threshold = SEVERITY_LEVELS.get(fail_on.lower(), SEVERITY_LEVELS.get("high", 3))
     if max_sev >= SEVERITY_LEVELS.get("critical", 4):
         status = "blocked"
     elif max_sev >= threshold:
@@ -700,6 +750,11 @@ def tmac_drift_check(
 
     iac_dir = os.path.expanduser(iac_dir)
     svc_list = [s.strip() for s in services.split(",") if s.strip()]
+
+    try:
+        iac_dir = _safe_path(iac_dir)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
 
     try:
         fetcher = RuntimeFetcher(

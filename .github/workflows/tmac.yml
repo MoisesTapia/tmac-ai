@@ -43,6 +43,8 @@ jobs:
           # (prevents expression injection via crafted branch names)
           TMAC_BASE_REF: ${{ github.base_ref }}
           TMAC_HEAD_REF: ${{ github.head_ref }}
+          # Suppress PyPI update check in CI
+          TMAC_NO_UPDATE_CHECK: "1"
         run: |
           tmac ci \
             --format all \
@@ -63,6 +65,8 @@ jobs:
           tmac scan --dir . --report json --output tmac-scan.sarif --quiet || true
           tmac k8s  --dir . --report json --output tmac-k8s.sarif  --quiet || true
           tmac cfn  --dir . --report json --output tmac-cfn.sarif  --quiet || true
+        env:
+          TMAC_NO_UPDATE_CHECK: "1"
 
       - name: Upload Terraform SARIF to Code Scanning
         if: always()
@@ -78,6 +82,14 @@ jobs:
         with:
           sarif_file: tmac-k8s.sarif
           category: tmac-kubernetes
+        continue-on-error: true
+
+      - name: Upload CFN SARIF to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
+        with:
+          sarif_file: tmac-cfn.sarif
+          category: tmac-cloudformation
         continue-on-error: true
 
       - name: Upload Report Artifact

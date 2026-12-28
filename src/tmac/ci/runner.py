@@ -1,4 +1,4 @@
-"""CI orchestrator for TMAC v1.6.0 "Ixtla" (CI/CD Native).
+"""CI orchestrator for TMAC v2.3.1.
 
 This module houses the `CIContext` dataclass, the `ci_context_from_env()`
 detection helper, and the `CIRunner` orchestration class.

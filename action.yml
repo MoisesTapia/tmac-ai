@@ -64,6 +64,13 @@ inputs:
     required: false
     default: 'true'
 
+  output:
+    description: >
+      File path for the generated report (relative to the workspace root).
+      Defaults to tmac-report.{format} when not specified.
+    required: false
+    default: ''
+
   python-version:
     description: >
       Python version to use when installing tmac-stride.
@@ -122,15 +129,51 @@ runs:
         TMAC_INPUT_REPORT_FORMAT: ${{ inputs.report-format }}
         TMAC_INPUT_OUTPUT: ${{ inputs.output }}
         TMAC_INPUT_FORMAT: ${{ inputs.format }}
-        # GitHub CI context exposed to the runner
-        GITHUB_TOKEN: ${{ env.GITHUB_TOKEN }}
+        # GitHub CI context exposed to the runner.
+        # Use github.token (always available) instead of env.GITHUB_TOKEN
+        # (which requires the caller to explicitly set it in their workflow env block).
+        GITHUB_TOKEN: ${{ github.token }}
         GITHUB_EVENT_NAME: ${{ github.event_name }}
         GITHUB_BASE_REF: ${{ github.base_ref }}
         GITHUB_HEAD_REF: ${{ github.head_ref }}
         GITHUB_REPOSITORY: ${{ github.repository }}
-        GITHUB_PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+        GITHUB_SHA: ${{ github.sha }}
         GITHUB_WORKSPACE: ${{ github.workspace }}
+        # Suppress the PyPI update check in CI — saves a network round-trip
+        TMAC_NO_UPDATE_CHECK: "1"
       run: ${{ github.action_path }}/ci/github/entrypoint.sh
+
+    - name: Write action outputs
+      if: always()
+      shell: bash
+      run: |
+        # Write report-path and findings-count to $GITHUB_OUTPUT so callers can
+        # reference them via steps.tmac.outputs.report-path etc.
+        REPORT_FMT="${{ inputs.report-format }}"
+        REPORT_FMT="${REPORT_FMT:-md}"
+        OUTPUT_INPUT="${{ inputs.output }}"
+        if [ -n "${OUTPUT_INPUT}" ]; then
+          REPORT_FILE="${OUTPUT_INPUT}"
+        else
+          REPORT_FILE="${GITHUB_WORKSPACE}/tmac-report.${REPORT_FMT}"
+        fi
+        echo "report-path=${REPORT_FILE}" >> "$GITHUB_OUTPUT"
+        # Count lines containing severity markers in the JSON report as a proxy
+        # for findings count (robust even if the report is truncated/empty)
+        if [ -f "${REPORT_FILE}" ] && [ "${REPORT_FMT}" = "json" ]; then
+          COUNT=$(python3 -c "
+          import json, sys
+          try:
+              data = json.load(open('${REPORT_FILE}'))
+              findings = data.get('runs', [{}])[0].get('results', data.get('findings', []))
+              print(len(findings))
+          except Exception:
+              print(0)
+          " 2>/dev/null || echo "0")
+          echo "findings-count=${COUNT}" >> "$GITHUB_OUTPUT"
+        else
+          echo "findings-count=0" >> "$GITHUB_OUTPUT"
+        fi
 
     - name: Upload TMAC report artifact
       if: always()
@@ -148,7 +191,7 @@ runs:
         always() &&
         inputs.sarif-upload == 'true' &&
         inputs.report-format == 'json'
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc  # v3.28.1
       with:
         sarif_file: ${{ github.workspace }}/tmac-report.json
         category: tmac-iac-security
