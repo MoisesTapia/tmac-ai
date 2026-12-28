@@ -20,8 +20,9 @@ authentication, so no separate key management is needed.
 | `tag.gpgsign = true` | ✅ Enabled globally |
 | Signing key | ✅ `~/.ssh/id_ed25519.pub` |
 | Local verification | ✅ `gpg.ssh.allowedSignersFile` configured |
-| v2.4.0 tag SSH-signed | ✅ `Good "git" signature for sytechnology_it@petalmail.com` |
-| SSH signing key on GitHub | ⚠️ **TODO — step 1 below** |
+| v2.4.0 tag SSH-signed | ✅ `Good "git" signature for moisestapia741@gmail.com` |
+| SSH signing key on GitHub | ✅ Added as Signing Key |
+| Commits show Verified on GitHub | ✅ `verified: true, reason: valid` |
 | CI signing (GitHub Actions) | ✅ `signed-release.yml` workflow ready |
 
 ---
