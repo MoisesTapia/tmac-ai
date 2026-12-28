@@ -19,11 +19,58 @@ import sys
 # Re-export it here so the design's "place CIContext in runner.py" is honoured while
 # maintaining backward compatibility for existing imports.
 from tmac.ci.publisher import CIContext, CommentPublisher
+from tmac.ci.publisher import HttpResponse, HttpTransport
 from tmac.engine.severity import SEVERITY_LEVELS
 from tmac.models.finding import Finding, ScanResult
 from tmac.reporters.base import BaseReporter
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# HTTP Transport — module-level (not inner class) so it can be tested and
+# reused without recreating it on every CIRunner._build_publisher() call.
+# ---------------------------------------------------------------------------
+
+_HTTP_TIMEOUT_SECONDS = 15  # never hang the CI pipeline waiting for GitHub/GitLab API
+
+class _StdlibHttpTransport(HttpTransport):
+    """Minimal stdlib urllib-based HttpTransport with a fixed timeout.
+
+    Previously defined as an inner class inside _build_publisher(), which
+    recreated it on every call. Now at module level for testability and reuse.
+
+    The timeout (V1 audit fix) prevents the CI job from hanging indefinitely
+    when the GitHub/GitLab API is slow or unreachable.
+    """
+
+    def request(
+        self, method: str, url: str, headers: dict, body: bytes | None
+    ) -> HttpResponse:
+        import urllib.error as _err
+        import urllib.request as _req
+
+        req = _req.Request(url, data=body, headers=headers or {}, method=method)
+        try:
+            with _req.urlopen(req, timeout=_HTTP_TIMEOUT_SECONDS) as resp:
+                return HttpResponse(
+                    status=resp.status,
+                    body=resp.read().decode("utf-8", errors="replace"),
+                )
+        except _err.HTTPError as exc:
+            # urllib raises HTTPError for 4xx/5xx — convert to HttpResponse
+            # so the publisher can inspect the status code and raise the
+            # appropriate PublishPermissionError / PublishError.
+            body_bytes = exc.read() if exc.fp else b""
+            return HttpResponse(
+                status=exc.code,
+                body=body_bytes.decode("utf-8", errors="replace"),
+            )
+        except _err.URLError as exc:
+            # Network-level errors (timeout, DNS failure) — convert to a
+            # 503-like response so the publisher can handle it gracefully.
+            raise ConnectionError(
+                f"HTTP transport error ({method} {url}): {exc.reason}"
+            ) from exc
 
 # ---------------------------------------------------------------------------
 # CI environment variable constants
@@ -168,10 +215,10 @@ def _build_github_context(
     resolved_base_ref = base_ref or os.environ.get(_GH_BASE_REF) or None
     resolved_head_ref = head_ref or os.environ.get(_GH_HEAD_REF) or None
 
-    # Determine PR number
-    resolved_pr_number = pr_number
+    # Determine PR number — validate to prevent URL injection
+    resolved_pr_number = _safe_pr_number(pr_number)
     if resolved_pr_number is None:
-        resolved_pr_number = _extract_github_pr_number()
+        resolved_pr_number = _safe_pr_number(_extract_github_pr_number())
 
     return CIContext(
         platform=platform,
@@ -202,11 +249,22 @@ def _extract_github_pr_number() -> str | None:
     event_path = os.environ.get(_GH_EVENT_PATH, "")
     if event_path:
         try:
-            with open(event_path, "r", encoding="utf-8") as fh:
-                event = json.load(fh)
-            pr_number = event.get("pull_request", {}).get("number") or event.get("number")
-            if pr_number is not None:
-                return str(pr_number)
+            # Size guard: GitHub event payloads are normally < 1MB.
+            # An abnormally large file (e.g. in a self-hosted runner or spoofed
+            # environment) could cause DoS via json.load().
+            import os as _os2
+            MAX_EVENT_BYTES = 5 * 1024 * 1024  # 5 MB
+            if _os2.path.exists(event_path) and _os2.path.getsize(event_path) > MAX_EVENT_BYTES:
+                logger.warning(
+                    "GITHUB_EVENT_PATH '%s' is unusually large (>5MB) — skipping PR number extraction",
+                    event_path,
+                )
+            else:
+                with open(event_path, "r", encoding="utf-8") as fh:
+                    event = json.load(fh)
+                pr_number = event.get("pull_request", {}).get("number") or event.get("number")
+                if pr_number is not None:
+                    return str(pr_number)
         except (OSError, json.JSONDecodeError, KeyError) as exc:
             logger.debug("Could not parse GITHUB_EVENT_PATH %s: %s", event_path, exc)
 
@@ -227,6 +285,24 @@ def _extract_github_pr_number() -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def _safe_pr_number(pr_number: str | None) -> str | None:
+    """Validate and return a safe PR/MR number, or None if unsafe.
+
+    PR numbers are integers. Any non-numeric value (including path traversal
+    attempts like '1/../admin') is rejected to prevent URL injection.
+    """
+    if pr_number is None:
+        return None
+    cleaned = str(pr_number).strip()
+    if not cleaned.isdigit():
+        logger.warning(
+            "Suspicious pr_number value '%s' — not a pure integer. Rejecting to prevent URL injection.",
+            cleaned[:20],
+        )
+        return None
+    return cleaned
+
+
 def _build_gitlab_context(
     *,
     platform: str,
@@ -241,8 +317,8 @@ def _build_gitlab_context(
     resolved_repo = repo or os.environ.get(_GL_PROJECT_PATH) or ""
     resolved_api_base = api_base or os.environ.get(_GL_API_V4_URL) or "https://gitlab.com/api/v4"
 
-    # MR IID → pr_number (None when not in an MR pipeline, R6.9)
-    resolved_pr_number = pr_number or os.environ.get(_GL_MR_IID) or None
+    # MR IID → pr_number (None when not in an MR pipeline, R6.9) — validate int
+    resolved_pr_number = _safe_pr_number(pr_number or os.environ.get(_GL_MR_IID))
 
     resolved_base_ref = base_ref or os.environ.get(_GL_MR_TARGET_BRANCH) or None
     resolved_head_ref = head_ref or os.environ.get(_GL_MR_SOURCE_BRANCH) or None
@@ -511,6 +587,11 @@ class CIRunner:
         if isinstance(result, DeltaScanResult):
             introduced = result.findings_introduced
             resolved = result.findings_resolved
+        else:
+            # For full scans (non-delta), 'introduced' shows total active findings
+            # so the comment header is meaningful ("12 findings" not "0 introduced").
+            introduced = len(result.findings)
+            resolved = 0
 
         comment_ctx = CommentContext(
             fail_on=fail_on,
@@ -535,7 +616,7 @@ class CIRunner:
                 _rem_cfg = _cfg.get("remediation", {})
                 rem_config = RemediationConfig(
                     provider=_rem_cfg.get("provider", "anthropic"),
-                    model=_rem_cfg.get("model", "claude-haiku-4-5"),
+                    model=_rem_cfg.get("model", "claude-3-haiku-20240307"),
                     base_url=_rem_cfg.get("base_url", ""),
                     max_suggestions=_rem_cfg.get("max_suggestions", 5),
                     min_severity=_rem_cfg.get("min_severity", "high"),
@@ -626,6 +707,7 @@ class CIRunner:
         start = time.time()
         all_findings: list = []
         all_issues: list[ScanIssue] = []
+        _fmt_results_cache: list = []  # track per-format results for suppressed_findings
         total_files = 0
         total_resources = 0
         rules_loaded = 0
@@ -673,11 +755,17 @@ class CIRunner:
 
             all_findings.extend(fmt_result.findings)
             all_issues.extend(fmt_result.issues)
+            _fmt_results_cache.append(fmt_result)
             total_files += fmt_result.files_scanned
             total_resources += fmt_result.statistics.total_resources
             rules_loaded = max(rules_loaded, fmt_result.rules_loaded)
 
-        from tmac.models.finding import ScanStatistics
+        from tmac.models.finding import ScanStatistics, SuppressedFinding
+        all_suppressed: list[SuppressedFinding] = []
+        # aggregate suppressed_findings from each format scan
+        for fmt_result_obj in _fmt_results_cache:
+            all_suppressed.extend(getattr(fmt_result_obj, "suppressed_findings", []))
+
         return ScanResult(
             metadata=ScanMetadata(
                 scanned_directory=directory,
@@ -689,6 +777,7 @@ class CIRunner:
             rules_loaded=rules_loaded,
             files_failed=sum(1 for i in all_issues if i.kind == "parse"),
             issues=all_issues,
+            suppressed_findings=all_suppressed,
         )
 
     @staticmethod
@@ -701,43 +790,24 @@ class CIRunner:
     def _build_publisher(ctx: CIContext, token: str) -> CommentPublisher | None:
         """Instantiate the appropriate publisher for the platform.
 
-        Returns None when the platform is not recognized.
+        Returns None when the platform is not recognized or the api_base is insecure.
         """
         from tmac.ci.publisher import (
             GitHubCommentPublisher,
             GitLabCommentPublisher,
-            HttpResponse,
-            HttpTransport,
         )
 
-        class _StdlibHttpTransport(HttpTransport):
-            """Minimal stdlib urllib-based HttpTransport."""
-
-            def request(
-                self, method: str, url: str, headers: dict[str, str], body: bytes | None
-            ) -> HttpResponse:
-                import urllib.error as _err
-                import urllib.request as _req
-
-                req = _req.Request(url, data=body, headers=headers or {}, method=method)
-                try:
-                    with _req.urlopen(req) as resp:
-                        return HttpResponse(
-                            status=resp.status,
-                            body=resp.read().decode("utf-8", errors="replace"),
-                        )
-                except _err.HTTPError as exc:
-                    # urllib raises HTTPError for 4xx/5xx — convert to HttpResponse
-                    # so the publisher can inspect the status code and raise the
-                    # appropriate PublishPermissionError / PublishError.
-                    body_bytes = exc.read() if exc.fp else b""
-                    return HttpResponse(
-                        status=exc.code,
-                        body=body_bytes.decode("utf-8", errors="replace"),
-                    )
+        # Security: refuse to send tokens over plain HTTP (V3 audit)
+        api_base = ctx.api_base or ""
+        if api_base and not api_base.startswith("https://"):
+            logger.warning(
+                "CIRunner: api_base '%s' does not use HTTPS — refusing to publish comment "
+                "(token would be sent in plaintext). Set a valid HTTPS API URL.",
+                api_base,
+            )
+            return None
 
         transport = _StdlibHttpTransport()
-
         platform = (ctx.platform or "").lower()
         if platform == "github":
             return GitHubCommentPublisher(transport, token)

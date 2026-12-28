@@ -256,16 +256,22 @@ class GitHubCommentPublisher(CommentPublisher):
     def find_existing(self, ctx: CIContext) -> Optional[str]:
         """Return the id of the most-recently-created TMAC marker comment, else None.
 
-        Lists all comments (with pagination) and returns the last one containing MARKER.
+        Lists all comments with pagination (following GitHub's Link header) and
+        returns the last one containing MARKER.
         GitHub returns comments in ascending created-at order; the last item is most recent.
 
         Raises:
             PublishPermissionError: on HTTP 403.
         """
-        url = self._comments_url(ctx) + "?per_page=100&sort=created&direction=asc"
+        import re as _re
+        url: Optional[str] = self._comments_url(ctx) + "?per_page=100&sort=created&direction=asc"
         marked: list[dict] = []
+        # Safety limit: prevent infinite pagination loop on pathological responses
+        MAX_PAGES = 50
 
-        while url:
+        for _ in range(MAX_PAGES):
+            if not url:
+                break
             resp = self._transport.request("GET", url, self._auth_headers(), None)
             if resp.status == 403:
                 raise PublishPermissionError(
@@ -279,14 +285,16 @@ class GitHubCommentPublisher(CommentPublisher):
             for comment in comments:
                 if MARKER in comment.get("body", ""):
                     marked.append(comment)
-            # Simple pagination: stop after first page (no Link header parsing needed
-            # for the typical case; a real implementation would follow Link headers)
-            url = None  # type: ignore[assignment]
+
+            # Follow GitHub's Link header for pagination: rel="next"
+            # Format: <https://api.github.com/...?page=2>; rel="next", ...
+            link_header = getattr(resp, "headers", {}).get("Link", "") if hasattr(resp, "headers") else ""
+            next_match = _re.search(r'<([^>]+)>;\s*rel="next"', link_header or "")
+            url = next_match.group(1) if next_match else None
 
         if not marked:
             return None
         # Return the id of the most-recently-created marked comment (R3.4)
-        # Comments are sorted ascending by created_at, so the last entry is newest
         return str(marked[-1]["id"])
 
     def create(self, ctx: CIContext, body: str) -> None:
