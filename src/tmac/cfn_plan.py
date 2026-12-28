@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Optional
@@ -119,11 +120,29 @@ class CFNPlanScanner:
         issues: list[ScanIssue] = []
 
         # --- Step 1: Load the change set ---
+        import os as _os
+        # Size guard
+        MAX_CHANGE_SET_BYTES = 50 * 1024 * 1024  # 50 MB
+        try:
+            cs_size = _os.path.getsize(change_set_file)
+            if cs_size > MAX_CHANGE_SET_BYTES:
+                raise CFNPlanError(
+                    f"Change set file '{change_set_file}' is too large ({cs_size:,} bytes). "
+                    f"Maximum allowed: {MAX_CHANGE_SET_BYTES:,} bytes."
+                )
+        except OSError as e:
+            raise CFNPlanError(f"Cannot access change set file '{change_set_file}': {e}") from e
         try:
             with open(change_set_file, encoding="utf-8") as f:
                 change_set = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
             raise CFNPlanError(f"Cannot read change set file '{change_set_file}': {e}") from e
+
+        if not isinstance(change_set, dict):
+            raise CFNPlanError(
+                f"Change set file '{change_set_file}' is not a JSON object. "
+                "Expected the output of `aws cloudformation describe-change-set --output json`."
+            )
 
         changes = self._parse_changes(change_set)
         logger.debug("Change set has %d resource changes", len(changes))
@@ -145,7 +164,9 @@ class CFNPlanScanner:
         resource_map: dict[str, ResourceModel] = {r.name: r for r in all_resources}
 
         # --- Step 3: Filter to Added/Modified resources only ---
-        added_modified = [c for c in changes if c.action in (ChangeAction.ADD, ChangeAction.MODIFY, ChangeAction.IMPORT)]
+        added_modified = [c for c in changes if c.action in (
+            ChangeAction.ADD, ChangeAction.MODIFY, ChangeAction.IMPORT, ChangeAction.DYNAMIC
+        )]
         removed = [c for c in changes if c.action == ChangeAction.REMOVE]
 
         resources_to_scan: list[ResourceModel] = []
@@ -170,8 +191,21 @@ class CFNPlanScanner:
         # the full infrastructure graph which is not available from a change set.
         cfn_rules = [r for r in rules if r.id.startswith("TMAC-CFN-") and r.related_check is None]
 
+        from tmac.suppression_loader import load_suppressions, find_suppression as _find_sup
+        template_dir = os.path.dirname(os.path.abspath(template_file))
+        suppressions = load_suppressions(template_dir)
+
         matcher = Matcher()
-        findings = matcher.match(resources_to_scan, cfn_rules)
+        raw_findings = matcher.match(resources_to_scan, cfn_rules)
+
+        # Apply .tmac-suppressions.yaml
+        findings = []
+        for finding in raw_findings:
+            sup = _find_sup(suppressions, finding.rule_id, finding.resource_name, finding.resource_type) if suppressions else None
+            if sup:
+                logger.debug("cfn-plan: suppressed finding %s for %s", finding.rule_id, finding.resource_name)
+            else:
+                findings.append(finding)
 
         # --- Step 5: Count resolved threats (removed resources had how many threats?) ---
         resources_removed: list[ResourceModel] = []
@@ -192,7 +226,8 @@ class CFNPlanScanner:
             issues=issues,
             rules_loaded=len(cfn_rules),
             metadata=ScanMetadata(
-                scanned_directory=change_set_file,
+                # Use template_file as the scanned_directory for report context
+                scanned_directory=template_file,
                 execution_time_seconds=time.time() - start,
             ),
         )

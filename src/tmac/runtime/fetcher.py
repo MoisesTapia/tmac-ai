@@ -59,11 +59,20 @@ class RuntimeFetcher:
         self.external_id = external_id
         self.services = services or AVAILABLE_SERVICES
         self._session: Any = None
+        self._session_expiry: float = 0.0  # Unix timestamp; 0 = not set
 
     def _get_session(self) -> Any:
-        """Create or reuse a boto3 Session, with optional role assumption."""
+        """Create or reuse a boto3 Session, with optional role assumption.
+
+        For assumed-role sessions, the session is refreshed when the STS
+        credentials are within 5 minutes of expiry (default lifetime: 1h).
+        """
+        import time as _time
+        # Refresh if: session not created yet, OR assumed-role creds are near expiry
         if self._session is not None:
-            return self._session
+            if not self.role_arn or _time.time() < self._session_expiry - 300:
+                return self._session  # still valid (> 5 min remaining)
+            logger.debug("STS credentials near expiry — refreshing session")
 
         boto3 = self._boto3
         session = boto3.Session(
@@ -79,13 +88,24 @@ class RuntimeFetcher:
             }
             if self.external_id:
                 assume_kwargs["ExternalId"] = self.external_id
-            creds = sts.assume_role(**assume_kwargs)["Credentials"]
+            response = sts.assume_role(**assume_kwargs)
+            creds = response["Credentials"]
             session = boto3.Session(
                 aws_access_key_id=creds["AccessKeyId"],
                 aws_secret_access_key=creds["SecretAccessKey"],
                 aws_session_token=creds["SessionToken"],
                 region_name=self.region,
             )
+            # Store expiry as a Unix timestamp for comparison in future calls
+            expiry = creds.get("Expiration")
+            if expiry is not None:
+                try:
+                    import time as _t
+                    self._session_expiry = expiry.timestamp()
+                except Exception:
+                    # Fallback: assume 1 hour from now
+                    import time as _t
+                    self._session_expiry = _t.time() + 3600
 
         self._session = session
         return session

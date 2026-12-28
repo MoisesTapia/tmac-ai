@@ -12,10 +12,11 @@ from tmac.delta.models import ChangeAction, DeltaFinding, DeltaScanResult, Plann
 from tmac.engine.evaluator import Evaluator
 from tmac.engine.matcher import build_edge_index
 from tmac.engine.rule_loader import RuleLoader
-from tmac.models.finding import ScanMetadata, ScanStatistics
+from tmac.models.finding import ScanMetadata, ScanStatistics, SuppressedFinding
 from tmac.models.resource import ResourceModel
 from tmac.models.rule import ThreatRule
 from tmac.parsers.tfplan import TfplanParser
+from tmac.suppression_loader import find_suppression, load_suppressions
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +62,20 @@ class DeltaScanner:
         ignore_map = ignore_map or {}
 
         parser = TfplanParser()
-        # Validate the plan file first — raises DeltaScanError on any problem
         self._validate_plan_file(plan_file)
         changes = parser.parse_plan(plan_file)
+        # Skip entries where the address parser couldn't determine a valid resource type
+        changes = [c for c in changes if c.resource_type and c.resource_type != "module"]
 
         rules = self._rule_loader.load_rules(rules_dir)
         logger.debug("Loaded %d rules", len(rules))
+
+        # Load .tmac-suppressions.yaml from the plan file's directory
+        import os as _os
+        plan_dir = _os.path.dirname(_os.path.abspath(plan_file))
+        suppressions = load_suppressions(plan_dir)
+        if suppressions:
+            logger.debug("Loaded %d active suppressions from %s", len(suppressions), plan_dir)
 
         counts = {ChangeAction.create: 0, ChangeAction.update: 0,
                   ChangeAction.delete: 0, ChangeAction.replace: 0}
@@ -86,6 +95,18 @@ class DeltaScanner:
                 len(rules), change.address, change.action.value,
             )
             introduced, resolved = self._evaluate_change(change, rules)
+            # Apply .tmac-suppressions.yaml to introduced findings
+            if suppressions and introduced:
+                unsuppressed: List[DeltaFinding] = []
+                for finding in introduced:
+                    sup = find_suppression(
+                        suppressions, finding.rule_id, finding.resource_name, finding.resource_type
+                    )
+                    if sup:
+                        logger.debug("Suppressed delta finding %s for %s", finding.rule_id, finding.resource_name)
+                    else:
+                        unsuppressed.append(finding)
+                introduced = unsuppressed
             all_findings.extend(introduced)
             total_resolved += resolved
 

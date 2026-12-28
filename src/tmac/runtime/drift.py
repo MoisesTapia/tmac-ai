@@ -78,12 +78,32 @@ def _resource_key(r: ResourceModel) -> Tuple[str, str]:
     return (r.resource_type, r.name.lower().strip())
 
 
-def _attr_differs(iac_val, aws_val) -> bool:
+def _normalize_attr(val: object) -> object:
+    """Normalize attribute values for consistent drift comparison.
+
+    AWS APIs and Terraform can represent the same value in different types:
+    - Terraform: `encrypted = true` → Python `True` (bool)
+    - AWS API:   some services return `"true"` (string) or `1` (int)
+
+    This normalizer converts common type variations to a canonical form
+    so drift comparison doesn't produce false DRIFT findings.
+    """
+    if isinstance(val, str):
+        lower = val.lower()
+        if lower in ("true", "yes", "1"):
+            return True
+        if lower in ("false", "no", "0"):
+            return False
+    return val
+
+
+def _attr_differs(iac_val: object, aws_val: object) -> bool:
     """Return True when two attribute values are meaningfully different."""
-    # Normalize None / empty string
+    # Normalize None / empty-equivalent values
     if iac_val in (None, "", [], {}) and aws_val in (None, "", [], {}):
         return False
-    return iac_val != aws_val
+    # Normalize bool/string type confusion between Terraform and AWS APIs
+    return _normalize_attr(iac_val) != _normalize_attr(aws_val)
 
 
 class DriftDetector:

@@ -161,13 +161,26 @@ class TfplanParser(BaseParser):
     def _extract_resource_type_and_name(self, address: str) -> Tuple[str, str]:
         """Extract resource_type and resource_name from a tfplan address.
 
-        Simple:  'aws_s3_bucket.data'              → ('aws_s3_bucket', 'data')
-        Module:  'module.vpc.aws_subnet.private'   → ('aws_subnet', 'private')
+        Simple:  'aws_s3_bucket.data'                      → ('aws_s3_bucket', 'data')
+        Module:  'module.vpc.aws_subnet.private'           → ('aws_subnet', 'private')
+        Deep:    'module.a.module.b.aws_instance.web'      → ('aws_instance', 'web')
+
+        Guards against 'module.vpc' (2-part module-only address that lacks a resource
+        type): returns (address, address) so callers that check resource_type against
+        known rule types will produce zero matches, effectively skipping the entry.
         """
         parts = address.split(".")
         if len(parts) >= 2:
-            return parts[-2], parts[-1]
+            resource_type = parts[-2]
+            resource_name = parts[-1]
+            # Reject module-only addresses — their type would be "module" which
+            # is not a real resource type and would cause false rule matches.
+            if resource_type == "module" or resource_type.startswith("module."):
+                logger.debug("Skipping module-only address: %s", address)
+                return "", ""
+            return resource_type, resource_name
         # Fallback for malformed addresses
+        logger.debug("Malformed tfplan address (no dot): %s", address)
         return address, address
 
     def _map_action(self, actions: List[str]) -> Optional[ChangeAction]:

@@ -389,10 +389,11 @@ def compose(
 
 
 @cli.command()
-@click.option("--plan-file", "-p", required=True, type=click.Path(), help="Path to the tfplan.json or tofu show -json output.")
+@click.option("--plan-file", "-p", required=True, type=click.Path(exists=True), help="Path to the tfplan.json or tofu show -json output.")
 @click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), help="Output format.")
 @click.option("--output", "-o", type=click.Path(), help="Output file path.")
 @click.option("--rules-dir", type=click.Path(exists=True), help="Additional rules directory.")
+@click.option("--config", type=click.Path(), default=".tmac.yaml", help="Configuration file path (for extra rules_dir).")
 @click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="critical", show_default=True, help="Severity threshold for exit 1 (evaluated on introduced findings).")
 @click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]), default="all", show_default=True, help="Minimum severity to show in the report (does not affect exit code).")
 @click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
@@ -403,6 +404,7 @@ def plan(
     report: str,
     output: str,
     rules_dir: str,
+    config: str,
     fail_on: str,
     severity: str,
     quiet: bool,
@@ -433,10 +435,21 @@ def plan(
     threshold = (fail_on or "critical").lower()
     min_sev = severity or "all"
 
+    # Resolve rules_dir from --config if not explicitly set
+    from tmac.config import load_config, ConfigError
+    from pathlib import Path as _Path
+    effective_rules_dir = rules_dir
+    if not effective_rules_dir and config:
+        try:
+            cfg = load_config(config) if config and _Path(config).exists() else {}
+            effective_rules_dir = cfg.get("scan", {}).get("rules_dir") or effective_rules_dir
+        except ConfigError:
+            pass
+
     try:
         result = DeltaScanner().run(
             plan_file=plan_file,
-            rules_dir=rules_dir,
+            rules_dir=effective_rules_dir,
             verbose=verbose,
             min_severity="all",   # always fetch all; filter below for display (F-5 fix)
         )
@@ -639,7 +652,7 @@ def cfn_plan(
         metadata=result.metadata,
         statistics=ScanStatistics.from_findings(result.findings, total_resources=result.changes_analyzed),
         findings=result.findings,
-        files_scanned=result.changes_analyzed,
+        files_scanned=1,  # 1 template file was scanned (not the number of changes)
         rules_loaded=result.rules_loaded,
         issues=result.issues,
     )

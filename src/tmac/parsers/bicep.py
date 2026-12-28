@@ -380,28 +380,54 @@ def _skip_whitespace_and_comments(text: str, pos: int) -> int:
 
 
 def _find_matching_brace(text: str, start: int) -> int:
-    """Return the index of the closing } matching the { at start."""
+    """Return the index of the closing } matching the { at start.
+
+    Skips braces that appear inside single-quoted strings to avoid
+    premature depth-count changes from literal brace characters in values.
+    """
     depth = 0
-    for i in range(start, len(text)):
-        if text[i] == "{":
+    i = start
+    while i < len(text):
+        c = text[i]
+        if c == "'" and i > 0 and text[i - 1] != "\\":
+            # Enter a single-quoted string — skip to closing quote
+            i += 1
+            while i < len(text):
+                if text[i] == "'" and text[i - 1] != "\\":
+                    break
+                i += 1
+        elif c == "{":
             depth += 1
-        elif text[i] == "}":
+        elif c == "}":
             depth -= 1
             if depth == 0:
                 return i
+        i += 1
     return len(text) - 1
 
 
 def _find_matching_bracket(text: str, start: int) -> int:
-    """Return the index of the closing ] matching the [ at start."""
+    """Return the index of the closing ] matching the [ at start.
+
+    Skips brackets inside single-quoted strings.
+    """
     depth = 0
-    for i in range(start, len(text)):
-        if text[i] == "[":
+    i = start
+    while i < len(text):
+        c = text[i]
+        if c == "'" and i > 0 and text[i - 1] != "\\":
+            i += 1
+            while i < len(text):
+                if text[i] == "'" and text[i - 1] != "\\":
+                    break
+                i += 1
+        elif c == "[":
             depth += 1
-        elif text[i] == "]":
+        elif c == "]":
             depth -= 1
             if depth == 0:
                 return i
+        i += 1
     return len(text) - 1
 
 
@@ -446,10 +472,17 @@ def _extract_arm_ignores(content: str, name: str, rtype: str) -> list[str]:
 # ------------------------------------------------------------------
 
 def _build_arm_line_map(content: str) -> dict[str, int]:
-    """Map resource type → first line number in the ARM JSON source."""
+    """Map resource name → first line number in the ARM JSON source.
+
+    Previously keyed by resource type, which caused all resources of the same
+    type (e.g. multiple NSGs) to share the first one's line number.
+    Now keyed by name so each resource gets its own line.
+    """
     line_map: dict[str, int] = {}
-    for lineno, line in enumerate(content.splitlines(), start=1):
-        m = re.search(r'"type"\s*:\s*"([^"]+)"', line)
+    lines = content.splitlines()
+    for lineno, line in enumerate(lines, start=1):
+        # Match "name": "value" patterns
+        m = re.search(r'"name"\s*:\s*"([^"]+)"', line)
         if m and m.group(1) not in line_map:
             line_map[m.group(1)] = lineno
     return line_map

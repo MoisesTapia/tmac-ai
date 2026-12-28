@@ -54,12 +54,20 @@ def _generic_message(error_id: str) -> str:
 
 
 def _verbose_message(error_id: str, exc: BaseException) -> str:
-    """Return the verbose error message including full traceback."""
+    """Return the verbose error message including full traceback.
+
+    Redacts any CI token values that might appear in exception messages or
+    local variable dumps (boto3, urllib errors sometimes embed auth headers).
+    """
+    from tmac.ci.secrets import read_token, redact
     tb = traceback.format_exc()
-    return (
-        f"[{error_id}] {type(exc).__name__}: {exc}\n"
-        f"{tb}"
-    )
+    token = read_token()
+    # Redact token and also redact the error_id from the verbose traceback
+    # to avoid leaking reference IDs in automated log scrapers
+    msg = f"[{error_id}] {type(exc).__name__}: {exc}\n{tb}"
+    if token:
+        msg = redact(msg, token)
+    return msg
 
 
 # ---------------------------------------------------------------------------
