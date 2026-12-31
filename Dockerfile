@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# TMAC v2.6.0 — Official Docker image
+# TMAC v2.6.1 — Official Docker image
 #
 # R9.1: ENTRYPOINT is "tmac"; container args are forwarded to the CLI
 # R9.2: mount a directory and run `docker run tmac scan --dir /scan --output /out/report.html`

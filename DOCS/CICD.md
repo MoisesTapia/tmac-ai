@@ -1,4 +1,4 @@
-# CI/CD Integration — TMAC v2.6.0
+# CI/CD Integration — TMAC v2.6.1
 
 TMAC returns [structured exit codes](COMMANDS.md#exit-codes) based on finding severity, making it straightforward to block a pipeline when a change introduces new threats.
 
@@ -44,7 +44,7 @@ jobs:
         with:
           fetch-depth: 0          # required for delta mode
 
-      - uses: MoisesTapia/tmac-ai@v2.6.0
+      - uses: MoisesTapia/tmac-ai@v2.6.1
         with:
           format: all             # scan every IaC format in the diff (default)
           fail-on: high
@@ -65,7 +65,7 @@ jobs:
 | `comment` | `true` | Publish a PR comment with the findings summary. |
 | `report-format` | `md` | Report format: `md`, `html`, `json` (SARIF). |
 | `output` | workspace default | Report output path. |
-| `version` | (latest) | Pin `tmac-stride` version: `2.6.0`. |
+| `version` | (latest) | Pin `tmac-stride` version: `2.6.1`. |
 | `python-version` | `3.11` | Python version for installing tmac-stride. |
 
 The report is always uploaded as a workflow artifact regardless of the exit code.
@@ -110,27 +110,27 @@ For repositories with a single IaC format, use the specific format:
 
 ```yaml
 # Kubernetes only
-- uses: MoisesTapia/tmac-ai@v2.6.0
+- uses: MoisesTapia/tmac-ai@v2.6.1
   with:
     format: k8s
     dir: ./k8s
     fail-on: high
 
 # CloudFormation only
-- uses: MoisesTapia/tmac-ai@v2.6.0
+- uses: MoisesTapia/tmac-ai@v2.6.1
   with:
     format: cfn
     dir: ./stacks
     fail-on: high
 
 # Azure Bicep only
-- uses: MoisesTapia/tmac-ai@v2.6.0
+- uses: MoisesTapia/tmac-ai@v2.6.1
   with:
     format: bicep
     dir: ./azure
 
 # Docker Compose only
-- uses: MoisesTapia/tmac-ai@v2.6.0
+- uses: MoisesTapia/tmac-ai@v2.6.1
   with:
     format: compose
     dir: .
@@ -161,7 +161,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install TMAC
-        run: pip install tmac-stride==2.6.0
+        run: pip install tmac-stride==2.6.1
 
       - name: Scan Terraform
         run: tmac scan --dir ./infra --report json --output tmac.sarif --fail-on high
@@ -187,7 +187,7 @@ jobs:
 include:
   - project: MoisesTapia/tmac-ai
     file: /ci/gitlab/tmac.gitlab-ci.yml
-    ref: v2.6.0
+    ref: v2.6.1
 
 variables:
   TMAC_DIR: ./infra
@@ -207,7 +207,7 @@ tmac-threat-model:
   image: python:3.11-slim
   stage: security
   before_script:
-    - pip install --quiet tmac-stride==2.6.0
+    - pip install --quiet tmac-stride==2.6.1
   script:
     - tmac scan   --dir ./infra    --fail-on high    --report json --output infra.sarif
     - tmac k8s    --dir ./k8s      --fail-on high    --report json --output k8s.sarif
@@ -237,7 +237,7 @@ version: 0.2
 
 env:
   variables:
-    TMAC_VERSION: "2.6.0"
+    TMAC_VERSION: "2.6.1"
     TMAC_DIR: "."
     TMAC_FAIL_ON: "high"
     TMAC_FORMAT: "all"
@@ -289,7 +289,7 @@ pr:
 parameters:
   - name: tmacVersion
     type: string
-    default: "2.6.0"
+    default: "2.6.1"
   - name: format
     type: string
     default: "all"
@@ -342,7 +342,7 @@ pipeline {
     agent any
 
     environment {
-        TMAC_VERSION = '2.6.0'
+        TMAC_VERSION = '2.6.1'
         TMAC_DIR     = '.'
         TMAC_FAIL_ON = 'high'
         TMAC_FORMAT  = 'all'
@@ -405,17 +405,17 @@ agent {
 docker run --rm \
   -v $(pwd)/infra:/scan:ro \
   -v $(pwd)/output:/out \
-  moisetapia/tmac-stride:2.5.1 scan --dir /scan --output /out/report.html
+  moisetapia/tmac-stride:2.6.1 scan --dir /scan --output /out/report.html
 
 # Kubernetes scan
 docker run --rm \
   -v $(pwd)/k8s:/scan:ro \
-  moisetapia/tmac-stride:2.5.1 k8s --dir /scan --fail-on high
+  moisetapia/tmac-stride:2.6.1 k8s --dir /scan --fail-on high
 
 # Docker Compose scan
 docker run --rm \
   -v $(pwd):/scan:ro \
-  moisetapia/tmac-stride:2.5.1 compose --dir /scan --fail-on critical
+  moisetapia/tmac-stride:2.6.1 compose --dir /scan --fail-on critical
 ```
 
 ---
@@ -428,7 +428,7 @@ Add security gates before every commit — each hook is automatically skipped wh
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
-    rev: v2.6.0
+    rev: v2.6.1
     hooks:
       - id: tmac           # Terraform: *.tf, *.tofu
       - id: tmac-cfn       # CloudFormation: *.yaml, *.json

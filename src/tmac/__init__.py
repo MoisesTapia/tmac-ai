@@ -5,4 +5,4 @@ try:
     from importlib.metadata import version as _pkg_version
     __version__: str = _pkg_version("tmac-stride")
 except Exception:
-    __version__ = "2.6.0"  # fallback for editable installs without metadata
+    __version__ = "2.6.1"  # fallback for editable installs without metadata

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [2.6.1] — "El Tajín" — 2026-12-31
 
 ### Security
 - `tmac export pytm`: resource names, types, labels and descriptions from the scanned repository could inject Python code into the generated script.
@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GitHub Action: format aliases, non-PR events (now a full scan), `findings-count`, custom `output` path.
 - CI templates and docs (Azure, CodeBuild, Jenkins, GitLab): refs, full clone, exit code, PR comment variables.
 - `tmac plan` with a missing plan file exits 3, not 2.
+- `rules-manifest.yml` was an invalid workflow; it now runs and never pushes unsigned commits.
 
 ---
 

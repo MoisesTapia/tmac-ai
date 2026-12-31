@@ -1,4 +1,4 @@
-// TMAC Jenkins Pipeline — v2.6.0
+// TMAC Jenkins Pipeline — v2.6.1
 //
 // Declarative pipeline that runs TMAC on every pull request or branch push.
 // Saves the Markdown report as a build artifact.
@@ -27,7 +27,7 @@ pipeline {
 
     // ── Environment ─────────────────────────────────────────────────────
     environment {
-        TMAC_VERSION      = '2.6.0'
+        TMAC_VERSION      = '2.6.1'
         TMAC_DIR          = '.'
         TMAC_FORMAT       = 'all'          // all | terraform | cfn | k8s | bicep | compose
         TMAC_FAIL_ON      = 'high'         // critical | high | medium | low

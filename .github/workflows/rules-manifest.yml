@@ -93,7 +93,8 @@ jobs:
           "
 
       - name: Commit generated files (main branch only)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        # Only when the commit can be signed; pages.yml regenerates the manifest on deploy anyway.
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.HAS_GPG_KEY == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
