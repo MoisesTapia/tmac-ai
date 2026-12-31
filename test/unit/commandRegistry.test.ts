@@ -162,8 +162,8 @@ describe('CommandRegistryImpl', () => {
 
       registry.registerAll(context);
 
-      // 6 commands should push 6 disposables (5 original + tmac.importPytmReport)
-      expect(context.subscriptions).toHaveLength(6);
+      // 5 commands should push 5 disposables
+      expect(context.subscriptions).toHaveLength(5);
     });
   });
 

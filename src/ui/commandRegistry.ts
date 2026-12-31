@@ -20,7 +20,6 @@ import type { DiagnosticsManager } from './diagnosticsManager';
 import type { StatusBarManager } from './statusBarManager';
 import type { SidebarProvider } from './sidebarProvider';
 import { ScanEngine } from '../engine/scanEngine';
-import { parsePytmOutput } from '../core/pytmParser';
 
 // ---------------------------------------------------------------------------
 // Minimal OutputChannel subset (avoids hard dependency on vscode.OutputChannel)
@@ -93,10 +92,6 @@ export class CommandRegistryImpl implements CommandRegistry {
       vscode.commands.registerCommand(
         'tmac.revealFinding',
         this._handleRevealFinding.bind(this),
-      ),
-      vscode.commands.registerCommand(
-        'tmac.importPytmReport',
-        this._handleImportPytmReport.bind(this),
       ),
     );
   }
@@ -235,85 +230,6 @@ export class CommandRegistryImpl implements CommandRegistry {
         `TMAC: Could not open file: ${finding.location.fileUri}`,
       );
     }
-  }
-  /**
-   * tmac.importPytmReport — Import an OWASP pytm threat model output into TMAC.
-   *
-   * Supports three pytm output formats:
-   *   • JSON object  (pytm --json output.json)
-   *   • JSON array   (pytm threats database threats.json)
-   *   • Markdown     (pytm --report template.md | pandoc ...)
-   *
-   * Findings are merged into the diagnostics under a 'pytm' format slot —
-   * they coexist with IaC scan results without replacing them.
-   */
-  private async _handleImportPytmReport(): Promise<void> {
-    // 1. File picker
-    const uris = await vscode.window.showOpenDialog({
-      canSelectMany: false,
-      openLabel: 'Import pytm Report',
-      filters: {
-        'pytm reports': ['json', 'md', 'txt'],
-        'All Files': ['*'],
-      },
-      title: 'Import OWASP pytm Threat Model Report',
-    });
-    if (!uris || uris.length === 0) return;
-
-    const fileUri = uris[0];
-    this.deps.outputChannel.appendLine(`[TMAC] Importing pytm report: ${fileUri.fsPath}`);
-
-    // 2. Read file
-    let content: string;
-    try {
-      content = fs.readFileSync(fileUri.fsPath, 'utf8');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      await vscode.window.showErrorMessage(`TMAC: Cannot read file: ${msg}`);
-      return;
-    }
-
-    // 3. Workspace root for location fallback
-    const path = require('path') as typeof import('path');
-    const workspaceRoot =
-      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
-      path.dirname(fileUri.fsPath);
-
-    // 4. Parse
-    const result = parsePytmOutput(content, workspaceRoot);
-    if (!result.ok) {
-      this.deps.outputChannel.appendLine(`[TMAC] pytm parse error: ${result.error}`);
-      await vscode.window.showErrorMessage(`TMAC: Could not parse pytm report — ${result.error}`);
-      return;
-    }
-
-    // 5. Merge into diagnostics under 'pytm' format slot (non-destructive)
-    this.deps.diagnosticsManager.updateForFormat('pytm', result.findings);
-
-    // 6. Summary
-    const fmtLabel = result.source === 'json_output' ? 'pytm JSON output'
-      : result.source === 'threats_db' ? 'pytm threats database'
-      : 'pytm Markdown report';
-
-    const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
-    for (const f of result.findings) { counts[f.severity]++; }
-
-    this.deps.outputChannel.appendLine(
-      `[TMAC] Imported ${result.count} finding(s) from ${fmtLabel}. ` +
-      Object.entries(counts).filter(([, v]) => v > 0).map(([k, v]) => `${k}=${v}`).join(', '),
-    );
-
-    const topSev = counts.critical > 0 ? '🔴 Critical'
-      : counts.high > 0   ? '🟠 High'
-      : counts.medium > 0 ? '🟡 Medium' : '🔵 Low/Info';
-
-    const action = await vscode.window.showInformationMessage(
-      result.count === 0
-        ? `TMAC: pytm report imported — no findings (${fmtLabel}).`
-        : `TMAC: Imported ${result.count} pytm finding(s) · Top: ${topSev}`,
-      'Show Output',
-    );
-    if (action === 'Show Output') this.deps.outputChannel.show();
   }
 }
 

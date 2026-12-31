@@ -705,163 +705,6 @@ def cfn_plan(
 
 
 # ===========================================================================
-# `tmac import` — Command group for importing external threat model outputs
-#   tmac import pytm         → OWASP pytm reports
-#   tmac import threat-dragon → (future) OWASP Threat Dragon JSON
-# ===========================================================================
-
-@cli.group(name="import", invoke_without_command=True)
-@click.pass_context
-def import_group(ctx: click.Context) -> None:
-    """Import threat model outputs from other tools into TMAC.
-
-    \b
-    Supported sources:
-      tmac import pytm --file output.json   OWASP pytm (--json / threats db / Markdown)
-    """
-    if ctx.invoked_subcommand is None:
-        click.echo(ctx.get_help())
-
-
-def _run_import_pytm(
-    pytm_file: str,
-    report: str,
-    output: str | None,
-    fail_on: str,
-    severity: str,
-    quiet: bool,
-    no_color: bool,
-    verbose: bool,
-) -> None:
-    """Shared implementation for `tmac import pytm`."""
-    import os
-    if verbose:
-        logging.basicConfig(level=logging.DEBUG, force=True, format="%(levelname)s: %(message)s")
-    if no_color:
-        os.environ["NO_COLOR"] = "1"
-
-    from tmac.pytm_importer import parse_pytm_file
-    from tmac.models.finding import Finding, ScanResult, ScanStatistics, ScanMetadata
-    from tmac.reporters import get_reporter
-    from tmac.engine.severity import filter_by_min_severity as _filter_sev
-    from pathlib import Path as _PPath
-
-    parse_result = parse_pytm_file(pytm_file)
-    if not parse_result.ok:
-        click.echo(f"Error: {parse_result.error}", err=True)
-        sys.exit(3)
-
-    findings: list[Finding] = []
-    for pf in parse_result.findings:
-        try:
-            findings.append(Finding(
-                rule_id=pf.rule_id,
-                rule_name=pf.rule_name,
-                severity=pf.severity,
-                stride=pf.stride,
-                resource_type=pf.resource_type,
-                resource_name=pf.resource_name,
-                file_path=pf.file_path,
-                line_number=pf.line_number,
-                matched_attribute=pf.matched_attribute,
-                description=pf.description,
-                mitigation=pf.mitigation,
-                references=pf.references,
-                tags=pf.tags,
-            ))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Could not convert pytm finding %s: %s", pf.rule_id, exc)
-
-    threshold = (fail_on or "high").lower()
-    min_sev = severity or "all"
-    all_findings = findings
-    display_findings = _filter_sev(all_findings, min_sev)
-
-    stats = ScanStatistics.from_findings(display_findings, total_resources=len(display_findings))
-    metadata = ScanMetadata(scanned_directory=str(_PPath(pytm_file).parent))
-    scan_result = ScanResult(
-        findings=display_findings, statistics=stats, metadata=metadata,
-        suppressed_findings=[], issues=[],
-    )
-
-    fmt = report or "html"
-    out_file = output or f"pytm-report.{fmt}"
-    reporter = get_reporter(fmt)
-    try:
-        with open(out_file, "w", encoding="utf-8") as fh:
-            fh.write(reporter.generate(scan_result))
-    except OSError as exc:
-        click.echo(f"Error: cannot write report to '{out_file}': {exc}", err=True)
-        sys.exit(3)
-
-    if not quiet:
-        fmt_label = {
-            "json_output": "pytm --json output",
-            "threats_db": "pytm threats database",
-            "markdown": "pytm Markdown report",
-        }.get(parse_result.source_format, "pytm file")
-        click.echo(
-            f"pytm import: {len(display_findings)} finding(s) from {fmt_label}. "
-            f"Report saved to {out_file}"
-        )
-
-    _exit_with_code(all_findings, threshold)
-
-
-@import_group.command(name="pytm")
-@click.option("--file", "-f", "pytm_file", required=True, type=click.Path(exists=True),
-              help="pytm output file (.json from --json flag, threats DB, or Markdown report).")
-@click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), default="html",
-              show_default=True, help="Output report format.")
-@click.option("--output", "-o", type=click.Path(), default=None,
-              help="Output file path (default: pytm-report.<format>).")
-@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]),
-              default="high", show_default=True, help="Severity threshold for exit code 1.")
-@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]),
-              default="all", show_default=True, help="Minimum severity to include in report.")
-@click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
-@click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
-@click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
-def import_pytm(
-    pytm_file: str, report: str, output: str | None,
-    fail_on: str, severity: str, quiet: bool, no_color: bool, verbose: bool,
-) -> None:
-    """Import an OWASP pytm threat model output into TMAC.
-
-    Supported pytm output formats:
-
-    \b
-      Format A — pytm --json output.json  (JSON object with findings array)
-      Format B — pytm threats database    (JSON array of threat rules)
-      Format C — pytm Markdown report     (generated with --report template.md)
-
-    \b
-    Workflow:
-      ./tm.py --json pytm-output.json
-      tmac import pytm --file pytm-output.json --report html
-
-    Exit codes: 0 = clean  |  1 = findings above threshold  |  3 = error
-    """
-    _run_import_pytm(pytm_file, report, output, fail_on, severity, quiet, no_color, verbose)
-
-
-# Keep the old `import-pytm` name as a hidden alias for backward compatibility
-@cli.command(name="import-pytm", hidden=True)
-@click.option("--file", "-f", "pytm_file", required=True, type=click.Path(exists=True))
-@click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), default="html")
-@click.option("--output", "-o", type=click.Path(), default=None)
-@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]), default="high")
-@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]), default="all")
-@click.option("--quiet", "-q", is_flag=True)
-@click.option("--no-color", "no_color", is_flag=True)
-@click.option("--verbose", "-v", is_flag=True)
-def import_pytm_compat(pytm_file, report, output, fail_on, severity, quiet, no_color, verbose):
-    """Alias for 'tmac import pytm' (deprecated — use the new form)."""
-    click.echo("Note: 'tmac import-pytm' is deprecated. Use 'tmac import pytm'.", err=True)
-    _run_import_pytm(pytm_file, report, output, fail_on, severity, quiet, no_color, verbose)
-
-
-# ===========================================================================
 # `tmac export` — Command group for exporting TMAC data to other formats
 #   tmac export pytm         → OWASP pytm Python script
 #   tmac export threat-dragon → (future) OWASP Threat Dragon JSON
@@ -890,6 +733,8 @@ def export_group(ctx: click.Context) -> None:
               help="Output Python file (default: tm_<format>.py).")
 @click.option("--model-name", default=None,
               help="Name for the pytm TM() object (default: derived from directory).")
+@click.option("--simplify", "-s", is_flag=True,
+              help="Omit Boundaries (VPCs, subnets, NSGs) for a simpler model.")
 @click.option("--exclude", "-e", "exclude", multiple=True, type=click.STRING,
               help="Glob patterns to exclude (repeatable).")
 @click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
@@ -899,6 +744,7 @@ def export_pytm(
     iac_format: str,
     output: str | None,
     model_name: str | None,
+    simplify: bool,
     exclude: tuple,
     quiet: bool,
     verbose: bool,
@@ -911,13 +757,23 @@ def export_pytm(
     and threat reports.
 
     \b
+    Mapping (100+ resource types across AWS, Azure, GCP, K8s, Compose):
+      Boundary    VPC, subnet, security group, NSG, namespace, WAF
+      Datastore   RDS, DynamoDB, S3, Redis, CosmosDB, Kafka, SQS, secrets
+      Lambda      Lambda, Function App, Cloud Run, jobs, batch
+      LLM         Bedrock, SageMaker, Cognitive Services, Vertex AI
+      Actor       IAM user/group, service accounts, K8s RBAC roles
+      Server      Everything else (compute, APIs, load balancers, messaging)
+
+    \b
     Workflow:
       tmac export pytm --dir ./infra --iac-format terraform -o tm_infra.py
+      # Edit tm_infra.py: add protocols, data classifications, adjust elements
       python tm_infra.py --json pytm-output.json
-      tmac import pytm --file pytm-output.json --report html
+      # pytm produces architectural threats complementing TMAC's IaC findings
 
-    The generated script has placeholders you can refine (data flows,
-    classifications, control attributes) before running pytm.
+    Use --simplify to skip network boundaries (VPCs/subnets/NSGs) for a
+    more concise model focused on application-layer elements.
     """
     if verbose:
         logging.basicConfig(level=logging.DEBUG, force=True, format="%(levelname)s: %(message)s")
@@ -986,6 +842,7 @@ def export_pytm(
         model_name=name,
         model_description=desc,
         iac_format=iac_format,
+        simplify=simplify,
     )
 
     if not result.ok:
@@ -1011,7 +868,7 @@ def export_pytm(
         click.echo(
             f"Next steps:\n"
             f"  python {out_file} --json pytm-output.json\n"
-            f"  tmac import pytm --file pytm-output.json --report html"
+            f"  # pytm produces architectural threats complementing TMAC's IaC findings"
         )
 
 
