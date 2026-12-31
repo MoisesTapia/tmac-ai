@@ -1,130 +1,272 @@
 """pytm_exporter — generates OWASP pytm Python code from TMAC resource models.
 
 Reads an IaC directory (Terraform, CFN, Kubernetes, Bicep, Compose) using
-TMAC's parsers, maps each resource to the appropriate pytm element type, and
-emits a runnable tm.py Python script.
+TMAC's parsers and emits a runnable tm.py Python script using pytm's abstract
+element types.
 
-The generated script can then be run with pytm to produce:
-  ./tm_<name>.py --dfd | dot -Tpng -o dfd.png
-  ./tm_<name>.py --json output.json && tmac import pytm --file output.json
+Design principle
+────────────────
+Cloud provider resources are mapped to pytm's simple element vocabulary:
+  Server       — compute, APIs, load balancers, proxies
+  Datastore    — databases, caches, object storage, queues, streams
+  Lambda       — serverless functions, jobs, batch workers
+  LLM          — AI/ML services, generative AI
+  Actor        — human users, IAM identities, service accounts
+  Boundary     — VPCs, subnets, namespaces, security groups, WAFs
+  ExternalEntity — external third-party services
 
-Mapping strategy (conservative — it's better to over-classify than miss):
-  AWS/Azure compute (instance, function, lambda, ecs)   → Server or Lambda
-  Databases (rds, dynamodb, sql, postgres, redis, etc.) → Datastore
-  External APIs, CDN, load balancers                    → Server
-  Users, IAM, identity principals                       → Actor
-  VPCs, subnets, namespaces, security groups            → Boundary
-  LLM/AI services (Bedrock, OpenAI, Cognitive)          → LLM
-  Data flows: inferred from resource dependencies in the graph
-  Everything else                                       → Server (safe default)
+The mapping is intentionally conservative: when in doubt, use Server.
+Data flows are inferred from the TMAC dependency graph.
+
+Generated script workflow:
+  tmac export pytm --dir ./infra -o tm_infra.py
+  python tm_infra.py --json pytm-output.json
+  tmac import pytm --file pytm-output.json --report html
 """
 
 from __future__ import annotations
 
 import logging
-import textwrap
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Resource type → pytm element class mapping
-# ---------------------------------------------------------------------------
 
-# Sorted longest-match first so "aws_lambda_function" wins over "aws_lambda"
-_ELEMENT_MAP: list[tuple[str, str]] = [
-    # LLM / AI services
-    ("bedrock",          "LLM"),
-    ("sagemaker",        "LLM"),
-    ("cognitive",        "LLM"),
-    ("openai",           "LLM"),
-    ("anthropic",        "LLM"),
-    ("azure_ml",         "LLM"),
-    ("ai_service",       "LLM"),
-    # Lambda / serverless
-    ("lambda",           "Lambda"),
-    ("function_app",     "Lambda"),
-    ("aws_lambda",       "Lambda"),
-    # Datastores
-    ("rds",              "Datastore"),
-    ("dynamodb",         "Datastore"),
-    ("s3_bucket",        "Datastore"),
-    ("aurora",           "Datastore"),
-    ("redis",            "Datastore"),
-    ("elasticache",      "Datastore"),
-    ("sql",              "Datastore"),
-    ("postgres",         "Datastore"),
-    ("mysql",            "Datastore"),
-    ("mongo",            "Datastore"),
-    ("cosmos",           "Datastore"),
-    ("storage_account",  "Datastore"),
-    ("blob",             "Datastore"),
-    ("table_storage",    "Datastore"),
-    ("firestore",        "Datastore"),
-    ("bigtable",         "Datastore"),
-    ("datastore",        "Datastore"),
-    ("database",         "Datastore"),
-    ("db_instance",      "Datastore"),
-    ("db_cluster",       "Datastore"),
-    # Actors / identity
-    ("iam_user",         "Actor"),
-    ("iam_group",        "Actor"),
-    ("service_account",  "Actor"),
-    ("ad_user",          "Actor"),
-    ("actor",            "Actor"),
-    # Boundaries (network segregation)
-    ("vpc",              "Boundary"),
-    ("subnet",           "Boundary"),
-    ("namespace",        "Boundary"),
-    ("security_group",   "Boundary"),
-    ("vnet",             "Boundary"),
-    ("network_security", "Boundary"),
-    ("boundary",         "Boundary"),
-    ("availability_zone", "Boundary"),
-    # Everything else → Server (safe default)
+# ---------------------------------------------------------------------------
+# Comprehensive resource-type → (pytm_class, datastore_type, is_encrypted_check)
+# ---------------------------------------------------------------------------
+#
+# Matching is by substring — evaluated in order, longest match wins.
+# Covers: Terraform AWS/Azure/GCP, CloudFormation, Kubernetes, Docker Compose.
+#
+# Format: (substring, pytm_class, DatastoreType_or_None, notes)
+
+_RESOURCE_MAP: list[tuple[str, str, str | None, str]] = [
+    # ── LLM / AI ──────────────────────────────────────────────────────────
+    ("bedrock",             "LLM",       None,                "AWS Bedrock"),
+    ("sagemaker",           "LLM",       None,                "AWS SageMaker"),
+    ("comprehend",          "LLM",       None,                "AWS Comprehend"),
+    ("rekognition",         "LLM",       None,                "AWS Rekognition"),
+    ("textract",            "LLM",       None,                "AWS Textract"),
+    ("lex",                 "LLM",       None,                "AWS Lex"),
+    ("polly",               "LLM",       None,                "AWS Polly"),
+    ("transcribe",          "LLM",       None,                "AWS Transcribe"),
+    ("translate",           "LLM",       None,                "AWS Translate"),
+    ("personalize",         "LLM",       None,                "AWS Personalize"),
+    ("cognitive",           "LLM",       None,                "Azure Cognitive Services"),
+    ("openai",              "LLM",       None,                "OpenAI"),
+    ("anthropic",           "LLM",       None,                "Anthropic"),
+    ("vertexai",            "LLM",       None,                "GCP Vertex AI"),
+    ("vertex_ai",           "LLM",       None,                "GCP Vertex AI"),
+    ("aiplatform",          "LLM",       None,                "GCP AI Platform"),
+    ("machinelearning",     "LLM",       None,                "Azure ML"),
+    ("machine_learning",    "LLM",       None,                "Azure ML"),
+    ("mlworkspace",         "LLM",       None,                "Azure ML Workspace"),
+
+    # ── Lambda / Serverless ───────────────────────────────────────────────
+    ("aws_lambda",          "Lambda",    None,                "AWS Lambda"),
+    ("lambda_function",     "Lambda",    None,                "AWS Lambda"),
+    ("function_app",        "Lambda",    None,                "Azure Function App"),
+    ("google_cloudfunctions", "Lambda",  None,                "GCP Cloud Functions"),
+    ("cloud_function",      "Lambda",    None,                "GCP Cloud Functions"),
+    ("cloud_run",           "Lambda",    None,                "GCP Cloud Run"),
+    ("aws_sfn",             "Lambda",    None,                "AWS Step Functions"),
+    ("step_function",       "Lambda",    None,                "AWS Step Functions"),
+    ("k8s_job",             "Lambda",    None,                "Kubernetes Job"),
+    ("k8s_cronjob",         "Lambda",    None,                "Kubernetes CronJob"),
+    ("batch",               "Lambda",    None,                "AWS/Azure Batch"),
+
+    # ── Datastore — SQL ───────────────────────────────────────────────────
+    ("aws_db_instance",     "Datastore", "DatastoreType.SQL", "AWS RDS"),
+    ("aws_rds",             "Datastore", "DatastoreType.SQL", "AWS RDS"),
+    ("aurora",              "Datastore", "DatastoreType.SQL", "AWS Aurora"),
+    ("redshift",            "Datastore", "DatastoreType.SQL", "AWS Redshift"),
+    ("aws_docdb",           "Datastore", "DatastoreType.NOSQL", "AWS DocumentDB"),
+    ("Microsoft.Sql",       "Datastore", "DatastoreType.SQL", "Azure SQL"),
+    ("sqlserver",           "Datastore", "DatastoreType.SQL", "SQL Server"),
+    ("postgresql",          "Datastore", "DatastoreType.SQL", "PostgreSQL"),
+    ("mysql",               "Datastore", "DatastoreType.SQL", "MySQL"),
+    ("google_sql",          "Datastore", "DatastoreType.SQL", "GCP Cloud SQL"),
+    ("alloydb",             "Datastore", "DatastoreType.SQL", "GCP AlloyDB"),
+    ("spanner",             "Datastore", "DatastoreType.SQL", "GCP Spanner"),
+    ("DBforPostgre",        "Datastore", "DatastoreType.SQL", "Azure PostgreSQL"),
+    ("DBforMySQL",          "Datastore", "DatastoreType.SQL", "Azure MySQL"),
+    ("aws_neptune",         "Datastore", "DatastoreType.NOSQL", "AWS Neptune"),
+
+    # ── Datastore — NoSQL ─────────────────────────────────────────────────
+    ("dynamodb",            "Datastore", "DatastoreType.NOSQL", "AWS DynamoDB"),
+    ("cosmos",              "Datastore", "DatastoreType.NOSQL", "Azure Cosmos DB"),
+    ("mongodb",             "Datastore", "DatastoreType.NOSQL", "MongoDB"),
+    ("firestore",           "Datastore", "DatastoreType.NOSQL", "GCP Firestore"),
+    ("bigtable",            "Datastore", "DatastoreType.NOSQL", "GCP Bigtable"),
+    ("datastore",           "Datastore", "DatastoreType.NOSQL", "GCP Datastore"),
+    ("opensearch",          "Datastore", "DatastoreType.NOSQL", "AWS OpenSearch"),
+    ("elasticsearch",       "Datastore", "DatastoreType.NOSQL", "Elasticsearch"),
+    ("k8s_config_map",      "Datastore", "DatastoreType.NOSQL", "K8s ConfigMap"),
+
+    # ── Datastore — Cache ─────────────────────────────────────────────────
+    ("elasticache",         "Datastore", "DatastoreType.CACHE", "AWS ElastiCache"),
+    ("azure_cache",         "Datastore", "DatastoreType.CACHE", "Azure Cache for Redis"),
+    ("redis",               "Datastore", "DatastoreType.CACHE", "Redis"),
+    ("memcache",            "Datastore", "DatastoreType.CACHE", "Memcached"),
+    ("memorystore",         "Datastore", "DatastoreType.CACHE", "GCP Memorystore"),
+
+    # ── Datastore — File / Object storage ────────────────────────────────
+    ("aws_s3",              "Datastore", "DatastoreType.FILE", "AWS S3"),
+    ("s3_bucket",           "Datastore", "DatastoreType.FILE", "AWS S3"),
+    ("storage_account",     "Datastore", "DatastoreType.FILE", "Azure Storage"),
+    ("blob",                "Datastore", "DatastoreType.FILE", "Azure Blob"),
+    ("google_storage",      "Datastore", "DatastoreType.FILE", "GCP GCS"),
+    ("gcs",                 "Datastore", "DatastoreType.FILE", "GCP GCS"),
+    ("efs",                 "Datastore", "DatastoreType.FILE", "AWS EFS"),
+    ("fsx",                 "Datastore", "DatastoreType.FILE", "AWS FSx"),
+    ("google_filestore",    "Datastore", "DatastoreType.FILE", "GCP Filestore"),
+
+    # ── Datastore — Queue / Stream ────────────────────────────────────────
+    ("sqs",                 "Datastore", "DatastoreType.NOSQL", "AWS SQS"),
+    ("kinesis",             "Datastore", "DatastoreType.NOSQL", "AWS Kinesis"),
+    ("msk",                 "Datastore", "DatastoreType.NOSQL", "AWS MSK Kafka"),
+    ("service_bus",         "Datastore", "DatastoreType.NOSQL", "Azure Service Bus"),
+    ("event_hub",           "Datastore", "DatastoreType.NOSQL", "Azure Event Hub"),
+    ("pubsub",              "Datastore", "DatastoreType.NOSQL", "GCP Pub/Sub"),
+    ("kafka",               "Datastore", "DatastoreType.NOSQL", "Kafka"),
+    ("rabbitmq",            "Datastore", "DatastoreType.NOSQL", "RabbitMQ"),
+
+    # ── Datastore — Secrets / Config ──────────────────────────────────────
+    ("secretsmanager",      "Datastore", "DatastoreType.NOSQL", "AWS Secrets Manager"),
+    ("ssm_parameter",       "Datastore", "DatastoreType.NOSQL", "AWS SSM Parameter Store"),
+    ("key_vault",           "Datastore", "DatastoreType.NOSQL", "Azure Key Vault"),
+    ("google_secret",       "Datastore", "DatastoreType.NOSQL", "GCP Secret Manager"),
+    ("k8s_secret",          "Datastore", "DatastoreType.NOSQL", "K8s Secret"),
+
+    # ── Actor — Human / Identity ──────────────────────────────────────────
+    ("iam_user",            "Actor",     None,                "AWS IAM User"),
+    ("iam_group",           "Actor",     None,                "AWS IAM Group"),
+    ("service_account",     "Actor",     None,                "GCP/K8s Service Account"),
+    ("k8s_service_account", "Actor",     None,                "K8s Service Account"),
+    ("k8s_cluster_role",    "Actor",     None,                "K8s ClusterRole"),
+    ("k8s_role",            "Actor",     None,                "K8s Role"),
+    ("ad_user",             "Actor",     None,                "Azure AD User"),
+
+    # ── Boundary — Network isolation ─────────────────────────────────────
+    ("aws_vpc",             "Boundary",  None,                "AWS VPC"),
+    ("vpc",                 "Boundary",  None,                "Virtual Private Cloud"),
+    ("aws_subnet",          "Boundary",  None,                "AWS Subnet"),
+    ("subnet",              "Boundary",  None,                "Subnet"),
+    ("security_group",      "Boundary",  None,                "Security Group / Firewall"),
+    ("network_security",    "Boundary",  None,                "Azure NSG / GCP Firewall"),
+    ("vnet",                "Boundary",  None,                "Azure VNet"),
+    ("virtualNetwork",      "Boundary",  None,                "Azure VNet"),
+    ("k8s_namespace",       "Boundary",  None,                "K8s Namespace"),
+    ("k8s_network_policy",  "Boundary",  None,                "K8s NetworkPolicy"),
+    ("wafv2",               "Boundary",  None,                "AWS WAF"),
+    ("waf",                 "Boundary",  None,                "WAF"),
+    ("route_table",         "Boundary",  None,                "Route Table"),
+    ("internet_gateway",    "Boundary",  None,                "Internet Gateway"),
+    ("nat_gateway",         "Boundary",  None,                "NAT Gateway"),
+    ("vpc_endpoint",        "Boundary",  None,                "VPC Endpoint"),
+    ("availability_zone",   "Boundary",  None,                "Availability Zone"),
+    ("k8s_ingress",         "Boundary",  None,                "K8s Ingress"),
+
+    # ── Server — Compute ─────────────────────────────────────────────────
+    ("aws_instance",        "Server",    None,                "EC2 Instance"),
+    ("ec2",                 "Server",    None,                "EC2"),
+    ("autoscaling",         "Server",    None,                "Auto Scaling Group"),
+    ("launch_template",     "Server",    None,                "Launch Template"),
+    ("ecs",                 "Server",    None,                "ECS Service/Task"),
+    ("eks",                 "Server",    None,                "EKS Cluster"),
+    ("k8s_deployment",      "Server",    None,                "K8s Deployment"),
+    ("k8s_statefulset",     "Server",    None,                "K8s StatefulSet"),
+    ("k8s_daemonset",       "Server",    None,                "K8s DaemonSet"),
+    ("k8s_pod",             "Server",    None,                "K8s Pod"),
+    ("k8s_replicaset",      "Server",    None,                "K8s ReplicaSet"),
+    ("virtualMachine",      "Server",    None,                "Azure VM"),
+    ("compute_instance",    "Server",    None,                "GCP Compute Instance"),
+    ("google_compute",      "Server",    None,                "GCP Compute"),
+    ("container_instance",  "Server",    None,                "Azure Container Instance"),
+    ("managedCluster",      "Server",    None,                "AKS Cluster"),
+    ("google_container",    "Server",    None,                "GCP GKE"),
+    ("elastic_beanstalk",   "Server",    None,                "AWS Elastic Beanstalk"),
+    ("apprunner",           "Server",    None,                "AWS App Runner"),
+    ("lightsail",           "Server",    None,                "AWS Lightsail"),
+
+    # ── Server — APIs / Networking ────────────────────────────────────────
+    ("api_gateway",         "Server",    None,                "API Gateway"),
+    ("apigateway",          "Server",    None,                "API Gateway"),
+    ("apigw",               "Server",    None,                "API Gateway"),
+    ("apim",                "Server",    None,                "Azure API Management"),
+    ("apiManagement",       "Server",    None,                "Azure API Management"),
+    ("aws_lb",              "Server",    None,                "AWS Load Balancer"),
+    ("alb",                 "Server",    None,                "Application Load Balancer"),
+    ("elb",                 "Server",    None,                "Elastic Load Balancer"),
+    ("load_balancer",       "Server",    None,                "Load Balancer"),
+    ("frontDoor",           "Server",    None,                "Azure Front Door"),
+    ("application_gateway", "Server",    None,                "Azure App Gateway"),
+    ("cloudfront",          "Server",    None,                "AWS CloudFront CDN"),
+    ("cdn",                 "Server",    None,                "CDN"),
+    ("route53",             "Server",    None,                "AWS Route53 DNS"),
+    ("dns",                 "Server",    None,                "DNS"),
+    ("k8s_service",         "Server",    None,                "K8s Service"),
+
+    # ── Server — Auth / Identity ──────────────────────────────────────────
+    ("cognito",             "Server",    None,                "AWS Cognito"),
+    ("activeDirectory",     "Server",    None,                "Azure AD / Entra"),
+    ("identityPlatform",    "Server",    None,                "GCP Identity Platform"),
+
+    # ── Server — Messaging / Notifications ────────────────────────────────
+    ("sns",                 "Server",    None,                "AWS SNS"),
+    ("eventbridge",         "Server",    None,                "AWS EventBridge"),
+    ("event_grid",          "Server",    None,                "Azure Event Grid"),
+    ("google_pubsub",       "Server",    None,                "GCP Pub/Sub"),
+    ("notification",        "Server",    None,                "Notification Service"),
+
+    # ── Server — DevOps / CI/CD ───────────────────────────────────────────
+    ("codebuild",           "Server",    None,                "AWS CodeBuild"),
+    ("codepipeline",        "Server",    None,                "AWS CodePipeline"),
+    ("codecommit",          "Server",    None,                "AWS CodeCommit"),
+    ("codedeploy",          "Server",    None,                "AWS CodeDeploy"),
+    ("ecr",                 "Server",    None,                "AWS ECR"),
+    ("acr",                 "Server",    None,                "Azure Container Registry"),
+    ("google_artifact",     "Server",    None,                "GCP Artifact Registry"),
+
+    # ── Server — Web Apps ─────────────────────────────────────────────────
+    ("web/sites",           "Server",    None,                "Azure App Service"),
+    ("appservice",          "Server",    None,                "Azure App Service"),
+    ("aws_amplify",         "Server",    None,                "AWS Amplify"),
+    ("google_app_engine",   "Server",    None,                "GCP App Engine"),
+
+    # ── Compose services (heuristic by image/name) ────────────────────────
+    ("docker_service",      "Server",    None,                "Docker Compose service"),
 ]
 
-_DATASTORE_TYPES: dict[str, str] = {
-    "rds":        "DatastoreType.SQL",
-    "aurora":     "DatastoreType.SQL",
-    "dynamodb":   "DatastoreType.NOSQL",
-    "s3":         "DatastoreType.FILE",
-    "blob":       "DatastoreType.FILE",
-    "storage":    "DatastoreType.FILE",
-    "redis":      "DatastoreType.CACHE",
-    "elasticache": "DatastoreType.CACHE",
-    "mongo":      "DatastoreType.NOSQL",
-    "cosmos":     "DatastoreType.NOSQL",
-}
+# DatastoreType values that need the import
+_DS_TYPES_NEEDED = {"DatastoreType.SQL", "DatastoreType.NOSQL",
+                     "DatastoreType.FILE", "DatastoreType.CACHE",
+                     "DatastoreType.MEMORY"}
 
 
-def _element_class(resource_type: str) -> str:
-    rt_lower = resource_type.lower()
-    for fragment, cls in _ELEMENT_MAP:
-        if fragment in rt_lower:
-            return cls
-    return "Server"
-
-
-def _datastore_type(resource_type: str) -> str | None:
-    rt_lower = resource_type.lower()
-    for fragment, ds_type in _DATASTORE_TYPES.items():
-        if fragment in rt_lower:
-            return ds_type
-    return None
+def _classify_resource(resource_type: str) -> tuple[str, str | None]:
+    """Return (pytm_class, DatastoreType_or_None) for a resource type string."""
+    rt = resource_type  # keep original case for things like "Microsoft.Sql/servers"
+    rt_lower = rt.lower()
+    for fragment, cls, ds_type, _ in _RESOURCE_MAP:
+        if fragment.lower() in rt_lower:
+            return cls, ds_type
+    return "Server", None  # safe default
 
 
 def _safe_var(name: str, suffix: str = "") -> str:
-    """Convert a resource name + optional type suffix to a safe Python variable identifier."""
-    import re
+    """Convert a resource name + optional type suffix to a safe Python identifier."""
     base = re.sub(r"[^a-zA-Z0-9_]", "_", name)
     if suffix:
-        suf = re.sub(r"[^a-zA-Z0-9_]", "_", suffix.rsplit("/", 1)[-1].rsplit("_", 1)[-1])
+        # Use only the last segment of the type (e.g. "storageAccounts" from
+        # "Microsoft.Storage/storageAccounts") to keep names short.
+        suf = re.sub(r"[^a-zA-Z0-9_]", "_",
+                     suffix.rsplit("/", 1)[-1].rsplit("::", 1)[-1])
         base = f"{base}_{suf}"
-    if base and base[0].isdigit():
-        base = "_" + base
-    return base or "_resource"
+    return ("_" + base) if (base and base[0].isdigit()) else (base or "_resource")
 
 
 # ---------------------------------------------------------------------------
@@ -142,8 +284,8 @@ class PytmExportResult:
 
 
 def export_to_pytm(
-    resources: list[Any],      # list[ResourceModel]
-    graph_edges: list[tuple[str, str, str]],  # [(from_name, to_name, label)]
+    resources: list[Any],
+    graph_edges: list[tuple[str, str, str]],
     model_name: str = "TMAC Threat Model",
     model_description: str = "Generated by tmac export pytm",
     iac_format: str = "terraform",
@@ -152,8 +294,7 @@ def export_to_pytm(
 
     Args:
         resources:        ResourceModel list from a TMAC scan.
-        graph_edges:      List of (source_name, target_name, edge_label) tuples
-                          from the TMAC graph builder.
+        graph_edges:      (source_name, target_name, edge_label) tuples from TMAC graph.
         model_name:       Name for the pytm TM() object.
         model_description: Description for the TM.
         iac_format:       IaC format that was scanned (for annotation comment).
@@ -164,14 +305,9 @@ def export_to_pytm(
     if not resources:
         return PytmExportResult(ok=False, error="No resources found to export.")
 
-    lines: list[str] = []
-    var_map: dict[str, str] = {}       # resource_name → python var name
-    boundaries: set[str] = set()       # boundary var names
-    boundary_resources: list[Any] = []
-    normal_resources: list[Any] = []
-
-    # Separate boundaries from other elements
-    seen_vars: dict[str, int] = {}  # for deduplication
+    # --- Classify all resources ---
+    var_map: dict[str, str] = {}
+    seen_vars: dict[str, int] = {}
 
     def unique_var(name: str, rtype: str) -> str:
         base = _safe_var(name, rtype)
@@ -179,21 +315,34 @@ def export_to_pytm(
         seen_vars[base] = count + 1
         return base if count == 0 else f"{base}_{count}"
 
-    for r in resources:
-        cls = _element_class(r.resource_type)
-        if cls == "Boundary":
-            boundary_resources.append(r)
-        else:
-            normal_resources.append(r)
+    boundaries: list[Any] = []
+    elements: list[Any] = []
+    ds_types_used: set[str] = set()
 
-    # Header
+    for r in resources:
+        cls, ds_type = _classify_resource(r.resource_type)
+        if cls == "Boundary":
+            boundaries.append((r, cls, ds_type))
+        else:
+            elements.append((r, cls, ds_type))
+        if ds_type:
+            ds_types_used.add(ds_type)
+
+    # --- Build script lines ---
+    lines: list[str] = []
+
     lines.append("#!/usr/bin/env python3")
     lines.append(f"# Generated by: tmac export pytm (iac_format={iac_format})")
-    lines.append("# Run: python tm_model.py --json output.json")
-    lines.append("#      tmac import pytm --file output.json")
+    lines.append("# Reference: https://github.com/OWASP/pytm")
+    lines.append("#")
+    lines.append("# Next steps:")
+    lines.append("#   1. Review element classifications below and adjust as needed")
+    lines.append("#   2. Add Data() objects and assign to Dataflows")
+    lines.append("#   3. python tm_model.py --json pytm-output.json")
+    lines.append("#   4. tmac import pytm --file pytm-output.json --report html")
     lines.append("")
     lines.append("from pytm import (")
-    lines.append("    TM, Server, Datastore, Dataflow, Boundary,")
+    lines.append("    TM, Server, Datastore, Dataflow, Boundary, ExternalEntity,")
     lines.append("    Actor, Lambda, LLM, Data, Classification, DatastoreType,")
     lines.append(")")
     lines.append("")
@@ -207,86 +356,101 @@ def export_to_pytm(
     lines.append("")
 
     # Boundaries
-    if boundary_resources:
-        lines.append("# ── Boundaries (VPCs, subnets, namespaces) ──────────────────────────")
-        for r in boundary_resources:
+    if boundaries:
+        lines.append("# ── Trust Boundaries ────────────────────────────────────────────────")
+        lines.append("# VPCs, subnets, namespaces, security groups, NSGs")
+        for r, cls, _ in boundaries:
             var = unique_var(r.name, r.resource_type)
             var_map[r.name] = var
-            boundaries.add(var)
             safe_rname = r.name.replace('"', "'")
             lines.append(f'{var} = Boundary("{safe_rname}")')
+            lines.append(f"# {r.resource_type}")
         lines.append("")
 
-    # Determine which element classes are used for imports comment
-    classes_used: set[str] = set()
+    # Elements by class grouping for readability
+    class_order = ["Actor", "LLM", "Lambda", "Datastore", "Server"]
+    class_groups: dict[str, list] = {c: [] for c in class_order}
+    for item in elements:
+        cls = item[1]
+        class_groups.get(cls, class_groups["Server"]).append(item)
 
-    # Elements
-    lines.append("# ── Elements ────────────────────────────────────────────────────────")
-    for r in normal_resources:
-        cls = _element_class(r.resource_type)
-        classes_used.add(cls)
-        var = unique_var(r.name, r.resource_type)
-        var_map[r.name] = var
-        safe_rname = r.name.replace('"', "'")
+    class_labels = {
+        "Actor":     "Actors — IAM users, service accounts, roles",
+        "LLM":       "LLM / AI Services",
+        "Lambda":    "Lambda / Serverless / Jobs",
+        "Datastore": "Datastores — databases, caches, queues, storage",
+        "Server":    "Servers — compute, APIs, load balancers, messaging",
+    }
 
-        lines.append(f'{var} = {cls}("{safe_rname}")')
+    for cls in class_order:
+        group = class_groups[cls]
+        if not group:
+            continue
+        lines.append(f"# ── {class_labels[cls]} {'─' * max(0, 56 - len(class_labels[cls]))}")
+        for r, rcls, ds_type in group:
+            var = unique_var(r.name, r.resource_type)
+            var_map[r.name] = var
+            safe_rname = r.name.replace('"', "'")
+            lines.append(f'{var} = {rcls}("{safe_rname}")')
+            lines.append(f"# {r.resource_type}")
 
-        # Add type annotation comment
-        lines.append(f"# resource_type: {r.resource_type}")
-
-        # Class-specific properties
-        if cls == "Datastore":
-            ds_type = _datastore_type(r.resource_type)
-            if ds_type:
+            if rcls == "Datastore" and ds_type:
                 lines.append(f"{var}.type = {ds_type}")
-            # Check for encryption attributes
-            attrs = r.attributes or {}
-            encrypted = (
-                attrs.get("storage_encrypted") or
-                attrs.get("encrypted") or
-                attrs.get("supportsHttpsTrafficOnly") or
-                attrs.get("enableEncryption")
-            )
-            if encrypted is True:
-                lines.append(f"{var}.isEncrypted = True")
+                # Encrypted check
+                attrs = r.attributes or {}
+                encrypted = any([
+                    attrs.get("storage_encrypted"),
+                    attrs.get("encrypted"),
+                    attrs.get("supportsHttpsTrafficOnly"),
+                    attrs.get("enableEncryption"),
+                    attrs.get("encryption") not in (None, False, "Disabled"),
+                ])
+                if encrypted:
+                    lines.append(f"{var}.isEncrypted = True")
 
-        elif cls == "Server":
-            # Check if hardened
-            attrs = r.attributes or {}
-            hardened = attrs.get("controls", {})
-            if isinstance(hardened, dict) and hardened.get("isHardened"):
-                lines.append(f"{var}.controls.isHardened = True")
+            elif rcls == "Server":
+                attrs = r.attributes or {}
+                # Mark as third-party if it's an external service
+                if any(k in r.resource_type.lower() for k in ["cloudfront", "cdn", "route53"]):
+                    lines.append(f"{var}.isThirdParty = True")
 
-        elif cls == "LLM":
-            attrs = r.attributes or {}
-            lines.append(f"{var}.isThirdParty = True")
-            # Check if data handling attributes suggest PII
-            lines.append(f"# TODO: set {var}.processesPersonalData, hasContentFiltering, etc.")
+            elif rcls == "LLM":
+                lines.append(f"{var}.isThirdParty = True")
+                lines.append(f"# TODO: set {var}.processesPersonalData, hasContentFiltering, etc.")
 
         lines.append("")
 
-    # Data flows from graph edges
+    # Data flows
     flow_count = 0
     if graph_edges:
         lines.append("# ── Data Flows ──────────────────────────────────────────────────────")
+        lines.append("# Inferred from IaC resource dependencies (resource_id references).")
+        lines.append("# Review and add protocol/dstPort/data attributes as needed.")
         for src_name, dst_name, label in graph_edges:
-            # Match edge names against both original resource names and variable names
-            src_var = var_map.get(src_name) or var_map.get(src_name.split("/")[-1])
-            dst_var = var_map.get(dst_name) or var_map.get(dst_name.split("/")[-1])
+            # Resolve edge endpoints — edges may reference the resource name directly
+            # or a shortened form (last path segment)
+            src_var = var_map.get(src_name) or var_map.get(src_name.rsplit("/", 1)[-1])
+            dst_var = var_map.get(dst_name) or var_map.get(dst_name.rsplit("/", 1)[-1])
             if not src_var or not dst_var:
                 continue
-            safe_label = (label or f"{src_name} → {dst_name}").replace('"', "'")
+            safe_label = (label or f"→ {dst_name}").replace('"', "'")
             flow_var = f"flow_{_safe_var(src_name)}_to_{_safe_var(dst_name)}"
             lines.append(f'{flow_var} = Dataflow({src_var}, {dst_var}, "{safe_label}")')
+            lines.append(f"# {flow_var}.protocol = 'HTTPS'")
+            lines.append(f"# {flow_var}.dstPort = 443")
             flow_count += 1
         lines.append("")
-
-    if not graph_edges:
+    else:
         lines.append("# ── Data Flows ──────────────────────────────────────────────────────")
-        lines.append("# No dependency edges detected. Add Dataflow() declarations here.")
-        lines.append("# Example:")
-        for r in normal_resources[:2]:
-            lines.append(f"#   {_safe_var(r.name)}")
+        lines.append("# No dependency edges detected automatically. Add Dataflow() declarations")
+        lines.append("# for each meaningful data exchange between elements. Example:")
+        if len(elements) >= 2:
+            v1 = var_map.get(elements[0][0].name)
+            v2 = var_map.get(elements[1][0].name)
+            if v1 and v2:
+                lines.append(f"# flow1 = Dataflow({v1}, {v2}, 'requests')")
+                lines.append(f"# flow1.protocol = 'HTTPS'")
+                lines.append(f"# flow1.dstPort = 443")
         lines.append("")
 
     lines.append("tm.process()")
@@ -296,7 +460,7 @@ def export_to_pytm(
     return PytmExportResult(
         ok=True,
         code=code,
-        resource_count=len(normal_resources),
-        boundary_count=len(boundary_resources),
+        resource_count=len(elements),
+        boundary_count=len(boundaries),
         flow_count=flow_count,
     )
