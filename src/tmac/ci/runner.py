@@ -1,4 +1,4 @@
-"""CI orchestrator for TMAC v2.4.0.
+"""CI orchestrator for TMAC v2.6.0.
 
 This module houses the `CIContext` dataclass, the `ci_context_from_env()`
 detection helper, and the `CIRunner` orchestration class.
@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 
 # CIContext is defined (and already imported by publisher + tests) in publisher.py.
@@ -52,9 +53,16 @@ class _StdlibHttpTransport(HttpTransport):
         req = _req.Request(url, data=body, headers=headers or {}, method=method)
         try:
             with _req.urlopen(req, timeout=_HTTP_TIMEOUT_SECONDS) as resp:
+                # CI-BUG-01 fix: capture response headers so find_existing()
+                # can follow the GitHub/GitLab Link header for pagination.
+                raw_headers: dict[str, str] = {}
+                if hasattr(resp, "headers") and resp.headers:
+                    for key in resp.headers.keys():
+                        raw_headers[key] = resp.headers[key]
                 return HttpResponse(
                     status=resp.status,
                     body=resp.read().decode("utf-8", errors="replace"),
+                    headers=raw_headers,
                 )
         except _err.HTTPError as exc:
             # urllib raises HTTPError for 4xx/5xx — convert to HttpResponse
@@ -252,9 +260,8 @@ def _extract_github_pr_number() -> str | None:
             # Size guard: GitHub event payloads are normally < 1MB.
             # An abnormally large file (e.g. in a self-hosted runner or spoofed
             # environment) could cause DoS via json.load().
-            import os as _os2
             MAX_EVENT_BYTES = 5 * 1024 * 1024  # 5 MB
-            if _os2.path.exists(event_path) and _os2.path.getsize(event_path) > MAX_EVENT_BYTES:
+            if os.path.exists(event_path) and os.path.getsize(event_path) > MAX_EVENT_BYTES:
                 logger.warning(
                     "GITHUB_EVENT_PATH '%s' is unusually large (>5MB) — skipping PR number extraction",
                     event_path,
@@ -425,6 +432,8 @@ class CIRunner:
         lenient: bool = False,
         iac_format: str = "terraform",
         suggest_fixes: bool = False,
+        quiet: bool = False,    # CI-BUG-07 fix
+        verbose: bool = False,  # CI-BUG-08 fix
     ) -> int:
         """Run the CI pipeline and return the findings-based exit code.
 
@@ -483,6 +492,7 @@ class CIRunner:
                 exclude=exclude,
                 token=token,
                 delta_only=delta_only,
+                verbose=verbose,  # CI-BUG-08 fix
             )
             if result is None:
                 return 3
@@ -558,7 +568,13 @@ class CIRunner:
         # the file so the report is available locally (R4.3).
         # ------------------------------------------------------------------
         reporter = self._build_reporter(fmt)
-        report_content = reporter.generate(result)
+        try:
+            report_content = reporter.generate(result)
+        except Exception as exc:
+            # CI-BUG-04 fix: serialization errors in reporter must not crash the pipeline.
+            msg = _secrets.redact(f"Could not generate report: {exc}", token)
+            print(f"Warning: {msg}", file=sys.stderr)
+            report_content = "<!-- TMAC: report generation failed -->\n"
         try:
             with open(out_file, "w", encoding="utf-8") as fh:
                 fh.write(report_content)
@@ -628,7 +644,13 @@ class CIRunner:
                 logger.warning("CIRunner: AI remediation failed — %s", exc)
                 # Never block the pipeline because of AI failures
 
-        body = formatter.format(result, comment_ctx, suggestions=ai_suggestions)
+        try:
+            body = formatter.format(result, comment_ctx, suggestions=ai_suggestions)
+        except Exception as exc:
+            # CI-BUG-05 fix: formatter crash must not propagate.
+            msg = _secrets.redact(f"Could not format comment: {exc}", token)
+            logger.warning("CIRunner: %s", msg)
+            body = f"<!-- tmac:pr-comment:v1 -->\n⚠️ TMAC comment formatting failed: {msg}\n"
         if result.issues:
             body += (
                 f"\n\n> ⚠️ **Incomplete scan:** {len(result.issues)} file(s)/rule(s) could not be "
@@ -655,7 +677,9 @@ class CIRunner:
                         file=sys.stderr,
                     )
                     # Artifact retained; do not change exit code (R3.7, R6.6)
-                except PublishError as exc:
+                except (PublishError, ConnectionError, OSError) as exc:
+                    # CI-BUG-02 fix: ConnectionError from _StdlibHttpTransport was
+                    # not caught here, causing unhandled crash on DNS/network failure.
                     msg = _secrets.redact(str(exc), token)
                     print(
                         f"Warning: Comment publish failed: {msg}",
@@ -693,6 +717,7 @@ class CIRunner:
         exclude: list[str],
         token: str,
         delta_only: bool,
+        verbose: bool = False,  # CI-BUG-08 fix
     ) -> ScanResult | None:
         """Scan all IaC formats, merge findings into one ScanResult.
 
@@ -730,6 +755,11 @@ class CIRunner:
                     )
                 except GitRefError:
                     continue  # Skip formats where ref resolution fails
+                except subprocess.CalledProcessError as exc:
+                    # CI-BUG-06 fix: git not installed or corrupt repo raises
+                    # CalledProcessError — treat as no changed files for this format.
+                    logger.warning("CIRunner[all]: git diff failed for %s: %s", fmt, exc)
+                    continue
 
                 if not changed:
                     continue
@@ -747,6 +777,7 @@ class CIRunner:
                     directory=directory,
                     exclude_patterns=exclude,
                     include_paths=include_paths,
+                    verbose=verbose,  # CI-BUG-08 fix
                 )
             except ScanError as exc:
                 msg = _secrets.redact(str(exc), token)

@@ -48,6 +48,9 @@ _NON_MANIFEST_PATTERNS = re.compile(
 # Maximum rendered template size (10 MB)
 _MAX_TEMPLATE_BYTES = 10 * 1024 * 1024
 
+# Maximum YAML anchor definitions (alias bomb protection — same limit as other parsers)
+_MAX_YAML_ANCHORS = 200
+
 
 # ---------------------------------------------------------------------------
 # Simplified Go template renderer
@@ -212,6 +215,19 @@ class _GoTemplateRenderer:
             return str(current)
         if isinstance(current, str):
             return current
+        # HELM-BUG-005 fix: lists (e.g. cap_add: [SYS_ADMIN]) must not silently
+        # become "". Serialize to inline YAML so security-critical list values
+        # (capabilities, env vars) survive rendering and are evaluable by rules.
+        if isinstance(current, list):
+            # Inline YAML list: [item1, item2] — readable by yaml.safe_load
+            return "[" + ", ".join(
+                ("true" if v is True else "false" if v is False else str(v))
+                for v in current
+            ) + "]"
+        if isinstance(current, dict):
+            # Return empty string for dicts — they should be expanded as YAML blocks
+            # by the template logic, not inline here.
+            return ""
         return ""
 
 
@@ -366,7 +382,18 @@ class HelmParser(BaseParser):
             return []
 
         docs: List[str] = []
+        resolved_templates_dir = templates_dir.resolve()
         for tmpl_file in sorted(templates_dir.rglob("*.yaml")) + sorted(templates_dir.rglob("*.yml")):
+            # HELM-BUG-009 fix: reject symlinks that escape the templates/ directory
+            try:
+                tmpl_resolved = tmpl_file.resolve()
+                if not str(tmpl_resolved).startswith(str(resolved_templates_dir)):
+                    logger.warning(
+                        "Skipping template outside chart: %s → %s", tmpl_file, tmpl_resolved
+                    )
+                    continue
+            except (OSError, ValueError):
+                continue
             if _NON_MANIFEST_PATTERNS.match(tmpl_file.name):
                 continue
             try:
@@ -379,8 +406,12 @@ class HelmParser(BaseParser):
                 for doc in rendered.split("\n---\n"):
                     if doc.strip():
                         docs.append(doc)
+            except (OSError, UnicodeDecodeError) as e:
+                # HELM-BUG-008 fix: I/O errors are always worth logging at WARNING.
+                logger.warning("Failed to read template %s: %s", tmpl_file, e)
             except Exception as e:
-                logger.debug("Failed to render template %s: %s", tmpl_file, e)
+                # Rendering errors (regex failures, encoding) at WARNING for visibility.
+                logger.warning("Failed to render template %s: %s", tmpl_file, e)
 
         return docs
 
@@ -414,6 +445,9 @@ class HelmParser(BaseParser):
                 file_path=f"<helm:{chart_name}>",
                 line_map=line_map,
                 content=doc_str,
+                # HELM-BUG-006 fix: build comment_ignores from the rendered content
+                # so # tmac:ignore[...] in templates is honoured.
+                comment_ignores=k8s_parser._comment_ignores(doc_str, line_map),
             )
             if resource is not None:
                 # Tag with Helm chart metadata
@@ -429,12 +463,44 @@ class HelmParser(BaseParser):
 
     @staticmethod
     def _load_yaml_file(path: str) -> Any:
-        """Load a YAML file, returning None on failure."""
+        """Load a YAML file, returning None on failure.
+
+        HELM-BUG-001 fix: check for YAML alias bombs before parsing.
+        Values files and Chart.yaml are as much of an attack surface as
+        templates — a malicious chart with hundreds of anchors in values.yaml
+        could cause memory exhaustion via yaml.safe_load() alias expansion.
+        """
         try:
             with open(path, encoding="utf-8") as f:
-                return yaml.safe_load(f)
+                content = f.read()
         except Exception as e:
-            logger.debug("Could not load YAML file %s: %s", path, e)
+            logger.debug("Could not read file %s: %s", path, e)
+            return None
+
+        # HELM-BUG-001: check for alias bomb before parsing
+        anchor_count = content.count("&")
+        alias_count = content.count("*")
+        if max(anchor_count, alias_count) > _MAX_YAML_ANCHORS:
+            import re as _re_ab
+            real_anchors = len(_re_ab.findall(r"&[a-zA-Z0-9_-]+", content))
+            real_aliases = len(_re_ab.findall(r"\*[a-zA-Z0-9_-]+", content))
+            if max(real_anchors, real_aliases) > _MAX_YAML_ANCHORS:
+                logger.warning(
+                    "Skipping %s: too many YAML anchors/aliases (%d anchors, %d aliases) "
+                    "— possible alias bomb. Limit: %d.",
+                    path, real_anchors, real_aliases, _MAX_YAML_ANCHORS,
+                )
+                return None
+
+        # HELM-BUG-002: check file size (redundant but explicit guard before parse)
+        if len(content.encode("utf-8")) > _MAX_TEMPLATE_BYTES:
+            logger.warning("Skipping large YAML file: %s (%d bytes)", path, len(content))
+            return None
+
+        try:
+            return yaml.safe_load(content)
+        except Exception as e:
+            logger.debug("Could not parse YAML file %s: %s", path, e)
             return None
 
     @staticmethod

@@ -563,22 +563,52 @@ def helm_scan(
 
     from tmac.parsers.helm import HelmParser
     from tmac.scanner import Scanner, ScanError
+    from tmac.config import load_config, ConfigError, get_format_config
 
-    parser = HelmParser()
-    _extra_values = list(values_files)
+    # HELM-CLI-001 fix: load .tmac.yaml and honour k8s.fail_on / k8s.severity
+    if config and config != ".tmac.yaml" and not _Path(config).exists():
+        click.echo(f"Warning: config file not found: {config!r} — using defaults.", err=True)
+        cfg: dict = {}
+    else:
+        try:
+            cfg = load_config(config) if config else {}
+        except ConfigError as exc:
+            click.echo(str(exc), err=True)
+            sys.exit(3)
 
-    if _extra_values:
-        def _parse_with_values(fp):
-            chart_dir = str(_Path(fp).parent)
-            return parser._parse_chart(chart_dir, fp, extra_values=_extra_values)
+    # Helm renders to K8s YAML, so it uses the 'k8s' config section
+    scan_cfg = get_format_config(cfg, "k8s")
+    threshold = (fail_on or scan_cfg.get("fail_on") or "high").lower()
+    min_sev = severity or scan_cfg.get("severity") or "all"
 
-        parser.parse = _parse_with_values
-        parser.parse_strict = _parse_with_values
-
+    # HELM-CLI-005 fix: reject --output paths that escape the working directory
     fmt = report or "html"
     out_file = output or f"tmac-helm-report.{fmt}"
-    threshold = (fail_on or "high").lower()
-    min_sev = severity or "all"
+    from pathlib import Path as _PPath
+    if output and not _PPath(output).is_absolute():
+        _resolved = _PPath(output).resolve()
+        _cwd = _PPath.cwd().resolve()
+        if not str(_resolved).startswith(str(_cwd)):
+            click.echo(
+                f"Error: --output path '{output}' resolves outside the current directory.",
+                err=True,
+            )
+            sys.exit(3)
+
+    parser = HelmParser()
+
+    # HELM-CLI-007 fix: don't monkey-patch parse_strict (breaks raise contract).
+    # Instead build a fresh HelmParser and pass extra_values via run_scan config.
+    if values_files:
+        # Wrap the parser so extra values are applied without breaking parse_strict.
+        _extra_values = list(values_files)
+        _original_parse_chart = parser._parse_chart
+
+        def _parse_chart_with_values(chart_dir: str, chart_yaml_path: str, **kwargs: object) -> list:
+            return _original_parse_chart(chart_dir, chart_yaml_path, extra_values=_extra_values)
+
+        # Only override the internal method — parse() and parse_strict() keep their contracts
+        parser._parse_chart = _parse_chart_with_values  # type: ignore[method-assign]
 
     # F-5 fix: run with min_severity="all" so ALL findings are returned.
     # Exit code is computed from unfiltered findings. --severity filter applies to display only.
@@ -589,6 +619,7 @@ def helm_scan(
             exclude_patterns=list(exclude),
             min_severity="all",   # always fetch all; filter below for display
             verbose=verbose,
+            config=cfg,           # HELM-CLI-001 fix: forward config
         )
     except ScanError as exc:
         click.echo(str(exc), err=True)
@@ -607,8 +638,13 @@ def helm_scan(
     })
 
     reporter: BaseReporter = get_reporter(fmt)
-    with open(out_file, "w", encoding="utf-8") as fh:
-        fh.write(reporter.generate(result))
+    # HELM-CLI-006 fix: handle OSError on report write
+    try:
+        with open(out_file, "w", encoding="utf-8") as fh:
+            fh.write(reporter.generate(result))
+    except OSError as exc:
+        click.echo(f"Error: cannot write report to '{out_file}': {exc}", err=True)
+        sys.exit(3)
 
     if not quiet:
         click.echo(
@@ -1075,6 +1111,8 @@ def ci(
         ctx=ctx,
         iac_format=iac_format,
         suggest_fixes=suggest_fixes,
+        quiet=quiet,       # CI-BUG-07 fix: was silently ignored
+        verbose=verbose,   # CI-BUG-08 fix: was not forwarded to Scanner
     )
     sys.exit(exit_code)
 

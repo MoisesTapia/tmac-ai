@@ -49,9 +49,21 @@ class CIContext:
 
 @dataclass
 class HttpResponse:
-    """Minimal HTTP response wrapper."""
+    """Minimal HTTP response wrapper.
+
+    CI-BUG-01 fix: added ``headers`` dict so callers can read the ``Link``
+    header for GitHub/GitLab pagination. Previously ``HttpResponse`` had no
+    headers field, making ``find_existing()`` pagination permanently broken —
+    it always stopped after page 1 (100 comments) and created duplicate
+    TMAC comments on any PR with >100 existing comments.
+    """
     status: int
     body: str
+    headers: dict = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.headers is None:
+            self.headers = {}
 
 
 class HttpTransport:
@@ -288,7 +300,8 @@ class GitHubCommentPublisher(CommentPublisher):
 
             # Follow GitHub's Link header for pagination: rel="next"
             # Format: <https://api.github.com/...?page=2>; rel="next", ...
-            link_header = getattr(resp, "headers", {}).get("Link", "") if hasattr(resp, "headers") else ""
+            # CI-BUG-01 fix: use resp.headers (now populated by _StdlibHttpTransport)
+            link_header = resp.headers.get("Link", "") if resp.headers else ""
             next_match = _re.search(r'<([^>]+)>;\s*rel="next"', link_header or "")
             url = next_match.group(1) if next_match else None
 
@@ -420,7 +433,11 @@ class GitLabCommentPublisher(CommentPublisher):
             for note in notes:
                 if MARKER in note.get("body", ""):
                     marked.append(note)
-            url = None  # type: ignore[assignment]
+            # CI-BUG-03 fix: follow GitLab Link header for pagination
+            link_header = resp.headers.get("Link", "") if resp.headers else ""
+            import re as _re2
+            next_match = _re2.search(r'<([^>]+)>;\s*rel="next"', link_header or "")
+            url = next_match.group(1) if next_match else None
 
         if not marked:
             return None
