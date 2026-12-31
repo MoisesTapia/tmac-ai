@@ -1,4 +1,4 @@
-# CI/CD Integration — TMAC v2.5.1
+# CI/CD Integration — TMAC v2.6.0
 
 TMAC returns [structured exit codes](COMMANDS.md#exit-codes) based on finding severity, making it straightforward to block a pipeline when a change introduces new threats.
 
@@ -44,7 +44,7 @@ jobs:
         with:
           fetch-depth: 0          # required for delta mode
 
-      - uses: MoisesTapia/tmac-ai@v2.5.1
+      - uses: MoisesTapia/tmac-ai@v2.6.0
         with:
           format: all             # scan every IaC format in the diff (default)
           fail-on: high
@@ -110,27 +110,27 @@ For repositories with a single IaC format, use the specific format:
 
 ```yaml
 # Kubernetes only
-- uses: MoisesTapia/tmac-ai@v2.5.1
+- uses: MoisesTapia/tmac-ai@v2.6.0
   with:
     format: k8s
     dir: ./k8s
     fail-on: high
 
 # CloudFormation only
-- uses: MoisesTapia/tmac-ai@v2.5.1
+- uses: MoisesTapia/tmac-ai@v2.6.0
   with:
     format: cfn
     dir: ./stacks
     fail-on: high
 
 # Azure Bicep only
-- uses: MoisesTapia/tmac-ai@v2.5.1
+- uses: MoisesTapia/tmac-ai@v2.6.0
   with:
     format: bicep
     dir: ./azure
 
 # Docker Compose only
-- uses: MoisesTapia/tmac-ai@v2.5.1
+- uses: MoisesTapia/tmac-ai@v2.6.0
   with:
     format: compose
     dir: .
@@ -161,7 +161,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install TMAC
-        run: pip install tmac-stride==2.5.1
+        run: pip install tmac-stride==2.6.0
 
       - name: Scan Terraform
         run: tmac scan --dir ./infra --report json --output tmac.sarif --fail-on high
@@ -207,7 +207,7 @@ tmac-threat-model:
   image: python:3.11-slim
   stage: security
   before_script:
-    - pip install --quiet tmac-stride==2.5.1
+    - pip install --quiet tmac-stride==2.6.0
   script:
     - tmac scan   --dir ./infra    --fail-on high    --report json --output infra.sarif
     - tmac k8s    --dir ./k8s      --fail-on high    --report json --output k8s.sarif
@@ -428,7 +428,7 @@ Add security gates before every commit — each hook is automatically skipped wh
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/MoisesTapia/tmac-ai
-    rev: v2.5.1
+    rev: v2.6.0
     hooks:
       - id: tmac           # Terraform: *.tf, *.tofu
       - id: tmac-cfn       # CloudFormation: *.yaml, *.json

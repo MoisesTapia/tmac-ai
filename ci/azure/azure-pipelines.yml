@@ -1,4 +1,4 @@
-# TMAC Azure DevOps Pipeline — v2.5.1
+# TMAC Azure DevOps Pipeline — v2.6.0
 #
 # Drop this file in the root of your repository or import it from a
 # shared template library.  It runs TMAC on every pull request and
@@ -32,7 +32,7 @@ pr:
 parameters:
   - name: tmacVersion
     type: string
-    default: "2.5.1"
+    default: "2.6.0"
   - name: format
     type: string
     default: "all"

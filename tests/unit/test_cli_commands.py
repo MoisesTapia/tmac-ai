@@ -49,7 +49,7 @@ class TestTopLevelFlags:
     def test_version_flag(self):
         r = _invoke("--version")
         assert r.exit_code == 0
-        assert "2.5.1" in r.output
+        assert "2.6.0" in r.output
 
     def test_help_flag(self):
         r = _invoke("--help")

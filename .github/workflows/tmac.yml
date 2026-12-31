@@ -30,7 +30,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install TMAC
-        run: pip install tmac-stride==2.5.1
+        run: pip install tmac-stride==2.6.0
 
       # -------------------------------------------------------------------
       # PR mode: delta scan of changed files, PR comment, SARIF upload

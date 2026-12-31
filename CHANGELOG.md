@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.6.0] — "El Tajín" — 2026-12-16
+
+### Changed — License
+
+- **MIT → Apache License 2.0.** All source files, documentation, and package
+  metadata now carry the Apache 2.0 license. This change enables integration
+  with enterprise compliance programs, patent protection clauses, and open-source
+  foundations that require Apache 2.0.
+
+### Added — `tmac export pytm`
+
+New command that converts an IaC directory into a runnable
+[OWASP pytm](https://github.com/OWASP/pytm) Python script.
+
+```bash
+tmac export pytm --dir ./infra --iac-format terraform -o tm_infra.py
+# Edit tm_infra.py to add data-flow protocols and classifications
+python tm_infra.py --json pytm-output.json
+# pytm produces architectural threats that complement TMAC's IaC findings
+```
+
+**100+ resource-type mappings** across AWS, Azure, GCP, Kubernetes, CloudFormation,
+and Docker Compose → pytm elements (Server, Datastore, Lambda, LLM, Actor, Boundary).
+
+**Key features:**
+- `--simplify` flag: omit Boundaries (VPCs/subnets/NSGs) for a leaner model
+- Docker Compose: image-name heuristics (`postgres` → Datastore SQL,
+  `celery` → Lambda, `nginx` → Server)
+- Private-registry images (`registry:5000/postgres:16`) classified correctly
+- Dataflow declarations inferred from TMAC's dependency graph
+- Self-loop and duplicate Dataflow deduplication
+- Generated script is executable (`chmod 755`) and includes next-steps comments
+
+### Added — `tmac export` command group
+
+New extensible `tmac export` command group. Future subcommands can be added
+without breaking changes:
+- `tmac export pytm` (this release)
+- `tmac export threat-dragon` (planned)
+
+### Fixed — VS Code Extension (v0.3.8)
+
+**Bug 1 (Stale diagnostics after fixing an issue):**
+`DiagnosticsManager.update()` now calls `_byFormat.clear()` before applying
+new findings, preventing stale per-format entries from reappearing on the next
+`updateForFormat()` call after a full workspace scan.
+
+**Bug 2 (False "clean" on file open):**
+Fixed by using `updateForFormat(formatKey, findings)` with a combined key
+(`formats.join(',')`) instead of storing merged findings under each individual
+format key. Opening a `.yaml` file no longer wipes Terraform diagnostics from
+a prior scan.
+
+**Bug 3 (Deleted-file diagnostics reappear):**
+`clearFile()` now purges the URI from every `_byFormat` entry so diagnostics
+for deleted files don't re-appear after the next scan.
+
+### Fixed — Audit: 17 bugs in `export pytm` and VS Code plugin
+
+See previous commits for full details. Highlights:
+- PY-01: Private-registry+port image classification (`registry:5000/postgres`)
+- PY-07: Case-insensitive `encryption: "disabled"` check (was falsely setting `isEncrypted=True`)
+- PY-08: Empty-model guard when `--simplify` removes all resources
+- PY-09: Self-loop and duplicate Dataflow deduplication in generated scripts
+- CLI-01: Lazy parser instantiation (only the selected format's parser is built)
+- CLI-02: Parse errors now logged instead of silently swallowed
+- EXT-01: Diagnostic duplication fixed for multi-format file saves
+- DM-01/DM-02: `_byFormat` cache kept consistent with `update()` and `clearFile()`
+
+---
+
 ## [2.5.1] — "Palenque" (patch) — 2026-12-16
 
 ### Fixed — PyPI provenance
