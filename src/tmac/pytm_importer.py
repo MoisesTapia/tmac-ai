@@ -151,6 +151,8 @@ def _next_id(sid: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 def _parse_json_output(data: dict[str, Any], source_path: str) -> PytmParseResult:
+    # pytm --json output: findings are under "findings" key
+    # Each finding has: threat_id, description, severity, target, mitigations, details, etc.
     raw: list[dict] = data.get("findings") or data.get("threats") or []
     if not isinstance(raw, list):
         return PytmParseResult(
@@ -179,7 +181,8 @@ def _parse_threats_db(data: list[Any], source_path: str) -> PytmParseResult:
 # ---------------------------------------------------------------------------
 
 def _convert_entry(entry: dict[str, Any], source_path: str) -> PytmFinding:
-    sid = entry.get("SID", "")
+    # pytm --json uses 'threat_id'; threats database uses 'SID'
+    sid = entry.get("threat_id") or entry.get("SID", "")
     desc = entry.get("description", "No description")
     details = entry.get("details", "")
     target_raw = entry.get("target", "")
@@ -188,10 +191,11 @@ def _convert_entry(entry: dict[str, Any], source_path: str) -> PytmFinding:
     else:
         target = str(target_raw) if target_raw else "Unknown element"
 
-    severity = _map_severity(
-        entry.get("severity")
-        or entry.get("Likelihood Of Attack")
-    )
+    # pytm --json uses 'severity' directly (High, Very High, etc.)
+    # and also has 'likelihood' field
+    sev_raw = entry.get("severity") or entry.get("Likelihood Of Attack") or entry.get("likelihood")
+    severity = _map_severity(sev_raw)
+
     mitigation = entry.get("mitigations", entry.get("mitigation", ""))
     refs_raw = entry.get("references", "")
     if isinstance(refs_raw, str):
