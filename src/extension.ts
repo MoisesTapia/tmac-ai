@@ -163,13 +163,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       _lastFindings = result.result.findings;
 
       if (formats && formats.length > 0) {
-        // Bug 2 fix: update only the formats that were actually scanned, keeping
-        // other formats' diagnostics intact via updateForFormat().
-        for (const fmt of formats) {
-          diagnosticsManager.updateForFormat(fmt, result.result.findings);
-        }
+        // EXT-01 fix: the scan engine merges findings from ALL scanned formats
+        // into one result. Storing that merged set under EACH format key would
+        // double (or N-tuple) the diagnostics. Instead, store once under a
+        // combined key representing this exact set of formats.
+        //
+        // Example: formats=['k8s','cfn'], 8 merged findings →
+        //   _byFormat.set('k8s,cfn', [8 findings])
+        //   merge = [8 findings]  ✓  (not 16)
+        const formatKey = formats.join(',');
+        diagnosticsManager.updateForFormat(formatKey, result.result.findings);
       } else {
         // Full workspace scan (tmac.scanWorkspace command) — replace everything.
+        // EXT-02: update() now clears _byFormat first (DM-01 fix applied),
+        // so stale per-format entries no longer pollute the next updateForFormat call.
         diagnosticsManager.update(result.result.findings);
       }
 

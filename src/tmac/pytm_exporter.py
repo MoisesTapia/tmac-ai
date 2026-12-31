@@ -258,26 +258,34 @@ def _classify_resource(resource_type: str, attributes: dict | None = None) -> tu
 
     # Docker Compose: use the image name for more accurate classification
     if rt_lower == "docker_service" and attributes:
-        image = str(attributes.get("image", "")).lower().split(":")[0].split("/")[-1]
-        # DB / cache images → Datastore
-        if any(db in image for db in ["postgres", "mysql", "mariadb", "mongo", "redis",
-                                       "elasticsearch", "cassandra", "couchdb", "influx",
-                                       "clickhouse", "timescaledb", "mssql", "oracle"]):
+        raw_image = str(attributes.get("image", "")).lower()
+        # PY-01 fix: strip digest FIRST (@sha256:...), then split on the last
+        # segment's : only — avoids misclassifying "registry:5000/postgres" as
+        # the registry hostname when the port colon is stripped away.
+        raw_image = raw_image.split("@")[0]       # strip digest
+        last_segment = raw_image.rsplit("/", 1)[-1]  # strip registry path
+        image_name = last_segment.split(":")[0]   # strip tag from last segment
+        # DB / cache images → Datastore (check cache BEFORE general DB list)
+        if any(c in image_name for c in ["redis", "memcache", "dragonfly", "keydb", "valkey"]):
+            return "Datastore", "DatastoreType.CACHE"
+        if any(db in image_name for db in ["postgres", "mysql", "mariadb", "mongo",
+                                            "elasticsearch", "cassandra", "couchdb", "influx",
+                                            "clickhouse", "timescaledb", "mssql", "oracle"]):
             ds_type = "DatastoreType.SQL" if any(
-                s in image for s in ["postgres", "mysql", "mariadb", "mssql", "oracle"]
+                s in image_name for s in ["postgres", "mysql", "mariadb", "mssql", "oracle"]
             ) else "DatastoreType.NOSQL"
             return "Datastore", ds_type
         # Message brokers → Datastore
-        if any(b in image for b in ["kafka", "rabbitmq", "nats", "activemq", "zookeeper"]):
+        if any(b in image_name for b in ["kafka", "rabbitmq", "nats", "activemq", "zookeeper"]):
             return "Datastore", "DatastoreType.NOSQL"
         # LLM / AI images
-        if any(a in image for a in ["ollama", "localai", "text-generation", "llama"]):
+        if any(a in image_name for a in ["ollama", "localai", "text-generation", "llama"]):
             return "LLM", None
         # Worker / batch → Lambda
-        if any(w in image for w in ["celery", "worker", "beat", "job", "cron", "sidekiq"]):
+        if any(w in image_name for w in ["celery", "worker", "beat", "job", "cron", "sidekiq"]):
             return "Lambda", None
         # Proxy / reverse proxy → Server
-        if any(p in image for p in ["nginx", "traefik", "caddy", "haproxy", "envoy"]):
+        if any(p in image_name for p in ["nginx", "traefik", "caddy", "haproxy", "envoy"]):
             return "Server", None
         # Default for Compose: Server
         return "Server", None
@@ -296,7 +304,10 @@ def _safe_var(name: str, suffix: str = "") -> str:
         # "Microsoft.Storage/storageAccounts") to keep names short.
         suf = re.sub(r"[^a-zA-Z0-9_]", "_",
                      suffix.rsplit("/", 1)[-1].rsplit("::", 1)[-1])
-        base = f"{base}_{suf}"
+        # PY-10 fix: only append suffix if non-empty (avoids trailing underscore
+        # when suffix ends with "/" or "::", e.g. "Microsoft.Storage/")
+        if suf:
+            base = f"{base}_{suf}"
     return ("_" + base) if (base and base[0].isdigit()) else (base or "_resource")
 
 
@@ -339,27 +350,50 @@ def export_to_pytm(
         return PytmExportResult(ok=False, error="No resources found to export.")
 
     # --- Classify all resources ---
-    var_map: dict[str, str] = {}
-    seen_vars: dict[str, int] = {}
+    var_map: dict[str, str] = {}       # resource_name → python var name
+    boundary_var_map: dict[str, str] = {}  # PY-05: separate map keeps boundary vars from being overwritten
+    seen_vars: dict[str, int] = {}     # tracks ALL emitted variable names (including suffixed)
 
     def unique_var(name: str, rtype: str) -> str:
+        """Return a unique Python identifier for this resource.
+
+        PY-04 fix: the counter tracks emitted names (including f"{base}_{n}"
+        forms) to prevent two resources receiving the same variable name.
+        """
         base = _safe_var(name, rtype)
-        count = seen_vars.get(base, 0)
-        seen_vars[base] = count + 1
-        return base if count == 0 else f"{base}_{count}"
+        # Find a name not yet emitted
+        candidate = base
+        n = 0
+        while seen_vars.get(candidate, 0) > 0:
+            n += 1
+            candidate = f"{base}_{n}"
+        seen_vars[candidate] = 1
+        return candidate
 
     boundaries: list[Any] = []
     elements: list[Any] = []
-    ds_types_used: set[str] = set()
+    # PY-06: ds_types_used was dead code — DatastoreType is always imported.
+    # Removed the set entirely; the import stays unconditional.
 
     for r in resources:
-        cls, ds_type = _classify_resource(r.resource_type, getattr(r, 'attributes', None))
+        attrs = getattr(r, 'attributes', None)   # PY-03: safe access
+        cls, ds_type = _classify_resource(r.resource_type, attrs)
         if cls == "Boundary":
             boundaries.append((r, cls, ds_type))
         else:
             elements.append((r, cls, ds_type))
-        if ds_type:
-            ds_types_used.add(ds_type)
+
+    # PY-08: bail out early when simplify would produce an empty model
+    effective_elements = elements  # always; boundaries are only skipped visually
+    if simplify and not elements:
+        return PytmExportResult(
+            ok=False,
+            error=(
+                f"--simplify produced an empty model: all {len(boundaries)} "
+                "resources classified as Boundaries (VPC/subnet/NSG/etc.). "
+                "Re-run without --simplify to include them."
+            ),
+        )
 
     # --- Build script lines ---
     lines: list[str] = []
@@ -394,7 +428,9 @@ def export_to_pytm(
         lines.append("# VPCs, subnets, namespaces, security groups, NSGs")
         for r, cls, _ in boundaries:
             var = unique_var(r.name, r.resource_type)
-            var_map[r.name] = var
+            # PY-05: use separate boundary_var_map so elements with the same name
+            # don't overwrite boundary entries in var_map (and vice versa).
+            boundary_var_map[r.name] = var
             safe_rname = r.name.replace('"', "'")
             lines.append(f'{var} = Boundary("{safe_rname}")')
             lines.append(f"# {r.resource_type}")
@@ -435,20 +471,27 @@ def export_to_pytm(
 
             if rcls == "Datastore" and ds_type:
                 lines.append(f"{var}.type = {ds_type}")
-                # Encrypted check
-                attrs = r.attributes or {}
-                encrypted = any([
-                    attrs.get("storage_encrypted"),
-                    attrs.get("encrypted"),
-                    attrs.get("supportsHttpsTrafficOnly"),
-                    attrs.get("enableEncryption"),
-                    attrs.get("encryption") not in (None, False, "Disabled"),
-                ])
+                # PY-03/PY-07 fixes: safe attrs access + case-insensitive "disabled"
+                attrs = getattr(r, 'attributes', None) or {}
+                enc_val = attrs.get("encryption")
+                # PY-07: "disabled"/"Disabled"/"DISABLED" all mean not encrypted
+                enc_is_disabled = (
+                    enc_val is None
+                    or enc_val is False
+                    or str(enc_val).strip().lower() in ("disabled", "false", "0", "none", "no")
+                )
+                encrypted = (
+                    bool(attrs.get("storage_encrypted")) or
+                    bool(attrs.get("encrypted")) or
+                    bool(attrs.get("supportsHttpsTrafficOnly")) or
+                    bool(attrs.get("enableEncryption")) or
+                    (enc_val is not None and not enc_is_disabled)
+                )
                 if encrypted:
                     lines.append(f"{var}.isEncrypted = True")
 
             elif rcls == "Server":
-                attrs = r.attributes or {}
+                attrs = getattr(r, 'attributes', None) or {}  # PY-03
                 # Mark as third-party if it's an external service
                 if any(k in r.resource_type.lower() for k in ["cloudfront", "cdn", "route53"]):
                     lines.append(f"{var}.isThirdParty = True")
@@ -465,11 +508,25 @@ def export_to_pytm(
         lines.append("# ── Data Flows ──────────────────────────────────────────────────────")
         lines.append("# Inferred from IaC resource dependencies (resource_id references).")
         lines.append("# Review and add protocol/dstPort/data attributes as needed.")
+
+        # PY-09: deduplicate edges and filter self-loops
+        seen_edges: set[tuple[str, str]] = set()
         for src_name, dst_name, label in graph_edges:
-            # Resolve edge endpoints — edges may reference the resource name directly
-            # or a shortened form (last path segment)
-            src_var = var_map.get(src_name) or var_map.get(src_name.rsplit("/", 1)[-1])
-            dst_var = var_map.get(dst_name) or var_map.get(dst_name.rsplit("/", 1)[-1])
+            if src_name == dst_name:
+                continue  # skip self-loops
+            if (src_name, dst_name) in seen_edges:
+                continue  # skip duplicates
+            seen_edges.add((src_name, dst_name))
+
+            # PY-05: check element var_map first, then boundary_var_map
+            src_var = (var_map.get(src_name)
+                       or var_map.get(src_name.rsplit("/", 1)[-1])
+                       or boundary_var_map.get(src_name)
+                       or boundary_var_map.get(src_name.rsplit("/", 1)[-1]))
+            dst_var = (var_map.get(dst_name)
+                       or var_map.get(dst_name.rsplit("/", 1)[-1])
+                       or boundary_var_map.get(dst_name)
+                       or boundary_var_map.get(dst_name.rsplit("/", 1)[-1]))
             if not src_var or not dst_var:
                 continue
             safe_label = (label or f"→ {dst_name}").replace('"', "'")

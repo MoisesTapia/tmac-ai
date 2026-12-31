@@ -75,10 +75,13 @@ export class DiagnosticsManagerImpl implements DiagnosticsManager {
 
   /**
    * Replace ALL diagnostics globally (Bug 1 fix: clear first).
-   * Also resets the per-format cache to match.
+   * DM-01 fix: also resets _byFormat so stale cached entries don't reappear
+   * on the next updateForFormat() call.
    */
   update(findings: Finding[]): void {
-    // Bug 1 fix: always clear first so stale diagnostics from fixed issues disappear.
+    // Clear the per-format cache to avoid stale re-additions (DM-01 fix).
+    this._byFormat.clear();
+    // Always clear collection first so fixed issues disappear (Bug 1 fix).
     this.collection.clear();
     this._applyFindings(findings);
   }
@@ -95,9 +98,20 @@ export class DiagnosticsManagerImpl implements DiagnosticsManager {
     this._applyFindings(allFindings);
   }
 
-  /** Remove all diagnostics for a single file. */
+  /** Remove all diagnostics for a single file.
+   * DM-02 fix: also purges the URI from every _byFormat entry so the
+   * deleted-file findings don't reappear on the next updateForFormat() call.
+   */
   clearFile(uri: vscode.Uri): void {
     this.collection.delete(uri);
+    // DM-02 fix: remove this URI's findings from every format cache.
+    const uriPath = uri.fsPath;
+    for (const [fmt, findings] of this._byFormat) {
+      const filtered = findings.filter((f) => f.location.fileUri !== uriPath);
+      if (filtered.length !== findings.length) {
+        this._byFormat.set(fmt, filtered);
+      }
+    }
   }
 
   /** Remove all diagnostics and reset the per-format cache. */
