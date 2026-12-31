@@ -87,6 +87,7 @@ function makeDeps(overrides: Partial<CommandRegistryDeps> = {}): CommandRegistry
 
   const diagnosticsManager = {
     update: jest.fn(),
+    updateForFormat: jest.fn(),
     clearFile: jest.fn(),
     clearAll: jest.fn(),
     dispose: jest.fn(),
@@ -161,8 +162,8 @@ describe('CommandRegistryImpl', () => {
 
       registry.registerAll(context);
 
-      // 5 commands should push 5 disposables
-      expect(context.subscriptions).toHaveLength(5);
+      // 6 commands should push 6 disposables (5 original + tmac.importPytmReport)
+      expect(context.subscriptions).toHaveLength(6);
     });
   });
 

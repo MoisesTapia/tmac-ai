@@ -2,7 +2,7 @@
   "name": "tmac-vscode-plugin",
   "displayName": "TMAC — Threat Modeling as Code",
   "description": "STRIDE security analysis for Terraform, CloudFormation, Kubernetes, Bicep, Compose and Helm using the TMAC CLI.",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "publisher": "moisetapia",
   "license": "MIT",
   "icon": "images/icon-marketplace.png",
@@ -76,6 +76,12 @@
       {
         "command": "tmac.openSettings",
         "title": "TMAC: Open Settings"
+      },
+      {
+        "command": "tmac.importPytmReport",
+        "title": "TMAC: Import pytm Report",
+        "category": "TMAC",
+        "icon": "$(cloud-download)"
       }
     ],
     "configuration": {

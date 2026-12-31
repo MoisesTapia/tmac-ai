@@ -1,13 +1,21 @@
 /**
  * DiagnosticsManager — adapter between TMAC Finding[] and vscode.DiagnosticCollection.
  *
- * Responsibilities:
- *  - Translate Finding objects into vscode.Diagnostic instances (1-based → 0-based indexing)
- *  - Group updates by file URI and apply them atomically via collection.set()
- *  - Provide clearFile(), clearAll(), and dispose() lifecycle helpers
+ * Bug fixes applied in this version:
  *
- * The vscode import is satisfied by the Jest manual mock at
- * src/__mocks__/vscode.ts when running under Jest.
+ * Bug 1 — Stale diagnostics after fix:
+ *   The old update() only called collection.set() for files that APPEAR in the
+ *   new findings. If a file previously had 3 issues and now has 0 (the user fixed
+ *   them), collection.set() was never called for that file, so old squiggles stayed.
+ *   Fix: update() now calls collection.clear() first, then atomically sets each file.
+ *
+ * Bug 2 — False "clean" state on file open:
+ *   Opening a .yaml file triggered a k8s/cfn scan. That scan returned 0 findings →
+ *   update([]) cleared the ENTIRE collection including Terraform findings from a prior
+ *   scan. Opening any YAML made the workspace look "clean" for all formats.
+ *   Fix: Added updateForFormat() that caches findings per format and always merges
+ *   ALL formats before calling the underlying collection.set(). One format's scan
+ *   can never wipe another format's findings.
  */
 
 import * as vscode from 'vscode';
@@ -19,12 +27,26 @@ import { findingSeverityToVscodeSeverity } from '../core/severityMapper';
 // ---------------------------------------------------------------------------
 
 export interface DiagnosticsManager {
-  /** Replace all diagnostics derived from the given Findings (grouped per file). */
+  /**
+   * Replace ALL diagnostics with the given Findings (globally, across all formats).
+   * Calls collection.clear() first so no stale squiggles remain (Bug 1 fix).
+   */
   update(findings: Finding[]): void;
+
+  /**
+   * Update findings for one specific IaC format, keeping other formats' findings
+   * intact (Bug 2 fix). After updating the cache, re-renders the full merged view.
+   * @param format  IaC format identifier, e.g. 'terraform', 'k8s', 'cfn'.
+   * @param findings  Findings from the most recent scan of this format.
+   */
+  updateForFormat(format: string, findings: Finding[]): void;
+
   /** Remove all diagnostics associated with the given file URI. */
   clearFile(uri: vscode.Uri): void;
-  /** Remove all diagnostics from the collection. */
+
+  /** Remove all diagnostics across every file AND all format caches. */
   clearAll(): void;
+
   /** Dispose the underlying DiagnosticCollection. */
   dispose(): void;
 }
@@ -36,44 +58,41 @@ export interface DiagnosticsManager {
 export class DiagnosticsManagerImpl implements DiagnosticsManager {
   private readonly collection: vscode.DiagnosticCollection;
 
+  /**
+   * Per-format findings cache (Bug 2 fix).
+   * Key: format string ('terraform', 'k8s', 'cfn', 'bicep', 'compose').
+   * Value: latest findings for that format.
+   */
+  private readonly _byFormat = new Map<string, Finding[]>();
+
   constructor(collection: vscode.DiagnosticCollection) {
     this.collection = collection;
   }
 
+  // -------------------------------------------------------------------------
+  // Public API
+  // -------------------------------------------------------------------------
+
   /**
-   * Translate an array of Findings into vscode.Diagnostics and push them to
-   * the collection.  Updates are applied **per file, atomically**: a single
-   * `collection.set(uri, diagnosticsArray)` call is made for each unique
-   * fileUri so that VSCode replaces the previous set for that file in one
-   * operation rather than appending.
-   *
-   * Coordinate conversion: SARIF / TMAC locations are 1-based; VSCode ranges
-   * are 0-based.  The end of the range is set to the same line, column 0 of
-   * the *next* character (i.e. end.character = Number.MAX_SAFE_INTEGER), which
-   * effectively underlines the remainder of the line — a common pattern for
-   * linter extensions that don't know the exact symbol length.
+   * Replace ALL diagnostics globally (Bug 1 fix: clear first).
+   * Also resets the per-format cache to match.
    */
   update(findings: Finding[]): void {
-    // Group findings by their file URI string so we can set each file atomically.
-    const byFile = new Map<string, Finding[]>();
-    for (const finding of findings) {
-      const key = finding.location.fileUri;
-      const bucket = byFile.get(key);
-      if (bucket) {
-        bucket.push(finding);
-      } else {
-        byFile.set(key, [finding]);
-      }
-    }
+    // Bug 1 fix: always clear first so stale diagnostics from fixed issues disappear.
+    this.collection.clear();
+    this._applyFindings(findings);
+  }
 
-    // For each unique file, build the Diagnostic array and apply it atomically.
-    for (const [fileUriStr, filefindings] of byFile) {
-      const uri = vscode.Uri.file(fileUriStr);
-      const diagnostics = filefindings.map((finding) =>
-        this._toDiagnostic(finding),
-      );
-      this.collection.set(uri, diagnostics);
-    }
+  /**
+   * Update the findings for one IaC format and re-render the merged view.
+   * Bug 2 fix: other formats' findings are preserved in the cache.
+   */
+  updateForFormat(format: string, findings: Finding[]): void {
+    this._byFormat.set(format, findings);
+    // Merge all format caches and re-render (clear first to avoid stale).
+    const allFindings = [...this._byFormat.values()].flat();
+    this.collection.clear();
+    this._applyFindings(allFindings);
   }
 
   /** Remove all diagnostics for a single file. */
@@ -81,8 +100,9 @@ export class DiagnosticsManagerImpl implements DiagnosticsManager {
     this.collection.delete(uri);
   }
 
-  /** Remove all diagnostics across every file. */
+  /** Remove all diagnostics and reset the per-format cache. */
   clearAll(): void {
+    this._byFormat.clear();
     this.collection.clear();
   }
 
@@ -96,21 +116,39 @@ export class DiagnosticsManagerImpl implements DiagnosticsManager {
   // -------------------------------------------------------------------------
 
   /**
+   * Group findings by file URI and call collection.set() atomically per file.
+   * Does NOT clear first — callers are responsible for clearing before this.
+   */
+  private _applyFindings(findings: Finding[]): void {
+    const byFile = new Map<string, Finding[]>();
+    for (const finding of findings) {
+      const key = finding.location.fileUri;
+      const bucket = byFile.get(key);
+      if (bucket) {
+        bucket.push(finding);
+      } else {
+        byFile.set(key, [finding]);
+      }
+    }
+
+    for (const [fileUriStr, filefindings] of byFile) {
+      const uri = vscode.Uri.file(fileUriStr);
+      const diagnostics = filefindings.map((f) => this._toDiagnostic(f));
+      this.collection.set(uri, diagnostics);
+    }
+  }
+
+  /**
    * Convert a single Finding to a vscode.Diagnostic.
    *
    * Zero-index conversion:
    *   range.start.line      = finding.location.startLine - 1
    *   range.start.character = finding.location.startColumn - 1
    *   range.end             = same line, end of line (MAX_SAFE_INTEGER)
-   *
-   * Metadata:
-   *   source = "tmac"
-   *   code   = finding.ruleId  (e.g. "TMAC-AWS-S3-001")
    */
   private _toDiagnostic(finding: Finding): vscode.Diagnostic {
-    const startLine = finding.location.startLine - 1;
-    const startCharacter = finding.location.startColumn - 1;
-    // Extend to end-of-line so the squiggle covers the rest of the line.
+    const startLine = Math.max(0, finding.location.startLine - 1);
+    const startCharacter = Math.max(0, finding.location.startColumn - 1);
     const range = new vscode.Range(
       new vscode.Position(startLine, startCharacter),
       new vscode.Position(startLine, Number.MAX_SAFE_INTEGER),

@@ -152,10 +152,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   /** Last successful findings, kept for stale display during 'scanning' state. */
   let _lastFindings: Finding[] = [];
 
-  function onScanComplete(result: ScanEngineResult): void {
+  /**
+   * Handle a completed scan.
+   * @param result    The engine result.
+   * @param formats   Which IaC formats this scan covered (used for per-format cache).
+   *                  Defaults to 'all' (full replacement) when not provided.
+   */
+  function onScanComplete(result: ScanEngineResult, formats?: string[]): void {
     if (result.ok) {
       _lastFindings = result.result.findings;
-      diagnosticsManager.update(result.result.findings);
+
+      if (formats && formats.length > 0) {
+        // Bug 2 fix: update only the formats that were actually scanned, keeping
+        // other formats' diagnostics intact via updateForFormat().
+        for (const fmt of formats) {
+          diagnosticsManager.updateForFormat(fmt, result.result.findings);
+        }
+      } else {
+        // Full workspace scan (tmac.scanWorkspace command) — replace everything.
+        diagnosticsManager.update(result.result.findings);
+      }
+
       hoverProvider.updateFindings(result.result.findings);
       sidebarProvider.refresh(result.result.findings, 'idle');
       statusBarManager.update('idle', result.result.findings);
@@ -210,7 +227,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     try {
       const result = await scanEngine.scan(folder, formats.length > 0 ? formats : ['terraform']);
-      onScanComplete(result);
+      onScanComplete(result, formats.length > 0 ? formats : ['terraform']);
     } catch (err) {
       _scanState = 'error';
       // Fail Secure (ASVS V16.5): log full error to output channel but show
