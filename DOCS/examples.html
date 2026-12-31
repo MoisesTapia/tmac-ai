@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TMAC — Command Examples</title>
-  <meta name="description" content="Complete command examples for every TMAC flag — scan, cfn, k8s, bicep, compose, helm, plan, ci, diagram, aws-scan, and more." />
+  <meta name="description" content="Complete command examples for every TMAC flag — scan, cfn, k8s, bicep, compose, helm, plan, ci, diagram, aws-scan, export pytm, and more." />
   <style>
     :root {
       --bg: #0d1117; --surface: #161b22; --border: #30363d;
@@ -174,6 +174,10 @@
       <div class="sidebar-title">Maintenance</div>
       <a href="#version-check"><span class="cmd-badge">version-check</span></a>
       <a href="#update-rules"><span class="cmd-badge">update-rules</span></a>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-title">Export</div>
+      <a href="#export-pytm"><span class="cmd-badge">tmac export pytm</span> <span class="flag-new">NEW</span></a>
     </div>
   </aside>
 
@@ -1024,6 +1028,187 @@
             <div class="term-line o">Cached rules file   : ~/.tmac/rules_cache/threats_remote.yaml (939K)</div>
           </div></div>
         </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= -->
+    <!-- tmac export pytm                                        -->
+    <!-- ======================================================= -->
+    <section class="cmd-section" id="export-pytm">
+      <div class="cmd-header">
+        <span class="cmd-icon">🏛️</span>
+        <div>
+          <div class="cmd-title"><span class="cmd-mono">tmac export pytm</span> <span class="flag-new">NEW</span></div>
+          <div style="font-size:.8rem;color:var(--muted)">Export IaC → OWASP pytm Python threat model</div>
+        </div>
+      </div>
+      <p class="cmd-desc">
+        Converts an IaC directory into a runnable
+        <a href="https://github.com/OWASP/pytm" target="_blank" rel="noopener" style="color:var(--accent)">OWASP pytm</a>
+        Python script. Maps 100+ resource types across AWS, Azure, GCP, Kubernetes, CloudFormation,
+        and Docker Compose to pytm elements (Server, Datastore, Lambda, LLM, Actor, Boundary).
+        The generated script produces architectural threats that complement TMAC's IaC-level findings.
+      </p>
+
+      <div class="flags-wrap">
+        <table class="flags">
+          <thead><tr><th>Flag</th><th>Short</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td class="flag-name">--dir</td><td class="flag-short">-d</td><td class="flag-type">PATH</td><td class="flag-default">.</td><td class="flag-desc">IaC directory to scan and convert.</td></tr>
+            <tr><td class="flag-name">--iac-format</td><td></td><td class="flag-type">terraform|cfn|k8s|bicep|compose</td><td class="flag-default">terraform</td><td class="flag-desc">IaC format to parse.</td></tr>
+            <tr><td class="flag-name">--output</td><td class="flag-short">-o</td><td class="flag-type">PATH</td><td class="flag-default">tm_&lt;format&gt;.py</td><td class="flag-desc">Output Python file path. Generated script is executable.</td></tr>
+            <tr><td class="flag-name">--model-name</td><td></td><td class="flag-type">TEXT</td><td class="flag-default">TMAC FORMAT — &lt;dir&gt;</td><td class="flag-desc">Name for the pytm <code>TM()</code> object.</td></tr>
+            <tr><td class="flag-name">--simplify</td><td class="flag-short">-s</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Omit Boundaries (VPCs, subnets, NSGs, namespaces) for a leaner model focused on application-layer elements.</td></tr>
+            <tr><td class="flag-name">--exclude</td><td class="flag-short">-e</td><td class="flag-type">PATTERN</td><td class="flag-default">—</td><td class="flag-desc">Glob patterns to exclude from scanning (repeatable).</td></tr>
+            <tr><td class="flag-name">--quiet</td><td class="flag-short">-q</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Suppress stdout output.</td></tr>
+            <tr><td class="flag-name">--verbose</td><td class="flag-short">-v</td><td class="flag-type">flag</td><td class="flag-default">off</td><td class="flag-desc">Enable debug logging.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout" style="margin-bottom:1.5rem;">
+        <strong>Element mapping:</strong> VPC/subnet/NSG → <code>Boundary</code> &nbsp;·&nbsp;
+        RDS/DynamoDB/S3/Redis/Kafka → <code>Datastore</code> &nbsp;·&nbsp;
+        Lambda/Function App/Cloud Run → <code>Lambda</code> &nbsp;·&nbsp;
+        Bedrock/Cognitive/Vertex AI → <code>LLM</code> &nbsp;·&nbsp;
+        IAM user/service account → <code>Actor</code> &nbsp;·&nbsp;
+        Everything else → <code>Server</code>
+      </div>
+
+      <div class="examples-stack">
+
+        <!-- Basic Terraform export -->
+        <div class="example-block">
+          <div class="example-label">🏗️ <strong>Export Terraform infrastructure to pytm</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac export pytm --dir ./infra --iac-format terraform -o tm_infra.py</span></div>
+            <div class="term-line ok">pytm export: 42 elements, 18 boundaries, 37 data flows. Script saved to tm_infra.py</div>
+            <div class="term-line ok">Next steps:</div>
+            <div class="term-line ok">  python tm_infra.py --json pytm-output.json</div>
+            <div class="term-line ok">  # pytm produces architectural threats complementing TMAC's IaC findings</div>
+          </div></div>
+        </div>
+
+        <!-- Full workflow -->
+        <div class="example-block">
+          <div class="example-label">🔄 <strong>Full workflow: IaC → pytm → architectural threats</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t"># Step 1: Export IaC to pytm script</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac export pytm --dir ./infra -o tm_infra.py</span></div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Step 2: Edit tm_infra.py — add protocols, data classifications, adjust elements</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">vim tm_infra.py</span></div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Step 3: Run pytm to generate architectural threat findings</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">python tm_infra.py --json pytm-output.json</span></div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Both tools together: IaC misconfigs + architectural threats</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac scan --dir ./infra --report html --output iac-threats.html</span></div>
+          </div></div>
+        </div>
+
+        <!-- --simplify -->
+        <div class="example-block">
+          <div class="example-label">✂️ <strong>Simplified model — application layer only (no network boundaries)</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac export pytm --dir ./infra --simplify -o tm_app.py</span></div>
+            <div class="term-line ok">pytm export: 24 elements, 0 boundaries, 18 data flows. Script saved to tm_app.py</div>
+            <div class="term-line t"># Boundaries (VPCs, subnets, NSGs) omitted — focus on app-level threats</div>
+          </div></div>
+        </div>
+
+        <!-- Kubernetes -->
+        <div class="example-block">
+          <div class="example-label">☸️ <strong>Export Kubernetes manifests to pytm</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac export pytm --dir ./k8s --iac-format k8s -o tm_k8s.py</span></div>
+            <div class="term-line ok">pytm export: 8 elements, 4 boundaries, 2 data flows. Script saved to tm_k8s.py</div>
+            <div class="term-line t"># k8s_deployment → Server, k8s_secret → Datastore, k8s_namespace → Boundary</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">python tm_k8s.py --json k8s-threats.json</span></div>
+            <div class="term-line ok">132 architectural threats generated</div>
+          </div></div>
+        </div>
+
+        <!-- CloudFormation -->
+        <div class="example-block">
+          <div class="example-label">☁️ <strong>Export CloudFormation stack to pytm</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac export pytm --dir ./stacks --iac-format cfn -o tm_cfn.py</span></div>
+            <div class="term-line ok">pytm export: 12 elements, 4 boundaries, 2 data flows. Script saved to tm_cfn.py</div>
+            <div class="term-line"><span class="p">$</span> <span class="c">python tm_cfn.py --json cfn-threats.json</span></div>
+            <div class="term-line ok">484 architectural threats generated</div>
+          </div></div>
+        </div>
+
+        <!-- Docker Compose (image classification) -->
+        <div class="example-block">
+          <div class="example-label">🐳 <strong>Export Docker Compose services — image-aware classification</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac export pytm --dir . --iac-format compose -o tm_compose.py</span></div>
+            <div class="term-line ok">pytm export: 3 elements, 0 boundaries, 1 data flows. Script saved to tm_compose.py</div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># Image-aware: postgres:16 → Datastore SQL, nginx → Server, celery → Lambda</div>
+            <div class="term-line t"># Private registry images also handled: registry:5000/postgres:16 → Datastore SQL</div>
+          </div></div>
+        </div>
+
+        <!-- Azure Bicep -->
+        <div class="example-block">
+          <div class="example-label">🔷 <strong>Export Azure Bicep to pytm</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line"><span class="p">$</span> <span class="c">tmac export pytm --dir ./azure --iac-format bicep -o tm_azure.py</span></div>
+            <div class="term-line ok">pytm export: 10 elements, 2 boundaries, 0 data flows. Script saved to tm_azure.py</div>
+            <div class="term-line t"># Microsoft.Sql/servers → Datastore SQL, Microsoft.Web/sites → Server</div>
+            <div class="term-line t"># Microsoft.CognitiveServices/accounts → LLM</div>
+          </div></div>
+        </div>
+
+        <!-- Generated script sample -->
+        <div class="example-block">
+          <div class="example-label">📄 <strong>Sample of generated tm_infra.py</strong></div>
+          <div class="terminal"><div class="term-bar"><span class="term-btn r"></span><span class="term-btn y"></span><span class="term-btn g"></span><span class="term-title">terminal</span></div>
+          <div class="term-body">
+            <div class="term-line t">#!/usr/bin/env python3</div>
+            <div class="term-line t"># Generated by: tmac export pytm (iac_format=terraform)</div>
+            <div class="term-line t"># Reference: https://github.com/OWASP/pytm</div>
+            <div class="term-line"> </div>
+            <div class="term-line ok">from pytm import (</div>
+            <div class="term-line ok">    TM, Server, Datastore, Dataflow, Boundary,</div>
+            <div class="term-line ok">    Actor, Lambda, LLM, Data, Classification, DatastoreType,</div>
+            <div class="term-line ok">)</div>
+            <div class="term-line"> </div>
+            <div class="term-line ok">tm = TM("TMAC TERRAFORM — infra")</div>
+            <div class="term-line ok">tm.isOrdered = True</div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># ── Trust Boundaries ───────────────────────────</div>
+            <div class="term-line ok">main_aws_vpc = Boundary("main")</div>
+            <div class="term-line ok">app_aws_subnet = Boundary("app")</div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># ── Datastores ─────────────────────────────────</div>
+            <div class="term-line ok">db_aws_rds_instance = Datastore("db")</div>
+            <div class="term-line ok">db_aws_rds_instance.type = DatastoreType.SQL</div>
+            <div class="term-line ok">db_aws_rds_instance.isEncrypted = True</div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># ── Servers ────────────────────────────────────</div>
+            <div class="term-line ok">app_aws_instance = Server("app")</div>
+            <div class="term-line ok">https_aws_lb_listener = Server("https")</div>
+            <div class="term-line"> </div>
+            <div class="term-line t"># ── Data Flows ─────────────────────────────────</div>
+            <div class="term-line ok">flow_app_to_db = Dataflow(app_aws_instance, db_aws_rds_instance, "→ db")</div>
+            <div class="term-line t"># flow_app_to_db.protocol = 'HTTPS'</div>
+            <div class="term-line t"># flow_app_to_db.dstPort = 443</div>
+            <div class="term-line"> </div>
+            <div class="term-line ok">tm.process()</div>
+          </div></div>
+        </div>
+
       </div>
     </section>
 
