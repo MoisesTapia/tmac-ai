@@ -704,6 +704,152 @@ def cfn_plan(
     _exit_with_code(result.findings, threshold)
 
 
+# ---------------------------------------------------------------------------
+# import-pytm — import OWASP pytm threat model outputs
+# ---------------------------------------------------------------------------
+
+@cli.command(name="import-pytm")
+@click.option(
+    "--file", "-f", "pytm_file", required=True, type=click.Path(exists=True),
+    help="Path to the pytm output file (.json or .md).",
+)
+@click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), default="html",
+              help="Output report format (default: html).")
+@click.option("--output", "-o", type=click.Path(), default=None,
+              help="Output file path (default: pytm-report.<format>).")
+@click.option(
+    "--fail-on", type=click.Choice(["critical", "high", "medium", "low", "info"]),
+    default="high", show_default=True,
+    help="Severity threshold for exit code 1.",
+)
+@click.option("--severity", type=click.Choice(["all", "critical", "high", "medium", "low", "info"]),
+              default="all", show_default=True,
+              help="Minimum severity to include in the report.")
+@click.option("--quiet", "-q", is_flag=True, help="Suppress stdout output.")
+@click.option("--no-color", "no_color", is_flag=True, help="Disable ANSI color output.")
+@click.option("--verbose", "-v", is_flag=True, help="Enable debug logging.")
+def import_pytm(
+    pytm_file: str,
+    report: str,
+    output: str | None,
+    fail_on: str,
+    severity: str,
+    quiet: bool,
+    no_color: bool,
+    verbose: bool,
+) -> None:
+    """Import an OWASP pytm threat model output and generate a TMAC report.
+
+    Reads pytm findings from a file and renders them as an HTML, Markdown, or
+    SARIF-JSON report.  Supports three pytm output formats:
+
+    \b
+      Format A — pytm --json output.json  (JSON object)
+      Format B — pytm threats database    (JSON array)
+      Format C — pytm Markdown report     (--report template.md | pandoc ...)
+
+    \b
+    Example usage:
+      # Run pytm and export JSON
+      ./tm.py --json pytm-output.json
+      tmac import-pytm --file pytm-output.json --report html
+
+      # Import a Markdown report
+      ./tm.py --report docs/basic_template.md | pandoc -f markdown -t html > report.html
+      tmac import-pytm --file pytm-report.md --fail-on high
+
+    Exit codes:
+      0 = no findings at or above --fail-on threshold
+      1 = findings found at or above threshold
+      3 = execution or parse error
+    """
+    import os
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG, force=True, format="%(levelname)s: %(message)s")
+    if no_color:
+        os.environ["NO_COLOR"] = "1"
+
+    from tmac.pytm_importer import parse_pytm_file
+    from tmac.models.finding import Finding, ScanResult, ScanStatistics, ScanMetadata
+    from tmac.reporters import get_reporter
+    from tmac.engine.severity import filter_by_min_severity as _filter_sev
+    from pathlib import Path as _PPath
+
+    # --- Parse pytm file ---
+    parse_result = parse_pytm_file(pytm_file)
+    if not parse_result.ok:
+        click.echo(f"Error: {parse_result.error}", err=True)
+        sys.exit(3)
+
+    # --- Convert PytmFindings to TMAC Finding models ---
+    findings: list[Finding] = []
+    for pf in parse_result.findings:
+        try:
+            findings.append(Finding(
+                rule_id=pf.rule_id,
+                rule_name=pf.rule_name,
+                severity=pf.severity,
+                stride=pf.stride,
+                resource_type=pf.resource_type,
+                resource_name=pf.resource_name,
+                file_path=pf.file_path,
+                line_number=pf.line_number,
+                matched_attribute=pf.matched_attribute,
+                description=pf.description,
+                mitigation=pf.mitigation,
+                references=pf.references,
+                tags=pf.tags,
+            ))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not convert pytm finding %s: %s", pf.rule_id, exc)
+
+    threshold = (fail_on or "high").lower()
+    min_sev = severity or "all"
+
+    all_findings = findings
+    display_findings = _filter_sev(all_findings, min_sev)
+
+    # --- Build a ScanResult compatible with existing reporters ---
+    stats = ScanStatistics.from_findings(display_findings, total_resources=len(display_findings))
+    metadata = ScanMetadata(
+        scanned_directory=str(_PPath(pytm_file).parent),
+    )
+    scan_result = ScanResult(
+        findings=display_findings,
+        statistics=stats,
+        metadata=metadata,
+        suppressed_findings=[],
+        issues=[],
+    )
+
+    # --- Determine output path ---
+    fmt = report or "html"
+    out_file = output or f"pytm-report.{fmt}"
+
+    # --- Generate report ---
+    reporter = get_reporter(fmt)
+    try:
+        with open(out_file, "w", encoding="utf-8") as fh:
+            fh.write(reporter.generate(scan_result))
+    except OSError as exc:
+        click.echo(f"Error: cannot write report to '{out_file}': {exc}", err=True)
+        sys.exit(3)
+
+    if not quiet:
+        fmt_label = {
+            "json_output": "pytm --json output",
+            "threats_db": "pytm threats database",
+            "markdown": "pytm Markdown report",
+        }.get(parse_result.source_format, "pytm file")
+
+        click.echo(
+            f"pytm import complete: {len(display_findings)} finding(s) from {fmt_label}. "
+            f"Report saved to {out_file}"
+        )
+
+    _exit_with_code(all_findings, threshold)
+
+
 @cli.command()
 @click.option("--dir", "-d", "directory", default=".", type=click.Path(exists=True), help="IaC directory to analyze.")
 @click.option("--iac-format", "iac_format", type=click.Choice(["terraform", "cfn", "k8s", "bicep", "compose"]), default="terraform", help="IaC format to diagram (default: terraform).")
