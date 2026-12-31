@@ -64,6 +64,10 @@ jobs:
     timeoutInMinutes: 20
 
     steps:
+      # Delta mode diffs against the target branch, so the full history is needed.
+      - checkout: self
+        fetchDepth: 0
+
       # ── Setup ──────────────────────────────────────────────────────────
       - task: UsePythonVersion@0
         displayName: "Set up Python $(PythonVersion)"
@@ -82,7 +86,15 @@ jobs:
           if [ "$(Build.Reason)" = "PullRequest" ]; then
             HEAD_REF="$(System.PullRequest.SourceCommitId)"
             BASE_REF="$(System.PullRequest.TargetBranchName)"
-            COMMENT_FLAG="${{ parameters.comment }}" && COMMENT_FLAG="--comment"
+            COMMENT_FLAG="--no-comment"
+            if [ "${{ parameters.comment }}" = "True" ]; then
+              COMMENT_FLAG="--comment"
+              # PR comments are supported for repositories hosted on GitHub.
+              if [ "$(Build.Repository.Provider)" = "GitHub" ]; then
+                export GITHUB_REPOSITORY="$(Build.Repository.Name)"
+                export GITHUB_REF="refs/pull/${SYSTEM_PULLREQUEST_PULLREQUESTNUMBER}/merge"
+              fi
+            fi
           else
             HEAD_REF="$(Build.SourceVersion)"
             BASE_REF="HEAD~1"
@@ -109,7 +121,10 @@ jobs:
             $DELTA_FLAG \
             $COMMENT_FLAG
 
-          echo "##vso[task.setvariable variable=TmacExitCode]$?"
+          TMAC_EXIT=$?
+          echo "##vso[task.setvariable variable=TmacExitCode]$TMAC_EXIT"
+          # Without this the step reports the exit code of echo and never fails.
+          exit $TMAC_EXIT
         displayName: "Run TMAC CI scan"
         env:
           GITHUB_TOKEN: $(GITHUB_TOKEN)       # pipeline secret / variable group

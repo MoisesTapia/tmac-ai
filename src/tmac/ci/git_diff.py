@@ -85,7 +85,7 @@ def changed_tf_files(
         pattern:  Glob pattern applied to the file's basename.  Defaults to ``"*.tf"``.
 
     Returns:
-        A sorted, de-duplicated list of relative file paths.
+        A sorted, de-duplicated list of file paths relative to *repo_dir*.
 
     Raises:
         GitRefError: If either ref cannot be resolved by git.
@@ -94,14 +94,17 @@ def changed_tf_files(
     repo_path = fspath(Path(repo_dir))
 
     # --- Step 1: validate both refs ---
-    _validate_ref("base_ref", base_ref, repo_path)
+    base_ref = _resolve_base_ref(base_ref, repo_path)
     _validate_ref("head_ref", head_ref, repo_path)
 
     # --- Step 2: compute the diff ---
     result = subprocess.run(
         [
-            "git", "-C", repo_path,
-            "diff", "--name-status", "--diff-filter=AMR",
+            # quotepath=false: otherwise non-ASCII file names come back escaped.
+            "git", "-C", repo_path, "-c", "core.quotepath=false",
+            # --relative: paths relative to repo_dir (and limited to it), since
+            # callers join them onto repo_dir.
+            "diff", "--relative", "--name-status", "--diff-filter=AMR",
             f"{base_ref}...{head_ref}",
         ],
         capture_output=True,
@@ -156,6 +159,26 @@ def _validate_ref(ref_label: str, ref_value: str, repo_path: str) -> None:
     )
     if proc.returncode != 0:
         raise GitRefError(ref_label=ref_label, ref_value=ref_value)
+
+
+def _resolve_base_ref(ref_value: str, repo_path: str) -> str:
+    """Return *ref_value*, or its ``origin/`` counterpart if only that exists.
+
+    CI pull-request checkouts are detached: the target branch ``main`` is present
+    only as ``origin/main``.
+    """
+    try:
+        _validate_ref("base_ref", ref_value, repo_path)
+        return ref_value
+    except GitRefError:
+        if ref_value.startswith("-"):
+            raise
+        remote_ref = "origin/" + ref_value.removeprefix("refs/heads/")
+        try:
+            _validate_ref("base_ref", remote_ref, repo_path)
+        except GitRefError:
+            raise GitRefError(ref_label="base_ref", ref_value=ref_value) from None
+        return remote_ref
 
 
 def changed_iac_files_by_format(

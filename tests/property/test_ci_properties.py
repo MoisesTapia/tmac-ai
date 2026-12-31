@@ -892,7 +892,7 @@ from tmac.ci.publisher import (
 from tmac.ci.runner import CIRunner
 
 # Findings-based exit codes: 0 (clean), 1 (critical), 2 (high)
-_EXIT_CODE_STRATEGY = st.sampled_from([0, 1, 2])
+_EXIT_CODE_STRATEGY = st.sampled_from([0, 1])
 
 # ---------------------------------------------------------------------------
 # Property 18a: CIRunner.run() returns findings-based exit code even when

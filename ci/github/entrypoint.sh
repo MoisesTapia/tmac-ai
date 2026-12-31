@@ -68,27 +68,14 @@ esac
 
 format_lower="$(echo "${INPUT_FORMAT}" | tr '[:upper:]' '[:lower:]')"
 
+# Map aliases to the values accepted by `tmac ci --format`.
 case "${format_lower}" in
-  all)
-    # 'all' is the default and recommended value: tmac ci auto-detects
-    # every IaC format in the PR diff (Terraform + K8s + CFN + Bicep + Compose)
-    TMAC_CMD="ci"
-    ;;
-  terraform|tf|tofu|opentofu)
-    TMAC_CMD="ci"       # Full CI: delta diff + PR comment
-    ;;
-  cloudformation|cfn)
-    TMAC_CMD="cfn"
-    ;;
-  kubernetes|k8s)
-    TMAC_CMD="k8s"
-    ;;
-  bicep|arm|azure)
-    TMAC_CMD="bicep"
-    ;;
-  compose|docker-compose|dockercompose)
-    TMAC_CMD="compose"
-    ;;
+  all) CLI_FORMAT="all" ;;
+  terraform|tf|tofu|opentofu) CLI_FORMAT="terraform" ;;
+  cloudformation|cfn) CLI_FORMAT="cfn" ;;
+  kubernetes|k8s) CLI_FORMAT="k8s" ;;
+  bicep|arm|azure) CLI_FORMAT="bicep" ;;
+  compose|docker-compose|dockercompose) CLI_FORMAT="compose" ;;
   *)
     echo "Error: invalid value for input 'format': '${INPUT_FORMAT}'." \
          "Accepted values: all (recommended), terraform, cfn, k8s, bicep, compose." >&2
@@ -140,15 +127,24 @@ fi
 # 7. Build base/head refs for delta mode
 # ---------------------------------------------------------------------------
 
-BASE_REF_FLAG=""
-HEAD_REF_FLAG=""
+# An array keeps each ref a single argument, whatever the branch name contains.
+REF_ARGS=()
 
 if [ "${delta_only_lower}" = "true" ]; then
   if [ -n "${GITHUB_BASE_REF:-}" ]; then
-    BASE_REF_FLAG="--base-ref ${GITHUB_BASE_REF}"
-  fi
-  if [ -n "${GITHUB_HEAD_REF:-}" ]; then
-    HEAD_REF_FLAG="--head-ref ${GITHUB_HEAD_REF}"
+    # A PR checkout is detached: branches exist only as origin/<name>, and the
+    # commit being scanned is HEAD.
+    BASE_REF="${GITHUB_BASE_REF}"
+    if ! git -C "${INPUT_DIR}" rev-parse --verify --quiet "${BASE_REF}" >/dev/null 2>&1 &&
+       git -C "${INPUT_DIR}" rev-parse --verify --quiet "origin/${BASE_REF}" >/dev/null 2>&1; then
+      BASE_REF="origin/${BASE_REF}"
+    fi
+    HEAD_SHA="$(git -C "${INPUT_DIR}" rev-parse --verify --quiet HEAD 2>/dev/null || echo HEAD)"
+    REF_ARGS+=("--base-ref=${BASE_REF}" "--head-ref=${HEAD_SHA}")
+  elif [ -n "${EVENT_NAME}" ] && [ "${EVENT_NAME}" != "pull_request" ]; then
+    # push, schedule, ...: there is no PR diff, so scan everything.
+    echo "No pull request base ref for event '${EVENT_NAME}': running a full scan." >&2
+    DELTA_FLAG="--no-delta-only"
   fi
 fi
 
@@ -158,17 +154,15 @@ fi
 
 set +e
 
-# shellcheck disable=SC2086
 tmac ci \
-  --format "${format_lower}" \
+  --format "${CLI_FORMAT}" \
   --dir "${INPUT_DIR}" \
   --fail-on "${fail_on_lower}" \
   --report "${REPORT_FMT}" \
   --output "${OUTPUT_PATH}" \
   ${DELTA_FLAG} \
   ${COMMENT_FLAG} \
-  ${BASE_REF_FLAG} \
-  ${HEAD_REF_FLAG} \
+  ${REF_ARGS[@]+"${REF_ARGS[@]}"} \
   --platform github
 
 TMAC_EXIT=$?

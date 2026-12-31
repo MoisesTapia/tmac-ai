@@ -349,6 +349,17 @@ def _build_gitlab_context(
 # ---------------------------------------------------------------------------
 
 
+def _diff_head(head_ref: str) -> str:
+    """Return the ref to diff against for the given PR head.
+
+    In a pull/merge request pipeline the source branch is normally not a local
+    ref (and for forks ``origin/<name>`` may be an unrelated branch). The
+    checked-out ``HEAD`` is what gets scanned, so diff up to it.
+    """
+    pr_branches = (os.environ.get(_GH_HEAD_REF), os.environ.get(_GL_MR_SOURCE_BRANCH))
+    return "HEAD" if head_ref in pr_branches else head_ref
+
+
 def _parser_for_format(iac_format: str) -> "BaseParser":
     """Return the appropriate BaseParser instance for the given IaC format name."""
     from tmac.parsers.terraform import TerraformParser
@@ -496,7 +507,7 @@ class CIRunner:
             )
             if result is None:
                 return 3
-            if delta_only and not result.findings and result.files_scanned == 0:
+            if delta_only and not result.findings and not result.issues and result.files_scanned == 0:
                 # No changed IaC files at all
                 logger.debug("CIRunner: no changed IaC files found → exit 0")
                 return 0
@@ -522,12 +533,12 @@ class CIRunner:
                     patterns = FORMAT_PATTERNS.get(iac_format, ("*.tf", "*.tofu"))
                     changed = changed_tf_files(
                         base_ref=base_ref,
-                        head_ref=head_ref,
+                        head_ref=_diff_head(head_ref),
                         repo_dir=directory,
                         pattern=patterns,
                     )
-                except GitRefError as exc:
-                    msg = _secrets.redact(str(exc), token)
+                except (GitRefError, subprocess.CalledProcessError, OSError) as exc:
+                    msg = _secrets.redact(f"Could not compute changed files: {exc}", token)
                     print(msg, file=sys.stderr)
                     return 3
 
@@ -619,7 +630,7 @@ class CIRunner:
                 f"https://github.com/{ctx.repo}" if ctx.platform == "github" and ctx.repo else ""
             ),
             # Link to the PR head (files may not exist / differ on the default branch).
-            ref=ctx.head_ref or os.environ.get("GITHUB_SHA", "") or "HEAD",
+            ref=(ctx.head_ref if ctx.head_ref != "HEAD" else "") or os.environ.get("GITHUB_SHA", "") or "HEAD",
             source_root=directory,
         )
         # --- AI remediation (v1.9.0) ---
@@ -739,28 +750,32 @@ class CIRunner:
 
         formats = list(FORMAT_PATTERNS.keys())
 
+        # Fail closed: without usable refs nothing would be scanned and the run
+        # would pass as if there were no changes.
+        if delta_only and (not base_ref or not head_ref):
+            missing = "base_ref" if not base_ref else "head_ref"
+            print(
+                f"Missing required ref: {missing} is not set. "
+                "Provide --base-ref and --head-ref, or use --no-delta-only.",
+                file=sys.stderr,
+            )
+            return None
+
         for fmt in formats:
             patterns = FORMAT_PATTERNS[fmt]
 
             if delta_only:
-                if not base_ref or not head_ref:
-                    # Can't do delta — skip
-                    continue
                 try:
                     changed = changed_tf_files(
                         base_ref=base_ref,
-                        head_ref=head_ref,
+                        head_ref=_diff_head(head_ref),
                         repo_dir=directory,
                         pattern=patterns,
                     )
-                except GitRefError:
-                    continue  # Skip formats where ref resolution fails
-                except subprocess.CalledProcessError as exc:
-                    # CI-BUG-06 fix: git not installed or corrupt repo raises
-                    # CalledProcessError — treat as no changed files for this format.
-                    logger.warning("CIRunner[all]: git diff failed for %s: %s", fmt, exc)
-                    continue
-
+                except (GitRefError, subprocess.CalledProcessError, OSError) as exc:
+                    msg = _secrets.redact(f"Could not compute changed files: {exc}", token)
+                    print(msg, file=sys.stderr)
+                    return None
                 if not changed:
                     continue
 
@@ -781,8 +796,8 @@ class CIRunner:
                 )
             except ScanError as exc:
                 msg = _secrets.redact(str(exc), token)
-                logger.warning("CIRunner[all]: scan failed for %s: %s", fmt, msg)
-                continue
+                print(f"CIRunner[all]: scan failed for {fmt}: {msg}", file=sys.stderr)
+                return None
 
             all_findings.extend(fmt_result.findings)
             all_issues.extend(fmt_result.issues)

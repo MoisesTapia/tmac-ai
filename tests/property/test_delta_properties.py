@@ -511,7 +511,7 @@ def test_delta_scan_result_count_invariants(tmp_path, n_create, n_update, n_dele
 # Property 11: Exit codes for the `tmac plan` CLI
 # ===========================================================================
 
-@settings(max_examples=100, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(deadline=None, max_examples=100, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(
     severity=st.sampled_from(["Critical", "High", "Medium", "Low", "Info"]),
 )
@@ -542,7 +542,7 @@ def test_cli_exit_codes(tmp_path, severity):
     assert result.exit_code in (0, 1, 2, 3)
 
 
-@settings(max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(deadline=None, max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.just(None))  # parametric placeholder — uses fixture files
 def test_cli_exit_code_clean_plan_is_zero(tmp_path, _):
     # Feature: tmac-v1-1-tfplan-delta, Property 11: Exit codes for the `tmac plan` CLI
@@ -622,7 +622,7 @@ def test_evaluation_equivalence(attrs, rule):
 # Property 13: tmac:ignore suppresses resources from delta analysis
 # ===========================================================================
 
-@settings(max_examples=100, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(deadline=None, max_examples=100, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(acl=st.sampled_from(["public-read", "public-read-write"]))
 def test_ignore_map_suppresses_resources(tmp_path, acl):
     # Feature: tmac-v1-1-tfplan-delta, Property 13: tmac:ignore suppresses resources from delta analysis

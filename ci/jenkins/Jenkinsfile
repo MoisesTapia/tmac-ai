@@ -1,4 +1,4 @@
-// TMAC Jenkins Pipeline — v2.5.0
+// TMAC Jenkins Pipeline — v2.6.0
 //
 // Declarative pipeline that runs TMAC on every pull request or branch push.
 // Saves the Markdown report as a build artifact.
@@ -27,7 +27,7 @@ pipeline {
 
     // ── Environment ─────────────────────────────────────────────────────
     environment {
-        TMAC_VERSION      = '2.5.0'
+        TMAC_VERSION      = '2.6.0'
         TMAC_DIR          = '.'
         TMAC_FORMAT       = 'all'          // all | terraform | cfn | k8s | bicep | compose
         TMAC_FAIL_ON      = 'high'         // critical | high | medium | low
@@ -36,7 +36,7 @@ pipeline {
         TMAC_NO_UPDATE_CHECK = '1'
 
         // GitHub token for PR comments (Jenkins credential ID)
-        // Set to '' to disable PR commenting.
+        // If you have no such credential, delete this line (the build fails without it).
         GITHUB_TOKEN = credentials('github-token')
     }
 
@@ -82,14 +82,23 @@ pipeline {
                           --dir       '${env.TMAC_DIR}' \\
                           --format    '${env.TMAC_FORMAT}' \\
                           --fail-on   '${env.TMAC_FAIL_ON}' \\
-                          --base-ref  '${baseRef}' \\
-                          --head-ref  '${headRef}' \\
+                          --base-ref  "\$TMAC_BASE_REF" \\
+                          --head-ref  "\$TMAC_HEAD_REF" \\
                           --output    tmac-report.md \\
                           --report    md \\
                           ${deltaFlag} \\
                           ${commentFlag}
                     """
-                    sh tmacCmd
+                    // Branch names reach the shell as data, not as script text.
+                    def vars = ["TMAC_BASE_REF=${baseRef}", "TMAC_HEAD_REF=${headRef}"]
+                    // PR comments on GitHub need the repository and PR number.
+                    def pr = (env.CHANGE_URL ?: '').tokenize('/')
+                    if (env.CHANGE_ID && pr.size() >= 6 && pr[1] == 'github.com') {
+                        vars += ["GITHUB_REPOSITORY=${pr[2]}/${pr[3]}", "GITHUB_REF=refs/pull/${env.CHANGE_ID}/merge"]
+                    }
+                    withEnv(vars) {
+                        sh tmacCmd
+                    }
                 }
             }
         }

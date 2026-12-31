@@ -256,7 +256,7 @@ class TestPreCommitHookConfig:
         tmac_hook = next(h for h in config if h["id"] == "tmac")
         files_pattern = tmac_hook.get("files", "")
         # The pattern must match .tf filenames
-        assert re.search(r"\\\.tf", files_pattern) or re.search(r"\.tf", files_pattern), (
+        assert re.search(files_pattern, "main.tf") and not re.search(files_pattern, "main.py"), (
             f"files pattern '{files_pattern}' does not restrict to .tf files"
         )
 

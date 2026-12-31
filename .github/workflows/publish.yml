@@ -52,9 +52,9 @@ jobs:
 
       # Publish to PyPI using Trusted Publisher (OIDC, no token needed).
       # Generates provenance attestation automatically via Sigstore.
-      # Note: pypa/gh-action-pypi-publish is a Docker action — must be pinned
-      # by its release tag, not by git commit SHA.
+      # Pinned to the release COMMIT SHA (not the annotated-tag object SHA): the
+      # action pulls the container image published under that same ref.
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           attestations: true

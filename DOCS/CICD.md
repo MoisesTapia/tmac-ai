@@ -65,7 +65,7 @@ jobs:
 | `comment` | `true` | Publish a PR comment with the findings summary. |
 | `report-format` | `md` | Report format: `md`, `html`, `json` (SARIF). |
 | `output` | workspace default | Report output path. |
-| `version` | (latest) | Pin `tmac-stride` version: `2.5.1`. |
+| `version` | (latest) | Pin `tmac-stride` version: `2.6.0`. |
 | `python-version` | `3.11` | Python version for installing tmac-stride. |
 
 The report is always uploaded as a workflow artifact regardless of the exit code.
@@ -187,7 +187,7 @@ jobs:
 include:
   - project: MoisesTapia/tmac-ai
     file: /ci/gitlab/tmac.gitlab-ci.yml
-    ref: v2.5.1
+    ref: v2.6.0
 
 variables:
   TMAC_DIR: ./infra
@@ -237,7 +237,7 @@ version: 0.2
 
 env:
   variables:
-    TMAC_VERSION: "2.5.1"
+    TMAC_VERSION: "2.6.0"
     TMAC_DIR: "."
     TMAC_FAIL_ON: "high"
     TMAC_FORMAT: "all"
@@ -289,7 +289,7 @@ pr:
 parameters:
   - name: tmacVersion
     type: string
-    default: "2.5.1"
+    default: "2.6.0"
   - name: format
     type: string
     default: "all"
@@ -310,7 +310,7 @@ steps:
       tmac ci --dir . --format ${{ parameters.format }} \
               --fail-on ${{ parameters.failOn }} \
               --output $(Build.ArtifactStagingDirectory)/tmac-report.md \
-              --report md
+              --report md --no-delta-only
     displayName: "TMAC Threat Model Analysis"
     env:
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
@@ -342,7 +342,7 @@ pipeline {
     agent any
 
     environment {
-        TMAC_VERSION = '2.5.1'
+        TMAC_VERSION = '2.6.0'
         TMAC_DIR     = '.'
         TMAC_FAIL_ON = 'high'
         TMAC_FORMAT  = 'all'
@@ -352,7 +352,7 @@ pipeline {
     stages {
         stage('Install TMAC') {
             steps {
-                sh 'pip install --quiet "tmac-stride=${TMAC_VERSION}"'
+                sh 'pip install --quiet "tmac-stride==${TMAC_VERSION}"'
             }
         }
 
@@ -364,7 +364,7 @@ pipeline {
                       --format   "${TMAC_FORMAT}" \
                       --fail-on  "${TMAC_FAIL_ON}" \
                       --output   tmac-report.md \
-                      --report   md
+                      --report   md --no-delta-only
                 '''
             }
         }

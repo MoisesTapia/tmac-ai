@@ -53,9 +53,8 @@ All scan commands (`scan`, `cfn`, `k8s`, `bicep`, `compose`) share the same set 
 
 | Code | Condition |
 | :--- | :--- |
-| `0` | No findings above the `--fail-on` threshold. |
-| `1` | **Critical** findings detected. |
-| `2` | **High** findings detected (no Critical). |
+| `0` | No findings at or above the `--fail-on` threshold. |
+| `1` | Findings at or above the `--fail-on` threshold. |
 | `3` | Execution error (bad config, unreadable files, invalid rules). |
 
 ---

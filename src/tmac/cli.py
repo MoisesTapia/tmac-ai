@@ -97,7 +97,7 @@ def _run_scan_command(
     if output and not _PPath(output).is_absolute():
         _resolved = _PPath(output).resolve()
         _cwd = _PPath.cwd().resolve()
-        if not str(_resolved).startswith(str(_cwd)):
+        if not _resolved.is_relative_to(_cwd):
             click.echo(
                 f"Error: --output path '{output}' resolves outside the current directory. "
                 "Use an absolute path or a path that stays within the working directory.",
@@ -419,7 +419,7 @@ def compose(
 
 
 @cli.command()
-@click.option("--plan-file", "-p", required=True, type=click.Path(exists=True), help="Path to the tfplan.json or tofu show -json output.")
+@click.option("--plan-file", "-p", required=True, type=click.Path(), help="Path to the tfplan.json or tofu show -json output.")
 @click.option("--report", "-r", type=click.Choice(["html", "json", "md"]), help="Output format.")
 @click.option("--output", "-o", type=click.Path(), help="Output file path.")
 @click.option("--rules-dir", type=click.Path(exists=True), help="Additional rules directory.")
@@ -588,7 +588,7 @@ def helm_scan(
     if output and not _PPath(output).is_absolute():
         _resolved = _PPath(output).resolve()
         _cwd = _PPath.cwd().resolve()
-        if not str(_resolved).startswith(str(_cwd)):
+        if not _resolved.is_relative_to(_cwd):
             click.echo(
                 f"Error: --output path '{output}' resolves outside the current directory.",
                 err=True,
@@ -968,7 +968,7 @@ def diagram(
     if not _PPath(out_file).is_absolute():
         _resolved_out = _PPath(out_file).resolve()
         _safe_root = _PPath.cwd().resolve()
-        if not str(_resolved_out).startswith(str(_safe_root)):
+        if not _resolved_out.is_relative_to(_safe_root):
             click.echo(
                 f"Error: --output path '{out_file}' resolves outside the current directory. "
                 "Use an absolute path or a relative path that stays within the working directory.",

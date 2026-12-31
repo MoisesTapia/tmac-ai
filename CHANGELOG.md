@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Security
+- `tmac export pytm`: resource names, types, labels and descriptions from the scanned repository could inject Python code into the generated script.
+- `action.yml`, `signed-release.yml`, `rules-manifest.yml`: inputs are no longer interpolated into shell scripts.
+- `publish.yml`: the PyPI publish action is pinned to a commit SHA.
+- `tmac ci --format all` no longer exits 0 when it cannot compute the diff.
+
+### Fixed
+- `and_check` rules (NSG, Security Group, RBAC and others) required their conditions in the same block element.
+- `tmac ci` delta mode: base branch resolves through `origin/`, `--dir <subdirectory>` and non-ASCII file names are scanned.
+- Helm: `# tmac:ignore` comments are honoured; list values and `quote` render valid YAML.
+- GitHub Action: format aliases, non-PR events (now a full scan), `findings-count`, custom `output` path.
+- CI templates and docs (Azure, CodeBuild, Jenkins, GitLab): refs, full clone, exit code, PR comment variables.
+- `tmac plan` with a missing plan file exits 3, not 2.
+
+---
+
 ## [2.6.0] — "El Tajín" — 2026-12-16
 
 ### Changed — License

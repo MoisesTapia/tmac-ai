@@ -24,6 +24,7 @@ Usage::
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -139,12 +140,12 @@ class _GoTemplateRenderer:
         # 6. {{ quote .Values.xxx }} or {{ .Values.xxx | quote }} → "value"
         s = re.sub(
             r'\{\{-?\s*quote\s+\.Values\.([.\w]+)\s*-?\}\}',
-            lambda m: f'"{self._resolve_values_path(m.group(1))}"',
+            lambda m: json.dumps(self._resolve_values_path(m.group(1)), ensure_ascii=False),
             s,
         )
         s = re.sub(
             r'\{\{-?\s*\.Values\.([.\w]+)\s*\|\s*quote\s*-?\}\}',
-            lambda m: f'"{self._resolve_values_path(m.group(1))}"',
+            lambda m: json.dumps(self._resolve_values_path(m.group(1)), ensure_ascii=False),
             s,
         )
 
@@ -215,15 +216,14 @@ class _GoTemplateRenderer:
             return str(current)
         if isinstance(current, str):
             return current
-        # HELM-BUG-005 fix: lists (e.g. cap_add: [SYS_ADMIN]) must not silently
-        # become "". Serialize to inline YAML so security-critical list values
-        # (capabilities, env vars) survive rendering and are evaluable by rules.
+        # Lists (e.g. capabilities, env) are emitted as JSON, which is valid
+        # single-line YAML with strings, nested maps and booleans kept intact.
         if isinstance(current, list):
-            # Inline YAML list: [item1, item2] — readable by yaml.safe_load
-            return "[" + ", ".join(
-                ("true" if v is True else "false" if v is False else str(v))
-                for v in current
-            ) + "]"
+            try:
+                return json.dumps(current, ensure_ascii=False, default=str)
+            except (TypeError, ValueError):
+                logger.warning("Could not render list value .Values.%s", dotted_path)
+                return ""
         if isinstance(current, dict):
             # Return empty string for dicts — they should be expanded as YAML blocks
             # by the template logic, not inline here.
@@ -387,7 +387,7 @@ class HelmParser(BaseParser):
             # HELM-BUG-009 fix: reject symlinks that escape the templates/ directory
             try:
                 tmpl_resolved = tmpl_file.resolve()
-                if not str(tmpl_resolved).startswith(str(resolved_templates_dir)):
+                if not tmpl_resolved.is_relative_to(resolved_templates_dir):
                     logger.warning(
                         "Skipping template outside chart: %s → %s", tmpl_file, tmpl_resolved
                     )
@@ -439,15 +439,16 @@ class HelmParser(BaseParser):
 
             # Build a minimal line map (we don't have exact lines for rendered output)
             line_map: Dict[str, int] = {}
+            # Comment suppressions are located by resource name, so they need a line
+            # map of this document; findings still report no line number.
+            ignores = k8s_parser._comment_ignores(doc_str, k8s_parser._build_line_map(doc_str))
 
             resource = k8s_parser._doc_to_resource(
                 doc,
                 file_path=f"<helm:{chart_name}>",
                 line_map=line_map,
                 content=doc_str,
-                # HELM-BUG-006 fix: build comment_ignores from the rendered content
-                # so # tmac:ignore[...] in templates is honoured.
-                comment_ignores=k8s_parser._comment_ignores(doc_str, line_map),
+                comment_ignores=ignores,
             )
             if resource is not None:
                 # Tag with Helm chart metadata

@@ -32,6 +32,11 @@ class Evaluator:
         Returns True if the resource MATCHES the condition (meaning a finding),
         or False if it's secure or doesn't match.
         """
+        if condition.and_check:
+            chain = self._flatten(condition)
+            if self._shares_block(chain):
+                return self._evaluate_correlated(chain, attributes)
+
         val = self._get_attribute_value(condition.attribute, attributes)
 
         logger.debug(
@@ -82,6 +87,43 @@ class Evaluator:
             matched = matched and self.evaluate(condition.and_check, attributes)
 
         return matched
+
+    @staticmethod
+    def _flatten(condition: CheckCondition) -> List[CheckCondition]:
+        """Turn an ``and_check`` chain into a flat list of single conditions."""
+        chain: List[CheckCondition] = []
+        node: Any = condition
+        while node is not None:
+            chain.append(node.model_copy(update={"and_check": None}))
+            node = node.and_check
+        return chain
+
+    @staticmethod
+    def _shares_block(chain: List[CheckCondition]) -> bool:
+        """True if two conditions read fields below the same top-level block."""
+        heads = [c.attribute.split(".")[0] for c in chain if "." in c.attribute]
+        return len(heads) != len(set(heads))
+
+    def _evaluate_correlated(self, chain: List[CheckCondition], attributes: Dict[str, Any]) -> bool:
+        """AND the conditions, requiring those under one block to hold for the same element.
+
+        ``rules.resources`` + ``rules.verbs`` must both be true of a single entry in
+        ``rules``; one entry matching the first and another the second is not a match.
+        """
+        head = chain[0].attribute.split(".")[0]
+        group = [c for c in chain if c.attribute.split(".")[0] == head]
+        rest = [c for c in chain if c.attribute.split(".")[0] != head]
+        node = attributes.get(head)
+        blocks = [node] if isinstance(node, dict) else node if isinstance(node, list) else []
+        blocks = [b for b in blocks if isinstance(b, dict)]
+
+        if len(group) > 1 and blocks and all("." in c.attribute for c in group):
+            relative = [c.model_copy(update={"attribute": c.attribute.split(".", 1)[1]}) for c in group]
+            matched = any(self._evaluate_correlated(relative, block) for block in blocks)
+        else:
+            matched = all(self.evaluate(c, attributes) for c in group)
+
+        return matched and (not rest or self._evaluate_correlated(rest, attributes))
 
     def resolve_attribute(self, attribute_path: str, attributes: Dict[str, Any]) -> Any:
         """Resolve a dotted attribute path; values from repeated blocks come back as a list."""

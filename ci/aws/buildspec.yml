@@ -54,8 +54,21 @@ phases:
       # CODEBUILD_WEBHOOK_BASE_REF automatically.  For non-PR (push) builds,
       # fall back to HEAD~1 / HEAD.
       - |
-        HEAD_REF="${CODEBUILD_WEBHOOK_HEAD_REF:-HEAD}"
-        BASE_REF="${CODEBUILD_WEBHOOK_BASE_REF:-HEAD~1}"
+        # The checkout is detached: HEAD is the commit being built and the target
+        # branch exists only as origin/<name>.
+        HEAD_REF="HEAD"
+        if [ -n "${CODEBUILD_WEBHOOK_BASE_REF}" ]; then
+          BASE_REF="origin/${CODEBUILD_WEBHOOK_BASE_REF#refs/heads/}"
+        else
+          BASE_REF="HEAD~1"
+        fi
+        # PR comments on GitHub need the repository and PR number.
+        case "${CODEBUILD_WEBHOOK_TRIGGER}" in
+          pr/*)
+            export GITHUB_REF="refs/pull/${CODEBUILD_WEBHOOK_TRIGGER#pr/}/merge"
+            export GITHUB_REPOSITORY="$(echo "${CODEBUILD_SOURCE_REPO_URL}" | sed -E 's#^https://github\.com/##; s#\.git$##')"
+            ;;
+        esac
         echo "HEAD:  ${HEAD_REF}"
         echo "BASE:  ${BASE_REF}"
 

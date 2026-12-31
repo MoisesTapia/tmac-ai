@@ -91,12 +91,12 @@ outputs:
     description: >
       Absolute path to the generated report file (SARIF, HTML, or Markdown).
       Use this output to upload the report to GitHub Code Scanning or as an artifact.
-    value: ${{ steps.tmac-ci.outputs.report-path }}
+    value: ${{ steps.tmac-outputs.outputs.report-path }}
 
   findings-count:
     description: >
-      Total number of findings at or above the fail-on threshold.
-    value: ${{ steps.tmac-ci.outputs.findings-count }}
+      Number of findings in the SARIF report (report-format: json); 0 otherwise.
+    value: ${{ steps.tmac-outputs.outputs.findings-count }}
 
 runs:
   using: 'composite'
@@ -108,9 +108,13 @@ runs:
 
     - name: Install tmac-stride
       shell: bash
+      # Inputs reach the script only through env: interpolating them into "run"
+      # would let their content execute as shell code.
+      env:
+        TMAC_VERSION: ${{ inputs.version }}
       run: |
-        if [ -n "${{ inputs.version }}" ]; then
-          pip install --quiet "tmac-stride==${{ inputs.version }}"
+        if [ -n "${TMAC_VERSION}" ]; then
+          pip install --quiet "tmac-stride==${TMAC_VERSION}"
         else
           pip install --quiet "tmac-stride"
         fi
@@ -144,43 +148,33 @@ runs:
       run: ${{ github.action_path }}/ci/github/entrypoint.sh
 
     - name: Write action outputs
+      id: tmac-outputs
       if: always()
       shell: bash
+      env:
+        REPORT_FMT: ${{ inputs.report-format }}
+        OUTPUT_INPUT: ${{ inputs.output }}
       run: |
-        # Write report-path and findings-count to $GITHUB_OUTPUT so callers can
-        # reference them via steps.tmac.outputs.report-path etc.
-        REPORT_FMT="${{ inputs.report-format }}"
-        REPORT_FMT="${REPORT_FMT:-md}"
-        OUTPUT_INPUT="${{ inputs.output }}"
-        if [ -n "${OUTPUT_INPUT}" ]; then
-          REPORT_FILE="${OUTPUT_INPUT}"
-        else
-          REPORT_FILE="${GITHUB_WORKSPACE}/tmac-report.${REPORT_FMT}"
-        fi
-        echo "report-path=${REPORT_FILE}" >> "$GITHUB_OUTPUT"
-        # Count lines containing severity markers in the JSON report as a proxy
-        # for findings count (robust even if the report is truncated/empty)
+        REPORT_FMT="$(echo "${REPORT_FMT:-md}" | tr '[:upper:]' '[:lower:]')"
+        if [ "${REPORT_FMT}" = "markdown" ]; then REPORT_FMT="md"; fi
+        REPORT_FILE="${OUTPUT_INPUT:-${GITHUB_WORKSPACE}/tmac-report.${REPORT_FMT}}"
+        COUNT=0
         if [ -f "${REPORT_FILE}" ] && [ "${REPORT_FMT}" = "json" ]; then
-          COUNT=$(python3 -c "
-          import json, sys
-          try:
-              data = json.load(open('${REPORT_FILE}'))
-              findings = data.get('runs', [{}])[0].get('results', data.get('findings', []))
-              print(len(findings))
-          except Exception:
-              print(0)
-          " 2>/dev/null || echo "0")
-          echo "findings-count=${COUNT}" >> "$GITHUB_OUTPUT"
-        else
-          echo "findings-count=0" >> "$GITHUB_OUTPUT"
+          COUNT="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["runs"][0]["results"]))' "${REPORT_FILE}" 2>/dev/null || echo 0)"
         fi
+        # A newline in the path would inject extra outputs.
+        printf 'report-path=%s\n' "${REPORT_FILE//$'\n'/}" >> "$GITHUB_OUTPUT"
+        if [ -f "${REPORT_FILE}" ]; then echo "report-exists=true" >> "$GITHUB_OUTPUT"; fi
+        printf 'findings-count=%s\n' "${COUNT}" >> "$GITHUB_OUTPUT"
 
     - name: Upload TMAC report artifact
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: tmac-report
-        path: ${{ github.workspace }}/tmac-report.*
+        path: |
+          ${{ github.workspace }}/tmac-report.*
+          ${{ steps.tmac-outputs.outputs.report-path }}
         if-no-files-found: warn
 
     - name: Upload SARIF to GitHub Code Scanning
@@ -190,10 +184,11 @@ runs:
       if: >-
         always() &&
         inputs.sarif-upload == 'true' &&
-        inputs.report-format == 'json'
+        inputs.report-format == 'json' &&
+        steps.tmac-outputs.outputs.report-exists == 'true'
       uses: github/codeql-action/upload-sarif@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc  # v3.28.1
       with:
-        sarif_file: ${{ github.workspace }}/tmac-report.json
+        sarif_file: ${{ steps.tmac-outputs.outputs.report-path }}
         category: tmac-iac-security
 
     - name: Propagate exit code

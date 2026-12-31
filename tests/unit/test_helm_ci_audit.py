@@ -126,12 +126,9 @@ class TestHelmInlineCommentSuppression:
               name: test-ns
         """))
         parser = HelmParser()
+        parser._render_with_helm = lambda chart_dir: None  # built-in renderer
         resources = parser.parse(str(tmp_path / "Chart.yaml"))
-        ns_resources = [r for r in resources if "namespace" in r.resource_type.lower()]
-        for r in ns_resources:
-            # At least the ignore annotation should be attached
-            # (annotation suppression may differ from comment, but no crash)
-            assert isinstance(r.attributes, dict)
+        assert [r.attributes.get("_tmac_ignore") for r in resources] == [["TMAC-K8S-NS-002"]]
 
 
 class TestHelmPathTraversalGuard:

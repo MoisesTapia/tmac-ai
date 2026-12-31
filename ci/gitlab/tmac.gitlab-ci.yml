@@ -37,6 +37,9 @@ variables:
 tmac:
   image: python:3.11-slim
 
+  variables:
+    GIT_DEPTH: "0"   # delta mode needs the merge request base commit
+
   # Install TMAC from PyPI (R8.1 / R8.2 guarantee `pip install tmac-stride` works)
   before_script:
     - pip install --quiet tmac-stride

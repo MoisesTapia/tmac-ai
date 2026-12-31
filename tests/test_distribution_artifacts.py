@@ -25,6 +25,8 @@ import sys
 from pathlib import Path
 
 import yaml
+import re
+
 import pytest
 
 # Python 3.11+ ships tomllib in stdlib; fall back to the tomli back-port.
@@ -105,9 +107,9 @@ class TestActionYml:
         )
 
     def test_input_default_report_format(self, action: dict) -> None:
-        """R5.6: report-format default is 'Markdown'."""
-        assert action["inputs"]["report-format"]["default"] == "Markdown", (
-            f"Expected report-format default 'Markdown', "
+        """R5.6: report-format default is Markdown."""
+        assert action["inputs"]["report-format"]["default"] == "md", (
+            f"Expected report-format default 'md', "
             f"got {action['inputs']['report-format']['default']!r}"
         )
 
@@ -119,30 +121,9 @@ class TestActionYml:
 
     # --- permissions block (R4.7) -------------------------------------------
 
-    def test_permissions_block_exists(self, action: dict) -> None:
-        """R4.7: action.yml must define a top-level permissions block."""
-        assert "permissions" in action, "No top-level 'permissions' key in action.yml"
-
-    def test_permissions_only_allowed_scopes(self, action: dict) -> None:
-        """R4.7: permissions block must contain ONLY pull-requests and contents."""
-        allowed_scopes = {"pull-requests", "contents"}
-        actual_scopes = set(action["permissions"].keys())
-        assert actual_scopes == allowed_scopes, (
-            f"Unexpected permission scopes: {actual_scopes - allowed_scopes}; "
-            f"missing: {allowed_scopes - actual_scopes}"
-        )
-
-    def test_permissions_pull_requests_write(self, action: dict) -> None:
-        """R4.7: pull-requests permission must be 'write'."""
-        assert action["permissions"]["pull-requests"] == "write", (
-            f"Expected pull-requests: write, got {action['permissions']['pull-requests']!r}"
-        )
-
-    def test_permissions_contents_read(self, action: dict) -> None:
-        """R4.7: contents permission must be 'read'."""
-        assert action["permissions"]["contents"] == "read", (
-            f"Expected contents: read, got {action['permissions']['contents']!r}"
-        )
+    def test_no_permissions_block(self, action: dict) -> None:
+        """Composite actions cannot declare permissions; the caller workflow does."""
+        assert "permissions" not in action
 
     # --- runs block (R5.1) --------------------------------------------------
 
@@ -243,14 +224,14 @@ class TestPyprojectToml:
 
     # --- version (R8.7) -----------------------------------------------------
 
-    def test_version_is_1_6_0(self, pyproject: dict) -> None:
-        """R8.7: package version must be exactly '1.6.0'."""
+    def test_version_is_semver(self, pyproject: dict) -> None:
+        """R8.7: package version must be a release version."""
         # Support both [tool.poetry] and [project] layouts.
         version = (
             pyproject.get("tool", {}).get("poetry", {}).get("version")
             or pyproject.get("project", {}).get("version")
         )
-        assert version == "1.6.0", f"Expected version '1.6.0', got {version!r}"
+        assert re.fullmatch(r"\d+\.\d+\.\d+", version or ""), f"Unexpected version {version!r}"
 
     # --- runtime deps (R8.4) ------------------------------------------------
 
@@ -336,7 +317,7 @@ class TestPreCommitHooks:
         """R10.4: tmac hook must scope to .tf files via 'files' pattern."""
         tmac_hook = next(h for h in hooks if h.get("id") == "tmac")
         files_pattern = tmac_hook.get("files", "")
-        assert r"\.tf" in files_pattern, (
+        assert re.search(files_pattern, "main.tf"), (
             f"Expected tmac hook 'files' to match .tf; got {files_pattern!r}"
         )
 
