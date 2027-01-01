@@ -42,6 +42,10 @@ _IGNORE_ANNOTATION = "tmac/ignore"
 _IGNORE_INLINE_RE = re.compile(r"#\s*tmac:ignore(?:\[([^\]]+)\])?")
 
 
+_DOCUMENT_MARKER_RE = re.compile(r"^---(\s|$)")
+_LIST_ITEM_RE = re.compile(r"^-\s+(apiVersion|kind)\s*:")  # ownerReferences are indented
+
+
 def _parse_ignore_comment(match: re.Match) -> list[str]:
     """Extract one or more rule IDs from a tmac:ignore comment match.
 
@@ -92,6 +96,62 @@ _KIND_MAP: dict[str, str] = {
 }
 
 
+def _split_documents(content: str) -> list[tuple[int, str]]:
+    """``(lines before it, text)`` of each YAML document."""
+    chunks: list[tuple[int, str]] = []
+    current: list[str] = []
+    start = 0
+    for number, line in enumerate(content.splitlines(keepends=True)):
+        if _DOCUMENT_MARKER_RE.match(line) and current:
+            chunks.append((start, "".join(current)))
+            current, start = [], number
+        current.append(line)
+    if current:
+        chunks.append((start, "".join(current)))
+    return chunks
+
+
+def _expand_lists(docs: list) -> list:
+    """Replace ``kind: List`` documents (e.g. ``kubectl get -o yaml``) by their items."""
+    expanded: list = []
+    for doc in docs:
+        items = doc.get("items") if isinstance(doc, dict) else None
+        if isinstance(items, list) and str(doc.get("kind", "")).endswith("List"):
+            expanded.extend(items)
+        else:
+            expanded.append(doc)
+    return expanded
+
+
+def _apply_container_defaults(attrs: dict[str, Any]) -> None:
+    """Set pod-level securityContext values that every container provides itself.
+
+    Kubernetes lets these be set per container, so a pod where all containers set
+    them is not missing them.
+    """
+    containers = [
+        c for key in ("containers", "initContainers")
+        for c in (attrs.get(key) or []) if isinstance(c, dict)
+    ]
+    if not containers:
+        return
+    contexts = [c.get("securityContext") or {} for c in containers]
+    if not all(isinstance(c, dict) for c in contexts):
+        return
+    pod = dict(attrs.get("securityContext") or {})
+    changed = False
+    if all(c.get("runAsNonRoot") is True for c in contexts):
+        changed = pod.get("runAsNonRoot") is not True
+        pod["runAsNonRoot"] = True
+    profiles = [c.get("seccompProfile") for c in contexts]
+    unconfined = [p for p in profiles if isinstance(p, dict) and p.get("type") == "Unconfined"]
+    if "seccompProfile" not in pod and (unconfined or all(isinstance(p, dict) for p in profiles)):
+        pod["seccompProfile"] = (unconfined or profiles)[0]
+        changed = True
+    if changed:
+        attrs["securityContext"] = pod
+
+
 class KubernetesParser(BaseParser):
     """Parser for Kubernetes YAML manifests.
 
@@ -136,20 +196,28 @@ class KubernetesParser(BaseParser):
 
         _check_yaml_anchor_bomb(content, file_path)
         try:
-            docs = list(yaml.safe_load_all(content))
-        except yaml.YAMLError as e:
+            list(yaml.compose_all(content, Loader=yaml.SafeLoader))  # errors with real line numbers
+        except (yaml.YAMLError, RecursionError) as e:
             raise ParseError(f"Failed to parse {file_path}: {e}") from e
 
         resources: list[ResourceModel] = []
-        line_map = self._build_line_map(content)
-        comment_ignores = self._comment_ignores(content, line_map)
+        # Line numbers and comments are resolved per document: two documents (a
+        # Deployment and its Service) often share namespace and name.
+        for offset, chunk in _split_documents(content):
+            try:
+                docs = list(yaml.safe_load_all(chunk))
+            except (yaml.YAMLError, RecursionError) as e:
+                raise ParseError(f"Failed to parse {file_path}: {e}") from e
+            line_map = self._build_line_map(chunk)
+            comment_ignores = self._comment_ignores(chunk, line_map)
+            file_lines = {name: line + offset for name, line in line_map.items()}
 
-        for doc in docs:
-            if not isinstance(doc, dict):
-                continue
-            resource = self._doc_to_resource(doc, file_path, line_map, content, comment_ignores)
-            if resource is not None:
-                resources.append(resource)
+            for doc in _expand_lists(docs):
+                if not isinstance(doc, dict):
+                    continue
+                resource = self._doc_to_resource(doc, file_path, file_lines, chunk, comment_ignores)
+                if resource is not None:
+                    resources.append(resource)
 
         return resources
 
@@ -269,6 +337,9 @@ class KubernetesParser(BaseParser):
             # Non-workload: use spec directly
             attrs = {**spec}
 
+        if kind in _WORKLOAD_KINDS:
+            _apply_container_defaults(attrs)
+
         # Inject suppression list as a private attribute (not part of the resource spec)
         if ignores:
             attrs["_tmac_ignore"] = ignores
@@ -323,68 +394,33 @@ class KubernetesParser(BaseParser):
         return ["*"] if "*" in ids else ids
 
     def _build_line_map(self, content: str) -> dict[str, int]:
-        """Build a {name: line_number} map by scanning for 'name:' under 'metadata:'.
+        """Map ``namespace/name`` (and ``name``) to the line of ``metadata.name``.
 
-        BUG-3 fix: track the indentation level of 'metadata:' and only accept
-        'name:' lines that are exactly one indentation step deeper. This prevents
-        false matches on 'name:' keys nested inside annotation multi-line values.
+        Read from the YAML node tree, so any indentation or flow style works.
         """
+        def entries(node: Any) -> dict[str, Any]:
+            if not isinstance(node, yaml.MappingNode):
+                return {}
+            return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
+
         line_map: dict[str, int] = {}
-        in_metadata = False
-        metadata_indent = -1
-        namespace = "default"
-        current_name = ""
-        name_line = 0
-
-        for lineno, line in enumerate(content.splitlines(), start=1):
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-
-            # Leading whitespace length
-            indent = len(line) - len(line.lstrip())
-
-            if stripped.startswith("metadata:"):
-                in_metadata = True
-                metadata_indent = indent
-                current_name = ""
-                name_line = 0
-            elif in_metadata:
-                # Only process keys that are one indentation level under metadata:
-                # (indent > metadata_indent and NOT deeply nested annotation values)
-                if indent <= metadata_indent:
-                    # Exited the metadata block
-                    if current_name and name_line:
-                        full = f"{namespace}/{current_name}"
-                        line_map[full] = name_line
-                        line_map[current_name] = name_line
-                    in_metadata = False
-                    current_name = ""
-                    name_line = 0
-                    # Also handle --- separator
-                    if stripped == "---":
-                        namespace = "default"
-                elif indent == metadata_indent + 2 or indent == metadata_indent + 1:
-                    # Direct child of metadata (one indent step deeper)
-                    if stripped.startswith("name:"):
-                        current_name = stripped[len("name:"):].strip().strip("\"'")
-                        name_line = lineno
-                    elif stripped.startswith("namespace:"):
-                        namespace = stripped[len("namespace:"):].strip().strip("\"'")
-            elif stripped == "---":
-                if current_name and name_line:
-                    full = f"{namespace}/{current_name}"
-                    line_map[full] = name_line
-                    line_map[current_name] = name_line
-                namespace = "default"
-                current_name = ""
-                name_line = 0
-
-        if current_name and name_line:
-            full = f"{namespace}/{current_name}"
-            line_map[full] = name_line
-            line_map[current_name] = name_line
-
+        try:
+            documents = list(yaml.compose_all(content, Loader=yaml.SafeLoader))
+        except (yaml.YAMLError, RecursionError):
+            return line_map
+        for document in documents:
+            items = entries(document).get("items")
+            nodes = items.value if isinstance(items, yaml.SequenceNode) else [document]
+            for node in nodes:
+                metadata = entries(entries(node).get("metadata"))
+                name = metadata.get("name")
+                if not isinstance(name, yaml.ScalarNode) or not name.value:
+                    continue
+                namespace = metadata.get("namespace")
+                prefix = namespace.value if isinstance(namespace, yaml.ScalarNode) else "default"
+                line = name.start_mark.line + 1
+                line_map[f"{prefix}/{name.value}"] = line
+                line_map[name.value] = line
         return line_map
 
     def _comment_ignores(self, content: str, line_map: dict[str, int]) -> IgnoreMap:
@@ -420,14 +456,18 @@ class KubernetesParser(BaseParser):
             #    We don't stop at non-comment lines because the natural K8s placement is
             #    above "apiVersion:", which is separated from "name:" by "metadata:" etc.
             i = lineno - 2
+            list_item_start = False
             while i >= 0:
                 raw = lines[i]
-                stripped = raw.strip()
-                if stripped == "---":
+                if _DOCUMENT_MARKER_RE.match(raw):
+                    break
+                # Above the start of a "kind: List" item only its own comments count.
+                if list_item_start and not raw.lstrip().startswith("#"):
                     break
                 m = _IGNORE_INLINE_RE.search(raw)
                 if m:
                     found.extend(_parse_ignore_comment(m))
+                list_item_start = list_item_start or bool(_LIST_ITEM_RE.match(raw))
                 i -= 1
 
             if found:

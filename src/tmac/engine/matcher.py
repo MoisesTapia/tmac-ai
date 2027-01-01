@@ -1,3 +1,4 @@
+import re
 from collections import defaultdict
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
@@ -15,6 +16,49 @@ IgnoreMap = Dict[str, List[str]]
 # EdgeIndex: (source_node_id, attribute_name) → [target_node_id, ...]
 # Built from ResourceGraph.edges by the Scanner and passed to Matcher.match().
 EdgeIndex = Dict[Tuple[str, str], List[str]]
+
+
+# Kubernetes kinds that run a pod template, and the pod-spec settings to check.
+_WORKLOAD_TYPES = (
+    "k8s_pod", "k8s_daemonset", "k8s_statefulset", "k8s_replicaset",
+    "k8s_job", "k8s_cronjob", "k8s_replication_controller",
+)
+_POD_SPEC_HEADS = frozenset({
+    "containers", "initContainers", "volumes", "hostNetwork", "hostPID", "hostIPC",
+    "securityContext", "automountServiceAccountToken", "_metadata",
+})
+
+
+def _signature(rule: ThreatRule) -> tuple:
+    """Identifies what a rule checks, regardless of the workload kind it is written for."""
+    check = rule.check
+    # Image-tag regexes differ slightly between kinds but check the same thing.
+    values = "" if check.condition == "regex" else repr(check.values)
+    return check.attribute, check.condition, values
+
+
+def _add_workload_rules(rules_by_type: Dict[str, List[ThreatRule]]) -> None:
+    """Apply the built-in pod and deployment rules to the other workload kinds.
+
+    A privileged pod template is as dangerous in a StatefulSet or CronJob as in a
+    Deployment. A kind keeps its own rule when it has one for the same check.
+    """
+    sources = [
+        rule
+        for kind in ("k8s_deployment", "k8s_pod")
+        for rule in rules_by_type.get(kind, [])
+        if rule.id.startswith("TMAC-K8S-") and rule.check.attribute.split(".")[0] in _POD_SPEC_HEADS
+    ]
+    for kind in _WORKLOAD_TYPES:
+        covered = {_signature(rule) for rule in rules_by_type.get(kind, [])}
+        for rule in sources:
+            if _signature(rule) in covered:
+                continue
+            if kind in ("k8s_job", "k8s_cronjob") and "Probe" in rule.check.attribute:
+                continue  # probes are meaningless for run-to-completion pods
+            covered.add(_signature(rule))
+            name = re.sub(r"\s*\(Deployment[^)]*\)", "", rule.name)
+            rules_by_type[kind].append(rule.model_copy(update={"name": name}))
 
 
 class Matcher:
@@ -48,6 +92,7 @@ class Matcher:
         rules_by_type: Dict[str, List[ThreatRule]] = defaultdict(list)
         for rule in rules:
             rules_by_type[rule.resource_type].append(rule)
+        _add_workload_rules(rules_by_type)
 
         for resource in resources:
             # L-3 audit fix: removed unused `source_id` variable that was computed
@@ -65,6 +110,13 @@ class Matcher:
 
             for rule in rules_by_type.get(resource.resource_type, []):
                 if rule.id in ignored_rules:
+                    continue
+
+                # A partial definition (compose override file) says nothing about
+                # the settings it does not mention.
+                if resource.attributes.get("_partial") and self.evaluator.resolve_attribute(
+                    rule.check.attribute, resource.attributes
+                ) is None:
                     continue
 
                 # ── Single-resource evaluation ──────────────────────────────

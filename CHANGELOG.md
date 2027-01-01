@@ -27,6 +27,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tmac helm` without the helm CLI: `toYaml` blocks (`securityContext`, `resources`, `volumes`, ...) are rendered, including inside `with` and `range`; empty `with` blocks are omitted.
 - SARIF file URIs are percent-encoded; the VS Code extension decodes them.
 
+#### Kubernetes
+- Pod-spec rules now apply to every workload kind (StatefulSet, DaemonSet, ReplicaSet, Job, CronJob, ReplicationController), with the rule ID of the Deployment or Pod rule.
+- A hardened container no longer hides another one without limits, dropped capabilities, etc.
+- False positives: `INIT-006` without init containers; `runAsNonRoot` / `seccompProfile` set on every container.
+- `kind: List` manifests are analyzed; `tmac:ignore` works with any indentation and only for its own document.
+
+#### Docker Compose
+- `docker-compose.prod.yml`, `*.override.yml`, `*.compose.yaml` and similar files are scanned.
+- `user: 0`, `privileged: "true"`, long-form ports and `env_file`, and `${VAR:-default}` are analyzed.
+- False positives: `${VAR}` and pass-through secrets, ports bound to localhost, limits declared in the other of `mem_limit` / `deploy.resources.limits`.
+
+#### CloudFormation
+- SSH/RDP opened through all traffic, port ranges, IPv6 or standalone `SecurityGroupIngress` is reported.
+- `!Ref AWS::NoValue` counts as unset; per-container ECS settings are checked one by one.
+- False positives: `Deny` policy statements, `"false"` strings, CodeBuild variables from a secret store.
+
 ### Added
 - Kubernetes rules `TMAC-K8S-POD-024` to `027`: `runAsNonRoot: false` on pods, deployments and containers.
 - `tmac ci` flags pull requests that change `.tmac.yaml`, `.tmac-suppressions.yaml` or custom rules.

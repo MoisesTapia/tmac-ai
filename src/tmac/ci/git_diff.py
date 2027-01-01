@@ -24,8 +24,10 @@ FORMAT_PATTERNS: dict[str, tuple[str, ...]] = {
     "k8s":       ("*.yaml", "*.yml"),
     "bicep":     ("*.bicep", "*.json", "*.jsonc", "*.template"),
     "compose":   (
-        "docker-compose.yml", "docker-compose.yaml",
-        "compose.yml", "compose.yaml",
+        "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
+        "docker-compose*.yml", "docker-compose*.yaml",
+        "compose*.yml", "compose*.yaml",
+        "*.compose.yml", "*.compose.yaml",
     ),
 }
 

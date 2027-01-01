@@ -8,6 +8,25 @@ from tmac.models.rule import CheckCondition
 logger = logging.getLogger(__name__)
 
 
+# Lists whose every element must satisfy a setting on its own: one hardened
+# container says nothing about the others.
+_PER_ELEMENT_BLOCKS = frozenset(
+    {"containers", "initContainers", "ContainerDefinitions", "Targets", "MethodSettings"}
+)
+
+
+def _coerce_scalar(value: Any, expected: List[Any]) -> Any:
+    """"true"/"false"/"22" written as strings, when the rule compares bools or ints."""
+    if not isinstance(value, str) or value in expected:
+        return value
+    text = value.strip().lower()
+    if text in ("true", "false") and any(isinstance(v, bool) for v in expected):
+        return text == "true"
+    if text.isdigit() and any(type(v) is int for v in expected):
+        return int(text)
+    return value
+
+
 def _collect(node: Any, parts: list) -> list:
     """Values at ``parts`` below ``node``, descending through nested lists of blocks.
 
@@ -36,6 +55,15 @@ class Evaluator:
             chain = self._flatten(condition)
             if self._shares_block(chain):
                 return self._evaluate_correlated(chain, attributes)
+
+        head, _, path = condition.attribute.partition(".")
+        if path and head in _PER_ELEMENT_BLOCKS and not condition.and_check:
+            blocks = attributes.get(head)
+            if isinstance(blocks, list) and any(isinstance(b, dict) for b in blocks):
+                relative = condition.model_copy(update={"attribute": path})
+                return any(self.evaluate(relative, b) for b in blocks if isinstance(b, dict))
+            if head == "initContainers" and not blocks:
+                return False  # there is no init container to be misconfigured
 
         val = self._get_attribute_value(condition.attribute, attributes)
 
@@ -159,6 +187,9 @@ class Evaluator:
         # compared statically — no comparison condition should produce a finding from it.
         if is_unresolved_reference(actual_value):
             return False
+
+        if condition in ("equals", "not_equals", "in", "not_in"):
+            actual_value = _coerce_scalar(actual_value, expected_values)
 
         if condition == "equals":
             return actual_value in expected_values if expected_values else False

@@ -206,7 +206,17 @@ class CloudFormationParser(BaseParser):
                     f"Failed to parse {file_path}: 'Properties' of {name} is not a mapping"
                 )
             # Normalize + inject tmac:ignore list into attributes (like K8s/Bicep/Compose parsers)
-            attrs = _normalize(properties, budget, file_path)
+            attrs = _drop_deny_statements(_normalize(properties, budget, file_path))
+            # Variables resolved from a secret store are not plaintext secrets.
+            environment = attrs.get("Environment")
+            if body["Type"] == "AWS::CodeBuild::Project" and isinstance(environment, dict):
+                variables = environment.get("EnvironmentVariables")
+                if isinstance(variables, list):
+                    attrs["Environment"] = {**environment, "EnvironmentVariables": [
+                        v for v in variables
+                        if not (isinstance(v, dict)
+                                and v.get("Type") in ("PARAMETER_STORE", "SECRETS_MANAGER"))
+                    ]}
             merged_ignores = merge_ignores(
                 comment_ignores.get(name, []), _metadata_ignores(body)
             )
@@ -221,6 +231,7 @@ class CloudFormationParser(BaseParser):
                     line_number=line_numbers.get(name, 0),
                 )
             )
+        _expand_security_groups(models)
         return models
 
     def _line_numbers(self, content: str, data: dict[str, Any], is_json: bool) -> dict[str, int]:
@@ -291,6 +302,93 @@ def _metadata_ignores(body: dict[str, Any]) -> list[str]:
     return merge_ignores([], [str(i).strip() for i in ignore])
 
 
+_NO_VALUE = {"Ref": "AWS::NoValue"}
+_POLICY_KEYS = ("PolicyDocument", "AssumeRolePolicyDocument", "KeyPolicy")
+_ADMIN_PORTS = (22, 3389)
+_ANY_ADDRESS = ("0.0.0.0/0", "::/0")
+
+
+def _drop_deny_statements(value: Any) -> Any:
+    """Remove ``Effect: Deny`` statements from policy documents.
+
+    The rules look for what a policy grants; ``Deny`` with ``Principal: "*"`` (e.g.
+    to enforce TLS) grants nothing.
+    """
+    if isinstance(value, list):
+        return [_drop_deny_statements(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    result: dict = {}
+    for key, inner in value.items():
+        inner = _drop_deny_statements(inner)
+        if key in _POLICY_KEYS and isinstance(inner, dict) and "Statement" in inner:
+            statements = inner["Statement"]
+            statements = statements if isinstance(statements, list) else [statements]
+            inner = {**inner, "Statement": [
+                st for st in statements
+                if not (isinstance(st, dict) and st.get("Effect") == "Deny")
+            ]}
+        result[key] = inner
+    return result
+
+
+def _port(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _open_admin_ports(rule: dict) -> list[int]:
+    """SSH/RDP ports this ingress rule opens to any address."""
+    if not any(rule.get(key) in _ANY_ADDRESS for key in ("CidrIp", "CidrIpv6")):
+        return []
+    protocol = str(rule.get("IpProtocol", "")).lower()
+    if protocol == "-1":
+        return list(_ADMIN_PORTS)
+    if protocol not in ("tcp", "6", ""):
+        return []
+    low, high = _port(rule.get("FromPort")), _port(rule.get("ToPort"))
+    if low is None:
+        return []
+    high = low if high is None else high
+    return [p for p in _ADMIN_PORTS if low <= p <= high]
+
+
+def _expand_security_groups(models: list[ResourceModel]) -> None:
+    """Make every way of opening SSH/RDP to the world visible to the port rules.
+
+    Covers standalone ``SecurityGroupIngress`` resources, port ranges, "all
+    traffic" and IPv6, by adding the equivalent single-port entry to the group.
+    """
+    groups = {m.name: m for m in models if m.resource_type == "AWS::EC2::SecurityGroup"}
+    standalone: dict[str, list] = {}
+    for model in models:
+        if model.resource_type != "AWS::EC2::SecurityGroupIngress":
+            continue
+        target = model.attributes.get("GroupId")
+        if isinstance(target, dict):
+            reference = str(target.get("Ref") or target.get("GetAtt") or "").split(".")[0]
+            if reference in groups:
+                standalone.setdefault(reference, []).append(model.attributes)
+    for name, group in groups.items():
+        declared = group.attributes.get("SecurityGroupIngress")
+        rules = list(declared) if isinstance(declared, list) else []
+        rules += standalone.get(name, [])
+        extra = [
+            {"FromPort": port, "ToPort": port, "IpProtocol": "tcp", "CidrIp": "0.0.0.0/0"}
+            for port in sorted({p for r in rules if isinstance(r, dict) for p in _open_admin_ports(r)})
+            if not any(
+                isinstance(r, dict) and _port(r.get("FromPort")) == port
+                and r.get("CidrIp") == "0.0.0.0/0" for r in (declared or [])
+            )
+        ]
+        if extra:
+            group.attributes["SecurityGroupIngress"] = (
+                list(declared) if isinstance(declared, list) else []
+            ) + extra
+
+
 def _normalize(value: Any, budget: list[int], file_path: str) -> Any:
     """Normalize intrinsic functions to {"Ref": X} / {"Sub": s} / {"GetAtt": "R.A"} ..."""
     budget[0] -= 1
@@ -305,9 +403,11 @@ def _normalize(value: Any, budget: list[int], file_path: str) -> Any:
                 if name == "GetAtt" and isinstance(inner, list):
                     inner = ".".join(str(part) for part in inner)
                 return {name: inner}
-        return {str(k): _normalize(v, budget, file_path) for k, v in value.items()}
+        mapping = {str(k): _normalize(v, budget, file_path) for k, v in value.items()}
+        # "!Ref AWS::NoValue" means the property is not set.
+        return {k: v for k, v in mapping.items() if v != _NO_VALUE}
     if isinstance(value, list):
-        return [_normalize(v, budget, file_path) for v in value]
+        return [v for v in (_normalize(v, budget, file_path) for v in value) if v != _NO_VALUE]
     return value
 
 

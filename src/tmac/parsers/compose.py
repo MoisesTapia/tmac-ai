@@ -47,7 +47,82 @@ def _check_yaml_anchor_bomb(content: str, file_path: str) -> None:
             )
 
 # A Compose file has a top-level 'services:' key.
-_COMPOSE_MARKER_RE = re.compile(r"^\s*services\s*:", re.MULTILINE)
+_COMPOSE_MARKER_RE = re.compile(r"^services\s*:", re.MULTILINE)
+_CANONICAL_NAMES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
+# "$$", "${NAME}", "${NAME:-default}" / "${NAME?error}", "$NAME"
+_VARIABLE_RE = re.compile(r"\$\$|\$\{(\w+)(?:(:?[-?+])([^{}]*))?\}|\$([A-Za-z_]\w*)")
+_LOOPBACK_PREFIXES = ("127.", "[::1]:", "::1:", "localhost:")
+
+
+def _interpolate(value: Any, unset_is_empty: bool = False) -> Any:
+    """Apply Compose interpolation as if no variable were set.
+
+    Defaults are what a deployment gets, so they are analyzed. In environment
+    values (``unset_is_empty``) a variable without default is not a hardcoded value.
+    """
+    if isinstance(value, dict):
+        return {k: _interpolate(v, unset_is_empty) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_interpolate(v, unset_is_empty) for v in value]
+    if not isinstance(value, str) or "$" not in value:
+        return value
+
+    def replace(match: "re.Match") -> str:
+        if match[0] == "$$":
+            return "$"
+        if match[2] and match[2].endswith("-"):
+            return match[3]
+        return "" if unset_is_empty or match[2] else match[0]
+
+    return _VARIABLE_RE.sub(replace, value)
+
+
+def _normalize_ports(ports: list) -> list[str]:
+    """``[host_ip:]published:target[/udp]`` strings of the ports reachable from outside."""
+    normalized: list[str] = []
+    for port in ports:
+        if isinstance(port, dict):
+            published, target = port.get("published", ""), port.get("target", "")
+            if not target:
+                continue
+            text = f"{published}:{target}" if published else f"{target}"
+            if published and port.get("host_ip"):
+                text = f"{port['host_ip']}:{text}"
+            text += f"/{port.get('protocol', 'tcp')}"
+        else:
+            text = str(port)
+        text = text.removesuffix("/tcp")
+        if not text.startswith(_LOOPBACK_PREFIXES):
+            normalized.append(text)
+    return normalized
+
+
+def _normalize_volume(volume: Any) -> str | None:
+    """Long-form volume as ``source:target[:options]``; None if nothing is mounted from the host."""
+    if not isinstance(volume, dict):
+        return str(volume)
+    if not volume.get("source"):
+        return None
+    options = ["ro"] if volume.get("read_only") else []
+    bind = volume.get("bind")
+    if isinstance(bind, dict) and bind.get("propagation"):
+        options.append(str(bind["propagation"]))
+    text = f"{volume['source']}:{volume.get('target', '')}"
+    return f"{text}:{','.join(options)}" if options else text
+
+
+def _apply_resource_limits(attrs: dict[str, Any]) -> None:
+    """``mem_limit``/``cpus`` and ``deploy.resources.limits`` express the same limits."""
+    deploy = attrs.get("deploy") if isinstance(attrs.get("deploy"), dict) else {}
+    resources = deploy.get("resources") if isinstance(deploy.get("resources"), dict) else {}
+    limits = resources.get("limits") if isinstance(resources.get("limits"), dict) else {}
+    pairs = (("mem_limit", "memory"), ("cpus", "cpus"), ("pids_limit", "pids"))
+    for service_key, limit_key in pairs:
+        if limits.get(limit_key) is not None:
+            attrs.setdefault(service_key, limits[limit_key])
+    own = {limit_key: attrs[key] for key, limit_key in pairs[:2] if attrs.get(key) is not None}
+    if own and not limits:
+        attrs["deploy"] = {**deploy, "resources": {**resources, "limits": own}}
 
 # tmac:ignore in a # comment on the same line or the line before the service
 _IGNORE_RE = re.compile(r"#\s*tmac:ignore(?:\[([^\]]+)\])?")
@@ -66,17 +141,20 @@ class DockerComposeParser(BaseParser):
     """
 
     iac_format: str = "compose"
+    # Includes override and environment files (docker-compose.prod.yml, app.compose.yaml).
     file_patterns = (
-        "docker-compose.yml",
-        "docker-compose.yaml",
-        "compose.yml",
-        "compose.yaml",
+        "docker-compose*.yml",
+        "docker-compose*.yaml",
+        "compose*.yml",
+        "compose*.yaml",
+        "*.compose.yml",
+        "*.compose.yaml",
     )
 
     def can_parse(self, file_path: str) -> bool:
         """Accept only Compose filenames or files with a top-level services: key."""
         basename = os.path.basename(file_path)
-        if basename in self.file_patterns:
+        if basename in _CANONICAL_NAMES:
             return True
         # Also accept any .yml/.yaml that has services: at the root
         if not (file_path.endswith(".yml") or file_path.endswith(".yaml")):
@@ -121,47 +199,48 @@ class DockerComposeParser(BaseParser):
             return []
 
         line_map = self._build_line_map(content)
-        inline_ignores = self._extract_ignores(content)
+        inline_ignores = self._extract_ignores(content, line_map)
         resources: list[ResourceModel] = []
 
         for svc_name, svc_config in services.items():
             if not isinstance(svc_config, dict):
                 svc_config = {}
 
-            line_number = line_map.get(svc_name, 0)
-            attrs = dict(svc_config)
+            line_number = line_map.get(str(svc_name), 0)
+            attrs = {k: _interpolate(v) for k, v in svc_config.items() if k != "environment"}
 
             # Normalize environment to list of "KEY=VALUE" strings for rule matching.
-            # Compose allows either a dict (KEY: VALUE) or a list (KEY=VALUE).
-            env = attrs.get("environment")
+            # Compose allows either a dict (KEY: VALUE) or a list (KEY=VALUE); a key
+            # without value is passed through from the host.
+            env = svc_config.get("environment")
             if isinstance(env, dict):
-                attrs["environment"] = [f"{k}={v}" for k, v in env.items()]
-            elif not isinstance(env, list):
-                attrs.pop("environment", None)
+                env = [k if v is None else f"{k}={v}" for k, v in env.items()]
+            if isinstance(env, list):
+                attrs["environment"] = _interpolate(env, unset_is_empty=True)
 
-            # Normalize ports: Compose allows either short-form strings
-            # ("127.0.0.1:8080:80") or long-form dicts ({target, published, ...}).
-            # Port rules use regex matching against strings, so long-form dicts are
-            # converted to "published:target/protocol" strings here to avoid silent
-            # bypasses of NET-001/002/003/010/011.
-            raw_ports = attrs.get("ports")
-            if isinstance(raw_ports, list):
-                normalized_ports: list[str] = []
-                for p in raw_ports:
-                    if isinstance(p, str):
-                        normalized_ports.append(p)
-                    elif isinstance(p, dict):
-                        published = p.get("published", "")
-                        target = p.get("target", "")
-                        protocol = p.get("protocol", "tcp")
-                        if published and target:
-                            normalized_ports.append(f"{published}:{target}/{protocol}")
-                        elif target:
-                            normalized_ports.append(f"{target}/{protocol}")
-                attrs["ports"] = normalized_ports
+            if isinstance(attrs.get("ports"), list):
+                attrs["ports"] = _normalize_ports(attrs["ports"])
+            if isinstance(attrs.get("volumes"), list):
+                attrs["volumes"] = [
+                    v for v in map(_normalize_volume, attrs["volumes"]) if v is not None
+                ]
+            if isinstance(attrs.get("env_file"), list):
+                attrs["env_file"] = [
+                    f.get("path", "") if isinstance(f, dict) else f for f in attrs["env_file"]
+                ]
+
+            user = attrs.get("user")
+            if user is not None:
+                user = str(user)
+                attrs["user"] = "root" if user.split(":")[0] in ("0", "root") else user
+
+            # Override files define only what they change.
+            if not any(k in svc_config for k in ("image", "build", "extends")):
+                attrs["_partial"] = True
+            _apply_resource_limits(attrs)
 
             # Inject suppress list from inline comments
-            ignores = inline_ignores.get(svc_name, [])
+            ignores = inline_ignores.get(str(svc_name), [])
             if ignores:
                 attrs["_tmac_ignore"] = ignores
 
@@ -194,84 +273,39 @@ class DockerComposeParser(BaseParser):
     # ------------------------------------------------------------------
 
     def _build_line_map(self, content: str) -> dict[str, int]:
-        """Return {service_name: line_number} from the YAML source."""
-        line_map: dict[str, int] = {}
-        in_services = False
-        for lineno, line in enumerate(content.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped.startswith("services:"):
-                in_services = True
-                continue
-            if in_services:
-                # Service names are top-level keys under services: (indented with 2+ spaces)
-                # but not deeper keys
-                m = re.match(r"^  ([a-zA-Z0-9_.-]+)\s*:", line)
-                if m:
-                    name = m.group(1)
-                    if name not in line_map:
-                        line_map[name] = lineno
-                elif line and not line[0].isspace():
-                    # Hit a sibling top-level key (volumes, networks, etc.)
-                    in_services = False
-        return line_map
-
-    def _extract_ignores(self, content: str) -> dict[str, list[str]]:
-        """Return {service_name: [rule_ids]} from # tmac:ignore comments."""
-        ignores: dict[str, list[str]] = {}
-        lines = content.splitlines()
-        # Find all services
-        services_start = -1
-        for i, line in enumerate(lines):
-            if line.strip().startswith("services:"):
-                services_start = i
-                break
-        if services_start == -1:
+        """Return {service_name: line_number}, whatever the indentation or style."""
+        try:
+            root = yaml.compose(content, Loader=yaml.SafeLoader)
+        except (yaml.YAMLError, RecursionError):
             return {}
+        if not isinstance(root, yaml.MappingNode):
+            return {}
+        for key, value in root.value:
+            if key.value == "services" and isinstance(value, yaml.MappingNode):
+                return {str(k.value): k.start_mark.line + 1 for k, _ in value.value}
+        return {}
 
-        # Scan from services: onwards
-        pending: list[str] = []
-        for line in lines[services_start + 1 :]:
-            # Top-level key (non-indented, not a comment) ends services block
-            if line and not line[0].isspace() and not line[0] == "#":
-                break
-
-            stripped = line.strip()
-
-            # Service name line (2-space indented)
-            svc_m = re.match(r"^  ([a-zA-Z0-9_.-]+)\s*:", line)
-            if svc_m:
-                svc_name = svc_m.group(1)
-                if pending:
-                    ignores[svc_name] = list(pending)
-                    pending = []
-                # Check inline ignore on the same line
-                inline = _IGNORE_RE.search(line)
-                if inline:
-                    rule_id = inline.group(1)
-                    if rule_id is None:
-                        ignores.setdefault(svc_name, []).append("*")
-                    else:
-                        ignores.setdefault(svc_name, []).extend(
-                            r.strip() for r in rule_id.split(",") if r.strip()
-                        )
+    def _extract_ignores(self, content: str, line_map: dict[str, int]) -> dict[str, list[str]]:
+        """``# tmac:ignore`` comments on the service line or in the comments right above."""
+        lines = content.splitlines()
+        ignores: dict[str, list[str]] = {}
+        for service, lineno in line_map.items():
+            if not 0 < lineno <= len(lines):
                 continue
-
-            # Comment line (any indentation level)
-            if stripped.startswith("#"):
-                m = _IGNORE_RE.search(line)
-                if m:
-                    rule_id = m.group(1)
-                    if rule_id is None:
-                        pending.append("*")
-                    else:
-                        # COMPOSE-BUG-1 fix: split comma-separated rule IDs so
-                        # # tmac:ignore[A,B] correctly suppresses both A and B.
-                        pending.extend(r.strip() for r in rule_id.split(",") if r.strip())
+            candidates = [lines[lineno - 1]]
+            i = lineno - 2
+            while i >= 0 and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
+                candidates.append(lines[i])
+                i -= 1
+            found: list[str] = []
+            for line in candidates:
+                match = _IGNORE_RE.search(line)
+                if match is None:
+                    continue
+                if match[1] is None:
+                    found.append("*")
                 else:
-                    # Non-ignore comment resets accumulator
-                    pending = []
-            else:
-                # Non-comment, non-service-name line clears pending
-                pending = []
-
-        return {k: (["*"] if "*" in v else v) for k, v in ignores.items()}
+                    found.extend(r.strip() for r in match[1].split(",") if r.strip())
+            if found:
+                ignores[service] = ["*"] if "*" in found else found
+        return ignores
