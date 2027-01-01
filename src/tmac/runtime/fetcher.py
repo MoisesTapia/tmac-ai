@@ -153,6 +153,8 @@ class RuntimeFetcher:
             List of ResourceModel objects ready for the STRIDE rule engine.
         """
         all_resources: List[ResourceModel] = []
+        # Services that could not be read: an empty result must not look clean.
+        self.errors: Dict[str, str] = {}
         fetched_counts: Dict[str, int] = {}
 
         service_map = {
@@ -168,6 +170,7 @@ class RuntimeFetcher:
         for svc in self.services:
             if svc not in service_map:
                 logger.warning("Unknown service '%s' — skipping", svc)
+                self.errors[svc] = "unknown service"
                 continue
             try:
                 start = time.time()
@@ -178,6 +181,7 @@ class RuntimeFetcher:
                 logger.info("%-12s %3d resources (%.2fs)", svc, len(resources), elapsed)
             except Exception as e:
                 logger.warning("Failed to fetch service '%s': %s", svc, e)
+                self.errors[svc] = str(e)
                 fetched_counts[svc] = 0
 
         total = sum(fetched_counts.values())

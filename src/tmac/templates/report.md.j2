@@ -1,7 +1,7 @@
 # 🛡️ TMAC Security Report
 
 **Generated on:** {{ result.metadata.timestamp }}  
-**Scanned Directory:** `{{ result.metadata.scanned_directory }}`  
+**Scanned Directory:** `{{ result.metadata.scanned_directory|inline }}`  
 **Execution Time:** {{ "%.2f"|format(result.metadata.execution_time_seconds) }}s
 
 ## 📊 Summary
@@ -16,6 +16,16 @@
 
 ---
 
+{% if result.issues %}
+## ⚠️ Incomplete scan: {{ result.issues|length }} file(s) not analyzed
+
+{% for issue in result.issues %}
+- `{{ (issue.file_path or issue.kind)|inline }}`
+{% endfor %}
+
+---
+
+{% endif %}
 ## 🔍 Findings
 
 {% if result.findings %}
@@ -23,11 +33,11 @@
 ### [{% if finding.severity == 'Critical' %}🔴{% elif finding.severity == 'High' %}🟠{% elif finding.severity == 'Medium' %}🟡{% elif finding.severity == 'Low' %}🟢{% else %}🔵{% endif %} {{ finding.severity }}] {{ finding.rule_name }}
 
 - **Rule ID:** `{{ finding.rule_id }}`
-- **Resource:** `{{ finding.resource_type }}.{{ finding.resource_name }}`{% if finding.related_resource_name %}
+- **Resource:** `{{ finding.resource_type|inline }}.{{ finding.resource_name|inline }}`{% if finding.related_resource_name %}
 
-- **↳ Via:** `{{ finding.matched_attribute }}` → `{{ finding.related_resource_type }}.{{ finding.related_resource_name }}` *(cross-resource)*{% endif %}
+- **↳ Via:** `{{ finding.matched_attribute }}` → `{{ finding.related_resource_type|inline }}.{{ finding.related_resource_name|inline }}` *(cross-resource)*{% endif %}
 
-- **File:** `{{ finding.file_path }}`
+- **File:** `{{ finding.file_path|inline }}`
 - **STRIDE Category:** {{ finding.stride }}
 
 **Description:**
@@ -40,7 +50,11 @@
 ---
 {% endfor %}
 {% else %}
+{% if result.issues or not result.files_scanned %}
+No findings in the analyzed files. The scan is incomplete or found nothing to analyze.
+{% else %}
 ✅ **Excellent work! No security findings detected.**
+{% endif %}
 {% endif %}
 {% if diagram %}
 

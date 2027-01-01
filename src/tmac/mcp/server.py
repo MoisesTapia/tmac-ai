@@ -1,4 +1,4 @@
-"""TMAC MCP Server — v2.4.0 Monte Albán.
+"""TMAC MCP Server.
 
 Exposes the TMAC threat-modeling engine as Model Context Protocol (MCP) tools
 so any MCP-compatible agent (Claude Desktop, Kiro, Cursor, Continue, etc.)
@@ -39,6 +39,9 @@ import json
 import os
 from typing import Any
 
+from tmac.engine.severity import SEVERITY_LEVELS
+from tmac.scanner import CREDENTIAL_DIRS
+
 try:
     from mcp.server.fastmcp import FastMCP
 except ImportError as exc:  # pragma: no cover
@@ -78,19 +81,23 @@ def _safe_path(path: str) -> str:
     at credential directories or OS system paths.
     """
     resolved = os.path.realpath(os.path.expanduser(path))
-    _BLOCKED_PREFIXES = (
-        "/etc", "/proc", "/sys", "/dev", "/run", "/boot",
-        os.path.expanduser("~/.aws"),
-        os.path.expanduser("~/.ssh"),
-        os.path.expanduser("~/.kube"),
-        os.path.expanduser("~/.gnupg"),
+    blocked_paths = (
+        "/etc", "/proc", "/sys", "/dev", "/run", "/boot", "/var/run",
+        "~/.config/gcloud", "~/.docker",
     )
-    for blocked in _BLOCKED_PREFIXES:
-        if resolved == blocked or resolved.startswith(blocked + os.sep):
-            raise ValueError(
-                f"Scanning system or credential directory is not permitted: {path!r}. "
-                "Point the scanner at your IaC workspace directory."
-            )
+    # Compare case-insensitively (macOS and Windows file systems are) and against
+    # the resolved form of each entry (macOS: /etc -> /private/etc).
+    target = resolved.casefold()
+    blocked = any(
+        target == root or target.startswith(root + os.sep)
+        for entry in blocked_paths
+        for root in {os.path.realpath(os.path.expanduser(entry)).casefold()}
+    )
+    if blocked or CREDENTIAL_DIRS.intersection(target.split(os.sep)):
+        raise ValueError(
+            f"Scanning system or credential directory is not permitted: {path!r}. "
+            "Point the scanner at your IaC workspace directory."
+        )
     return resolved
 
 
@@ -117,6 +124,28 @@ def _get_parser(iac_format: str) -> "BaseParser":
         f"Unknown IaC format: '{iac_format}'. "
         f"Supported: {', '.join(_FORMAT_CHOICES)}"
     )
+
+
+def _issue_messages(issues) -> list[str]:
+    """First line of each scan issue (later lines quote file content)."""
+    return [issue.message.splitlines()[0] for issue in issues[:20]]
+
+
+def _severity_error(name: str, value: str, extra: tuple = ()) -> str | None:
+    valid = sorted(set(SEVERITY_LEVELS) | set(extra))
+    if value.lower() in valid:
+        return None
+    return json.dumps({"error": f"Invalid {name} value: '{value}'. Valid values: {', '.join(valid)}"})
+
+
+def _status(findings, fail_on: str, incomplete: bool) -> str:
+    """'blocked' | 'warning' | 'incomplete' | 'approved'."""
+    max_sev = max((SEVERITY_LEVELS.get(f.severity.lower(), 0) for f in findings), default=-1)
+    if max_sev >= SEVERITY_LEVELS["critical"]:
+        return "blocked"
+    if max_sev >= SEVERITY_LEVELS[fail_on.lower()]:
+        return "warning"
+    return "incomplete" if incomplete else "approved"
 
 
 def _finding_to_dict(f) -> dict[str, Any]:
@@ -156,7 +185,9 @@ def tmac_scan(
 
     Returns:
         JSON string with:
-          - status: 'blocked' | 'warning' | 'approved'
+          - status: 'blocked' | 'warning' | 'incomplete' | 'approved'. 'incomplete'
+            means files could not be analyzed (see 'issues') or none were found:
+            do not treat it as a pass.
           - total_findings: int
           - by_severity: {critical: n, high: n, medium: n, low: n, info: n}
           - top_findings: list of the 10 most severe findings
@@ -165,14 +196,10 @@ def tmac_scan(
           - scan_id: unique identifier for use with tmac_get_findings / tmac_explain
     """
     from tmac.scanner import Scanner, ScanError
-    from tmac.engine.severity import SEVERITY_LEVELS
 
-    _VALID_FAIL_ON = set(SEVERITY_LEVELS.keys())
-    if fail_on.lower() not in _VALID_FAIL_ON:
-        return json.dumps({
-            "error": f"Invalid fail_on value: '{fail_on}'. "
-                     f"Valid values: {', '.join(sorted(_VALID_FAIL_ON))}"
-        })
+    error = _severity_error("fail_on", fail_on)
+    if error:
+        return error
 
     exclude_patterns = [p.strip() for p in exclude.split(",") if p.strip()]
     try:
@@ -193,18 +220,7 @@ def tmac_scan(
     except ScanError as e:
         return json.dumps({"error": f"Scan failed: {e}"})
 
-    threshold = SEVERITY_LEVELS.get(fail_on.lower(), 4)
-    max_sev = max(
-        (SEVERITY_LEVELS.get(f.severity.lower(), 0) for f in result.findings),
-        default=-1,
-    )
-
-    if max_sev >= SEVERITY_LEVELS.get("critical", 4):
-        status = "blocked"
-    elif max_sev >= threshold:
-        status = "warning"
-    else:
-        status = "approved"
+    status = _status(result.findings, fail_on, bool(result.issues) or result.files_scanned == 0)
 
     # Sort findings by severity descending
     sev_order = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
@@ -226,6 +242,9 @@ def tmac_scan(
         },
         "top_findings": [_finding_to_dict(f) for f in sorted_findings[:10]],
         "files_scanned": result.files_scanned,
+        "files_failed": result.files_failed,
+        "issues": _issue_messages(result.issues),
+        "suppressed": len(result.suppressed_findings),
         "rules_loaded": result.rules_loaded,
         "iac_format": iac_format,
         "directory": os.path.abspath(directory),
@@ -261,6 +280,12 @@ def tmac_get_findings(
     """
     from tmac.scanner import Scanner, ScanError
 
+    error = _severity_error("severity", severity, extra=("all",))
+    if error:
+        return error
+    if limit < 1:
+        return json.dumps({"error": "limit must be at least 1"})
+
     try:
         directory = _safe_path(directory)
     except ValueError as e:
@@ -290,10 +315,14 @@ def tmac_get_findings(
     # Sort by severity then resource
     sev_order = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
     findings.sort(key=lambda f: sev_order.get(f.severity.lower(), 0), reverse=True)
+    total_matching = len(findings)
     findings = findings[:limit]
 
     return json.dumps({
         "count": len(findings),
+        "total_matching": total_matching,
+        "issues": _issue_messages(result.issues),
+        "files_scanned": result.files_scanned,
         "findings": [_finding_to_dict(f) for f in findings],
     }, indent=2)
 
@@ -312,8 +341,11 @@ def tmac_explain(rule_id: str) -> str:
     """
     from tmac.engine.rule_loader import RuleLoader
 
+    rule_id = rule_id.strip()
+    if not rule_id:
+        return json.dumps({"error": "rule_id is required"})
     rules = RuleLoader().load_rules()
-    rule = next((r for r in rules if r.id == rule_id), None)
+    rule = next((r for r in rules if r.id.upper() == rule_id.upper()), None)
 
     if rule is None:
         # Try partial match
@@ -335,11 +367,8 @@ def tmac_explain(rule_id: str) -> str:
         "mitigation": rule.mitigation,
         "references": rule.references,
         "tags": rule.tags,
-        "check": {
-            "attribute": rule.check.attribute,
-            "condition": rule.check.condition,
-            "values": rule.check.values,
-        },
+        "check": rule.check.model_dump(exclude_none=True),
+        "related_check": rule.related_check.model_dump(exclude_none=True) if rule.related_check else None,
     }, indent=2)
 
 
@@ -374,13 +403,24 @@ def tmac_list_rules(
         "compose": "TMAC-DC-",
     }
 
+    prefix = ""
+    if iac_format:
+        try:
+            prefix = _FORMAT_PREFIX[_get_parser(iac_format).iac_format]
+        except ValueError as e:
+            return json.dumps({"error": str(e)})
+    if severity:
+        error = _severity_error("severity", severity)
+        if error:
+            return error
+    if limit < 1:
+        return json.dumps({"error": "limit must be at least 1"})
+
     rules = RuleLoader().load_rules()
 
     # Apply filters
-    if iac_format:
-        prefix = _FORMAT_PREFIX.get(iac_format.lower(), "")
-        if prefix:
-            rules = [r for r in rules if r.id.startswith(prefix)]
+    if prefix:
+        rules = [r for r in rules if r.id.startswith(prefix)]
     if service:
         rules = [r for r in rules if service.lower() in r.resource_type.lower() or service.lower() in r.id.lower()]
     if severity:
@@ -455,6 +495,9 @@ def tmac_summary(directory: str, iac_format: str = "terraform") -> str:
     elif stats.low > 0:
         risk_level = "LOW"
         risk_emoji = "🟢"
+    elif result.issues or result.files_scanned == 0:
+        risk_level = "UNKNOWN"
+        risk_emoji = "⚠️"
     else:
         risk_level = "CLEAN"
         risk_emoji = "✅"
@@ -472,7 +515,11 @@ def tmac_summary(directory: str, iac_format: str = "terraform") -> str:
     top_resource = max(resource_counts, key=resource_counts.get) if resource_counts else None
 
     # Build narrative
-    if total == 0:
+    if result.files_scanned == 0:
+        narrative = f"⚠️ No {iac_format} files to analyze were found. Check the directory and iac_format."
+    elif total == 0 and result.issues:
+        narrative = "⚠️ No findings, but the analysis is incomplete."
+    elif total == 0:
         narrative = (
             f"✅ No STRIDE threats detected in {result.files_scanned} scanned files. "
             "The infrastructure follows security best practices."
@@ -491,8 +538,12 @@ def tmac_summary(directory: str, iac_format: str = "terraform") -> str:
         if top_resource:
             narrative += f"The most affected resource type is {top_resource}."
 
+    if result.issues:
+        narrative += f" {len(result.issues)} file(s) could not be analyzed (see issues)."
+
     return json.dumps({
         "risk_level": risk_level,
+        "issues": _issue_messages(result.issues),
         "narrative": narrative,
         "metrics": {
             "total_findings": total,
@@ -545,7 +596,7 @@ def tmac_diagram(
         return json.dumps({"error": f"Unsupported diagram_format '{diagram_format}'. Use: mermaid, dot, drawio."})
 
     try:
-        service = DiagramService(parser=parser, iac_format=iac_format)
+        service = DiagramService(parser=parser, iac_format=parser.iac_format)
         graph = service.build_graph(directory=directory, simplify=simplify)
         diagram_src = render_graph(graph, diagram_format)
     except DiagramError as e:
@@ -620,7 +671,7 @@ def tmac_runtime_scan(
 ) -> str:
     """Scan live AWS infrastructure for STRIDE threats (requires boto3).
 
-    Connects to AWS via boto3 and applies the full 1,435+ STRIDE rule catalog
+    Connects to AWS via boto3 and applies the STRIDE rule catalog
     against real resources. Detects threats in resources created outside Terraform
     (console, CLI, other tools) that IaC scanning can never see.
 
@@ -635,6 +686,7 @@ def tmac_runtime_scan(
 
     Returns:
         JSON with status, finding counts, top findings, and resources scanned.
+        Status 'incomplete' means some services could not be read (see fetch_errors).
     """
     try:
         from tmac.runtime.fetcher import RuntimeFetcher
@@ -644,7 +696,12 @@ def tmac_runtime_scan(
             "hint": "Install with: pip install 'tmac-stride[aws]'",
         })
 
+    error = _severity_error("fail_on", fail_on)
+    if error:
+        return error
     svc_list = [s.strip() for s in services.split(",") if s.strip()]
+    if not svc_list:
+        return json.dumps({"error": "services must name at least one AWS service"})
 
     try:
         fetcher = RuntimeFetcher(
@@ -659,7 +716,6 @@ def tmac_runtime_scan(
 
     from tmac.engine.matcher import Matcher, build_edge_index
     from tmac.engine.rule_loader import RuleLoader
-    from tmac.engine.severity import SEVERITY_LEVELS
     from tmac.graph.builder import GraphBuilder, _extractor_for_format
 
     rules = RuleLoader().load_rules()
@@ -683,20 +739,7 @@ def tmac_runtime_scan(
         reverse=True,
     )
 
-    # Use SEVERITY_LEVELS (0-4 scale) consistently — the previous code mixed a 1-5
-    # local sev_order with the 0-4 SEVERITY_LEVELS, causing HIGH findings to
-    # incorrectly produce "blocked" (5 >= 4 when compared to critical threshold).
-    max_sev = max(
-        (SEVERITY_LEVELS.get(f.severity.lower(), -1) for f in findings),
-        default=-1,
-    )
-    threshold = SEVERITY_LEVELS.get(fail_on.lower(), SEVERITY_LEVELS.get("high", 3))
-    if max_sev >= SEVERITY_LEVELS.get("critical", 4):
-        status = "blocked"
-    elif max_sev >= threshold:
-        status = "warning"
-    else:
-        status = "approved"
+    status = _status(findings, fail_on, bool(fetcher.errors))
 
     critical = sum(1 for f in findings if f.severity.lower() == "critical")
     high = sum(1 for f in findings if f.severity.lower() == "high")
@@ -709,7 +752,8 @@ def tmac_runtime_scan(
         "by_severity": {"critical": critical, "high": high, "medium": medium, "low": low},
         "top_findings": [_finding_to_dict(f) for f in findings_sorted[:10]],
         "resources_fetched": len(all_resources),
-        "services_scanned": svc_list,
+        "services_scanned": [s for s in svc_list if s not in fetcher.errors],
+        "fetch_errors": fetcher.errors,
         "region": region,
         "profile": profile or "(env/instance-profile)",
     }, indent=2)
@@ -794,6 +838,8 @@ def tmac_drift_check(
         drift_summary.append(entry)
 
     return json.dumps({
+        # Resources of a service that failed to load would show up as ORPHAN.
+        "fetch_errors": fetcher.errors,
         "total_drift_items": total,
         "drift_count": report.drift_count,
         "ghost_count": report.ghost_count,

@@ -118,18 +118,14 @@ def load_config(config_path: str = ".tmac.yaml") -> Dict[str, Any]:
     # --- global section ---
     if "global" in data and isinstance(data["global"], dict):
         result["global"] = _validate_section(data["global"], ALLOWED_GLOBAL_KEYS, "global", config_path)
+        _validate_values(result["global"], "global", config_path)
 
     # --- format-specific scan sections ---
     # "scan" is the legacy Terraform key; also accept "terraform"
     for key in ("scan", "terraform", "cfn", "k8s", "bicep", "compose", "helm"):
         if key in data and isinstance(data[key], dict):
             result[key] = _validate_section(data[key], ALLOWED_FORMAT_KEYS, key, config_path)
-            # Validate fail_on value
-            if "fail_on" in result[key]:
-                _validate_fail_on(result[key], key, config_path)
-            # Validate exclude is list of strings
-            if "exclude" in result[key]:
-                _validate_exclude(result[key], key, config_path)
+            _validate_values(result[key], key, config_path)
 
     # --- report section ---
     if "report" in data and isinstance(data["report"], dict):
@@ -172,10 +168,11 @@ def get_format_config(config: Dict[str, Any], iac_format: str) -> Dict[str, Any]
         merged["severity"] = global_cfg["severity"]
 
     # Apply format-specific overrides
-    format_key = "scan" if iac_format in ("terraform", "scan") else iac_format
-    fmt_cfg = config.get(format_key, config.get("scan" if iac_format == "terraform" else "", {}))
-    if isinstance(fmt_cfg, dict):
-        merged.update(fmt_cfg)
+    keys = ("terraform", "scan") if iac_format in ("terraform", "scan") else (iac_format,)
+    for key in keys:  # "scan" wins over "terraform" when both are present
+        fmt_cfg = config.get(key, {})
+        if isinstance(fmt_cfg, dict):
+            merged.update(fmt_cfg)
 
     return merged
 
@@ -190,6 +187,29 @@ def _validate_section(section: dict, allowed: set, name: str, config_path: str) 
         logger.warning("Unknown keys in '%s' section of %s: %s — ignoring",
                        name, config_path, sorted(unknown))
     return {k: v for k, v in section.items() if k in allowed}
+
+
+def _validate_values(section: dict, name: str, config_path: str) -> None:
+    """Drop values that would be misread or crash later, with a warning."""
+    if "fail_on" in section:
+        _validate_fail_on(section, name, config_path)
+    if "exclude" in section and section["exclude"] is None:
+        del section["exclude"]
+    if "exclude" in section:
+        _validate_exclude(section, name, config_path)
+    if "severity" in section:
+        val = section["severity"]
+        if isinstance(val, str) and val.lower() in ALLOWED_FAIL_ON | {"all"}:
+            section["severity"] = val.lower()
+        else:
+            logger.warning("'%s.severity' value %r is not valid — ignoring", name, val)
+            del section["severity"]
+    for key in ("dir", "rules_dir"):
+        if section.get(key) is None:
+            section.pop(key, None)  # "key:" with no value means unset
+        elif not isinstance(section[key], str):
+            logger.warning("'%s.%s' must be a string — ignoring", name, key)
+            del section[key]
 
 
 def _validate_fail_on(section: dict, name: str, config_path: str) -> None:

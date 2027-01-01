@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-from tmac.config import ConfigError, load_config
+from tmac.config import ConfigError, get_format_config, load_config
 from tmac.engine.matcher import Matcher, build_edge_index
 from tmac.engine.rule_loader import RuleLoader
 from tmac.engine.severity import filter_by_min_severity
@@ -117,6 +117,7 @@ def discover_files(
     Credential and sensitive files are always excluded (Fail Secure / ASVS V16.5).
     """
     found: List[Path] = []
+    scan_root = scan_path.resolve()
     for root, dirs, files in os.walk(str(scan_path)):
         # Prune directories that never contain IaC so os.walk doesn't descend into them.
         # This includes credential directories (.ssh, .aws, .gcp, etc.)
@@ -127,7 +128,10 @@ def discover_files(
             path = Path(root) / name
             if include_set is not None and str(path.resolve()) not in include_set:
                 continue
-            if not _is_excluded(path, excludes) and parser.can_parse(str(path)):
+            if path.is_symlink() and not _is_safe_symlink(path, scan_root, parser):
+                logger.warning("Skipping symlink that points to a file outside the scan scope: %s", path)
+                continue
+            if not _is_excluded(path, excludes, scan_path) and parser.can_parse(str(path)):
                 # Fail Secure: skip credential/sensitive files even if parser accepts them
                 if is_credential_file(path):
                     logger.debug("Skipping credential/sensitive file: %s", path)
@@ -176,7 +180,10 @@ class Scanner:
             except ConfigError as e:
                 raise ScanError(str(e)) from e
 
-        cfg_exclude = cfg.get("scan", {}).get("exclude", [])
+        # "scan.exclude" applies to every format; "global" and the format's own
+        # section are merged on top.
+        format_cfg = get_format_config(cfg, getattr(self.parser, "iac_format", "terraform"))
+        cfg_exclude = list(cfg.get("scan", {}).get("exclude", [])) + list(format_cfg.get("exclude", []))
         all_excludes = list(exclude_patterns) + cfg_exclude
 
         # Build the include set (resolved absolute paths) when include_paths is provided
@@ -199,6 +206,12 @@ class Scanner:
             try:
                 resources = self.parser.parse_strict(str(file))
             except ParseError as e:
+                if _is_helm_template(file):
+                    # Expected to fail as plain YAML; still reported as not analyzed.
+                    message = f"Helm template not analyzed (use 'tmac helm'): {file}"
+                    logger.warning("%s", message)
+                    issues.append(ScanIssue(kind="helm_template", file_path=str(file), message=message))
+                    continue
                 logger.warning("%s", e)
                 issues.append(ScanIssue(kind="parse", file_path=str(file), message=str(e)))
                 continue
@@ -231,7 +244,9 @@ class Scanner:
                     combined_ignore_map[res_name] = merge_ignores(existing, rules_list)
 
         # Load rules
-        extra_dir = rules_dir or cfg.get("scan", {}).get("rules_dir")
+        extra_dir = rules_dir or format_cfg.get("rules_dir") or cfg.get("scan", {}).get("rules_dir")
+        if extra_dir and not Path(extra_dir).is_dir():
+            logger.warning("Custom rules directory not found, its rules are NOT applied: %s", extra_dir)
         loader = RuleLoader()
         rules = loader.load_rules(extra_dir)
         logger.debug("Loaded %d rules", len(rules))
@@ -338,12 +353,50 @@ class Scanner:
         )
 
 
-def _is_excluded(file_path: Path, patterns: List[str]) -> bool:
-    """Return True if any exclude pattern matches any part of the file path."""
-    path_str = str(file_path)
+def _is_safe_symlink(path: Path, scan_root: Path, parser: BaseParser) -> bool:
+    """Whether a symlinked file may be read.
+
+    A scanned repository can link ``main.tf`` to any file of the user's; parse
+    errors quote file content. Links leaving the scan directory (shared modules)
+    must point to a file of the same kind, outside credential directories.
+    """
+    try:
+        target = path.resolve()
+    except (OSError, RuntimeError):
+        return False
+    if target.is_relative_to(scan_root):
+        return True
+    return (
+        any(fnmatch.fnmatch(target.name, p) for p in parser.file_patterns)
+        and not is_credential_file(target)
+        and not CREDENTIAL_DIRS.intersection(target.parts)
+    )
+
+
+def _is_excluded(file_path: Path, patterns: List[str], scan_path: Path) -> bool:
+    """Return True if any exclude pattern matches the file name or its path.
+
+    Paths are compared relative to the scan and working directories, so that the
+    name of a parent directory (``--exclude test`` in ``/src/latest-app``) does
+    not exclude the whole project. Absolute patterns match the absolute path.
+    """
+    absolute = file_path.absolute()
+    candidates = []
+    for base in (scan_path.absolute(), Path.cwd()):
+        if absolute.is_relative_to(base):
+            candidates.append("/" + absolute.relative_to(base).as_posix())
     for pattern in patterns:
         if fnmatch.fnmatch(file_path.name, pattern):
             return True
-        if fnmatch.fnmatch(path_str, f"*{pattern}*"):
+        targets = [absolute.as_posix()] if Path(pattern).is_absolute() else candidates
+        if any(fnmatch.fnmatch(target, f"*{pattern}*") for target in targets):
             return True
     return False
+
+
+def _is_helm_template(file_path: Path) -> bool:
+    """True for files under ``templates/`` of a Helm chart (Go templates, not YAML)."""
+    return any(
+        parent.name == "templates" and (parent.parent / "Chart.yaml").is_file()
+        for parent in file_path.parents
+    )

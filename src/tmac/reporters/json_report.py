@@ -107,4 +107,13 @@ class JSONReporter(BaseReporter):
             }],
         }
 
+        if result.issues:
+            sarif["runs"][0]["invocations"] = [{
+                "executionSuccessful": False,
+                "toolExecutionNotifications": [
+                    {"level": "error", "message": {"text": issue.message.splitlines()[0]}}
+                    for issue in result.issues
+                ],
+            }]
+
         return json.dumps(sarif, indent=2)

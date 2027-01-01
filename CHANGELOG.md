@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Security
+- A symlink in a scanned repository could make `tmac scan` or the MCP server read, and quote in error messages, a file outside the project.
+- MCP: blocked paths could be bypassed (`/etc` on macOS, different letter case); more credential directories are blocked.
+
+### Fixed
+- `tmac scan`/`cfn`/`k8s`/`bicep`/`compose`/`helm` no longer exit 0 when a file could not be analyzed: exit 3 if nothing else failed. Reports list those files.
+- Terraform files with a UTF-8 BOM were not analyzed.
+- `--exclude` matched parent directory names, which could exclude the whole project.
+- `.tmac.yaml`: `global.exclude`, per-format `exclude`/`rules_dir` and the `terraform` section were ignored; invalid `global` values caused a crash or were misread.
+- MCP: `incomplete`/`UNKNOWN` instead of approved/clean for unanalyzed input; AWS fetch errors are reported; filters are validated; format aliases work.
+- Markdown reports: resource names can no longer break out of code spans.
+- Removed 8 shadowed duplicate rule definitions (effective rules unchanged).
+- VS Code extension: keeps findings when the CLI reports an incomplete scan.
+
+---
+
 ## [2.6.1] — "El Tajín" — 2026-12-31
 
 ### Security

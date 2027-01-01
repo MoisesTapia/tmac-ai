@@ -1410,29 +1410,6 @@ rules:
       - "https://docs.aws.amazon.com/config/latest/developerguide/select-resources.html"
     tags: ["config", "audit", "compliance"]
 
-  - id: TMAC-AWS-SSM-001
-    name: "SSM Parameter without Encryption (Not a SecureString)"
-    resource_type: "aws_ssm_parameter"
-    check:
-      attribute: "type"
-      condition: "equals"
-      values: ["String"]
-    severity: "High"
-    stride: "Information Disclosure"
-    description: >
-      A parameter in AWS Systems Manager Parameter Store is configured as 'String'.
-      If this parameter stores secrets, passwords or API tokens, they will be readable
-      in plaintext by any user with basic SSM permissions (Information Disclosure).
-    mitigation: >
-      Change the type to 'SecureString' to use default or custom KMS encryption:
-        resource "aws_ssm_parameter" "secret" {
-          type  = "SecureString"
-          value = "my-secret-password"
-        }
-    references:
-      - "https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-parameter-store.html"
-    tags: ["ssm", "secrets", "encryption"]
-
   - id: TMAC-AWS-ORG-001
     name: "AWS Organizations without SCPs Enabled"
     resource_type: "aws_organizations_organization"
@@ -1734,54 +1711,6 @@ rules:
   # ============================================================
   # SECTION: CONTAINERS (ECR, ECS, EKS)
   # ============================================================
-
-  - id: TMAC-AWS-ECR-001
-    name: "ECR Repository without Automatic Vulnerability Scanning"
-    resource_type: "aws_ecr_repository"
-    check:
-      attribute: "image_scanning_configuration"
-      condition: "not_exists"
-      values: []
-    severity: "High"
-    stride: "Tampering"
-    description: >
-      The Amazon ECR repository does not have image scanning configured ('image_scanning_configuration').
-      This allows containers with vulnerable or trojanized packages (Tampering/EoP) to be
-      deployed directly to production without validation.
-    mitigation: >
-      Enable scanning at image push time:
-        resource "aws_ecr_repository" "example" {
-          # ...
-          image_scanning_configuration {
-            scan_on_push = true
-          }
-        }
-    references:
-      - "https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html"
-    tags: ["ecr", "containers", "scanning", "vulnerabilities"]
-
-  - id: TMAC-AWS-ECR-002
-    name: "ECR Repository with Mutable Image Tags"
-    resource_type: "aws_ecr_repository"
-    check:
-      attribute: "image_tag_mutability"
-      condition: "equals"
-      values: ["MUTABLE"]
-    severity: "Medium"
-    stride: "Tampering"
-    description: >
-      The image tags in ECR allow mutability ('MUTABLE'). This means
-      an attacker could overwrite the production image 'v1.0' with a malicious image
-      under the exact same tag, achieving arbitrary code execution behind the back of the Git repository.
-    mitigation: >
-      Change 'image_tag_mutability' to 'IMMUTABLE':
-        resource "aws_ecr_repository" "example" {
-          # ...
-          image_tag_mutability = "IMMUTABLE"
-        }
-    references:
-      - "https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html"
-    tags: ["ecr", "containers", "tampering", "immutability"]
 
   - id: TMAC-AWS-EKS-001
     name: "EKS Cluster with a Publicly Open Endpoint"
@@ -2120,52 +2049,6 @@ rules:
     references:
       - "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html"
     tags: ["alb", "load-balancer", "tls", "https", "transit"]
-
-  - id: TMAC-AWS-CF-001
-    name: "CloudFront Distribution without an Associated WAF"
-    resource_type: "aws_cloudfront_distribution"
-    check:
-      attribute: "web_acl_id"
-      condition: "not_exists"
-      values: []
-    severity: "High"
-    stride: "Tampering"
-    description: >
-      The Amazon CloudFront distribution does not have a WAFv2 Web ACL associated
-      ('web_acl_id' absent). Without a WAF at the edge, the distribution is vulnerable to
-      injection attacks (SQLi, XSS), mass scraping and layer-7 DDoS (Tampering / DoS).
-    mitigation: >
-      Associate a WAFv2 Web ACL (CLOUDFRONT scope, us-east-1 region):
-        resource "aws_cloudfront_distribution" "example" {
-          web_acl_id = aws_wafv2_web_acl.example.arn
-        }
-    references:
-      - "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-web-awswaf.html"
-    tags: ["cloudfront", "cdn", "waf", "edge-security"]
-
-  - id: TMAC-AWS-CF-002
-    name: "CloudFront Distribution with a Cache Policy that Allows HTTP"
-    resource_type: "aws_cloudfront_distribution"
-    check:
-      attribute: "default_cache_behavior.viewer_protocol_policy"
-      condition: "equals"
-      values: ["allow-all"]
-    severity: "High"
-    stride: "Information Disclosure"
-    description: >
-      The CloudFront viewer protocol policy is set to 'allow-all',
-      allowing unencrypted HTTP connections from end users to the edge.
-      This exposes the traffic to Man-in-the-Middle interception (Information Disclosure).
-    mitigation: >
-      Change 'viewer_protocol_policy' to 'redirect-to-https' or 'https-only':
-        resource "aws_cloudfront_distribution" "example" {
-          default_cache_behavior {
-            viewer_protocol_policy = "redirect-to-https"
-          }
-        }
-    references:
-      - "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https.html"
-    tags: ["cloudfront", "cdn", "tls", "https", "transit"]
 
   # ============================================================
   # SECTION: IDENTITY (COGNITO, SECRETS MANAGER) — v1.2.0
@@ -2711,26 +2594,6 @@ rules:
     references:
       - "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html"
     tags: ["rds", "proxy", "tls", "encryption-in-transit"]
-
-  - id: TMAC-AWS-CB-001
-    name: "CodeBuild in Privileged Mode"
-    resource_type: "aws_codebuild_project"
-    check:
-      attribute: "environment.privileged_mode"
-      condition: "equals"
-      values: [true]
-    severity: "Medium"
-    stride: "Elevation of Privilege"
-    description: >
-      The CodeBuild project runs with 'privileged_mode = true', granting
-      the build container privileged access to the host's Docker daemon.
-      A compromised build could escape the container or tamper with other builds.
-    mitigation: >
-      Disable 'privileged_mode' unless building Docker images is required;
-      in that case, isolate the project and restrict its IAM permissions.
-    references:
-      - "https://docs.aws.amazon.com/codebuild/latest/userguide/create-project-cli.html"
-    tags: ["codebuild", "devops", "privilege", "containers"]
 
   - id: TMAC-AWS-LB-003
     name: "Internet-Facing Load Balancer"

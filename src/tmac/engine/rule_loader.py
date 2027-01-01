@@ -108,8 +108,7 @@ class RuleLoader:
                 # override built-in security rules, which is a security concern.
                 if rule.id in rules_dict:
                     logger.warning(
-                        "Rule ID '%s' in %s overrides an existing rule with the same ID. "
-                        "Use --allow-override to suppress this warning.",
+                        "Rule ID '%s' in %s overrides an existing rule with the same ID.",
                         rule.id, file_path,
                     )
                 rules_dict[rule.id] = rule

@@ -533,6 +533,13 @@
 
         <h2 class="section-title">Detailed Security Findings</h2>
         
+        {% if result.issues %}
+        <section class="card" style="margin-bottom: 1.5rem; padding: 1.5rem; border: 2px solid #f59e0b; border-radius: 8px;">
+            <h3>⚠️ Incomplete scan: {{ result.issues|length }} file(s) not analyzed</h3>
+            <ul>{% for issue in result.issues %}<li><code>{{ issue.file_path or issue.kind }}</code></li>{% endfor %}</ul>
+        </section>
+        {% endif %}
+
         {% if result.findings %}
         <div class="table-container">
             <table>
@@ -630,8 +637,8 @@
         {% else %}
         <div class="empty-state">
             <div class="empty-state-icon">🛡️</div>
-            <h3>Excellent work!</h3>
-            <p style="color: var(--text-muted); margin: 0;">No security findings detected in the provided infrastructure code.</p>
+            <h3>{% if result.issues or not result.files_scanned %}No findings in the analyzed files{% else %}Excellent work!{% endif %}</h3>
+            <p style="color: var(--text-muted); margin: 0;">{% if result.issues or not result.files_scanned %}The scan is incomplete or found nothing to analyze.{% else %}No security findings detected in the provided infrastructure code.{% endif %}</p>
         </div>
         {% endif %}
 

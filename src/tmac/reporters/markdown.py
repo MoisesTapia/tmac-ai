@@ -16,6 +16,10 @@ class MarkdownReporter(BaseReporter):
             autoescape=select_autoescape(["html", "htm", "j2"]),
         )
 
+        # Values placed in `code spans` come from the scanned repository: a
+        # backtick or newline would let them break out into free Markdown.
+        env.filters["inline"] = lambda v: " ".join(str(v).replace("`", "\u02cb").split())
+
         if isinstance(result, DeltaScanResult):
             template = env.get_template("report_delta.md.j2")
         else:

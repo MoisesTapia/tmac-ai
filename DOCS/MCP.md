@@ -137,7 +137,7 @@ Claude: [calls tmac_plan("./plan.json")]
 tmac_scan(directory, iac_format="terraform", fail_on="critical", exclude="")
 ```
 
-Scans an IaC directory. Returns status (blocked/warning/approved), finding counts by severity, and the top 10 most severe findings.
+Scans an IaC directory. Returns status (blocked/warning/incomplete/approved), finding counts by severity, and the top 10 most severe findings. `incomplete` means some files could not be analyzed (listed in `issues`) or none were found; do not treat it as a pass.
 
 ### tmac_summary
 

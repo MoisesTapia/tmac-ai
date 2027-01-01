@@ -52,7 +52,7 @@ class TerraformParser(BaseParser):
                     "Skipping %s: file exceeds %d bytes", file_path, self.MAX_FILE_BYTES
                 )
                 return []
-            with open(file_path, "r", encoding="utf-8") as f:
+            with open(file_path, "r", encoding="utf-8-sig") as f:
                 content = f.read()
 
             line_map, ignore_map = self._prescan(content)
@@ -81,7 +81,7 @@ class TerraformParser(BaseParser):
     def get_ignore_map(self, file_path: str) -> IgnoreMap:
         """Return the ignore_map for a file without full parsing."""
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
+            with open(file_path, "r", encoding="utf-8-sig") as f:
                 content = f.read()
             _, ignore_map = self._prescan(content)
             return ignore_map
@@ -95,7 +95,7 @@ class TerraformParser(BaseParser):
         try:
             if os.path.getsize(file_path) > self.MAX_FILE_BYTES:
                 raise ParseError(f"Failed to parse {file_path}: file exceeds {self.MAX_FILE_BYTES} bytes")
-            with open(file_path, "r", encoding="utf-8") as f:
+            with open(file_path, "r", encoding="utf-8-sig") as f:
                 content = f.read()
             line_map, ignore_map = self._prescan(content)
             parsed = hcl2.load(StringIO(content), serialization_options=_HCL_OPTIONS)  # type: ignore

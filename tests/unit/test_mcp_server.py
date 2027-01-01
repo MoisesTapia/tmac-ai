@@ -163,11 +163,11 @@ class TestTmacSummary:
         assert "metrics" in result
         assert result["risk_level"] in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "CLEAN")
 
-    def test_summary_clean_directory(self, tmp_path):
+    def test_summary_empty_directory_is_not_clean(self, tmp_path):
         from tmac.mcp.server import tmac_summary
-        # Empty directory → CLEAN
+        # Nothing analyzed (e.g. wrong directory or format) must not read as CLEAN
         result = _load(tmac_summary(str(tmp_path)))
-        assert result["risk_level"] == "CLEAN"
+        assert result["risk_level"] == "UNKNOWN"
         assert result["metrics"]["total_findings"] == 0
 
     def test_summary_has_narrative(self):

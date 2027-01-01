@@ -303,7 +303,10 @@ export class ScanEngine {
 
       const { exitCode, stderr } = result;
 
-      if (exitCode === 3) {
+      // Exit 3 without a report is an execution error. With a report, some files
+      // could not be analyzed: keep the findings from the rest.
+      const hasReport = fs.existsSync(tmpFile) && fs.statSync(tmpFile).size > 0;
+      if (exitCode === 3 && !hasReport) {
         this.cleanupTmpFile(tmpFile);
         return { ok: false, error: { kind: 'execution_error', exitCode: 3, stderr } };
       }

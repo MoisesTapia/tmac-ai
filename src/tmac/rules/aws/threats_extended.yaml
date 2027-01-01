@@ -1954,17 +1954,6 @@ rules:
   # ------------------------------------------------------------------
   # aws_ecr_repository  (complements ECR-001/002)
   # ------------------------------------------------------------------
-  - id: TMAC-AWS-ECR-003
-    name: "ECR without scan on push"
-    resource_type: "aws_ecr_repository"
-    check: { attribute: "image_scanning_configuration.scan_on_push", condition: "equals", values: [false] }
-    severity: "Medium"
-    stride: "Tampering"
-    description: "The ECR repository does not scan images on push, letting known vulnerabilities through."
-    mitigation: "Set image_scanning_configuration { scan_on_push = true }."
-    references: ["https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html"]
-    tags: ["ecr", "containers", "scanning"]
-
   - id: TMAC-AWS-ECR-004
     name: "ECR with mutable tags"
     resource_type: "aws_ecr_repository"
@@ -2437,17 +2426,6 @@ rules:
   # ------------------------------------------------------------------
   # aws_codebuild_project  (complements CB-001)
   # ------------------------------------------------------------------
-  - id: TMAC-AWS-CB-002
-    name: "CodeBuild without artifact encryption"
-    resource_type: "aws_codebuild_project"
-    check: { attribute: "artifacts.encryption_disabled", condition: "equals", values: [true] }
-    severity: "High"
-    stride: "Information Disclosure"
-    description: "The CodeBuild project disables encryption of output artifacts."
-    mitigation: "Do not set encryption_disabled = true; use a CMK for the artifacts."
-    references: ["https://docs.aws.amazon.com/codebuild/latest/userguide/security-encryption.html"]
-    tags: ["codebuild", "encryption", "devops"]
-
   - id: TMAC-AWS-CB-003
     name: "CodeBuild with sensitive variables in plaintext"
     resource_type: "aws_codebuild_project"

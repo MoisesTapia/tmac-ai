@@ -167,6 +167,14 @@ def _run_scan_command(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    # Reported even with --quiet: an unanalyzed file must never look like a clean one.
+    if result.issues:
+        click.echo(f"Warning: {len(result.issues)} file(s) could not be analyzed:", err=True)
+        for issue in result.issues:
+            click.echo(f"  {issue.message.splitlines()[0]}", err=True)
+    elif result.files_scanned == 0 and not quiet:
+        click.echo(f"Warning: no files to analyze were found in '{directory}'.", err=True)
+
     # Compute exit code from ALL findings (before display filter) — F-5 fix.
     all_findings = result.findings
 
@@ -205,7 +213,7 @@ def _run_scan_command(
         )
 
     # Exit code from ALL findings at or above --fail-on threshold (F-5 fix)
-    _exit_with_code(all_findings, threshold)
+    _exit_with_code(all_findings, threshold, incomplete=any(i.kind == "parse" for i in result.issues))
 
 
 @cli.command()
@@ -625,6 +633,13 @@ def helm_scan(
         click.echo(str(exc), err=True)
         sys.exit(3)
 
+    if result.issues:
+        click.echo(f"Warning: {len(result.issues)} chart(s) could not be analyzed:", err=True)
+        for issue in result.issues:
+            click.echo(f"  {issue.message.splitlines()[0]}", err=True)
+    elif result.files_scanned == 0 and not quiet:
+        click.echo(f"Warning: no Helm chart was found in '{directory}'.", err=True)
+
     # Compute exit code from ALL findings (before display filter) — F-5 fix.
     all_findings = result.findings
 
@@ -652,7 +667,7 @@ def helm_scan(
             f"across {result.files_scanned} chart(s). Report saved to {out_file}"
         )
 
-    _exit_with_code(all_findings, threshold)
+    _exit_with_code(all_findings, threshold, incomplete=any(i.kind == "parse" for i in result.issues))
 
 
 @cli.command(name="cfn-plan")
@@ -1134,25 +1149,22 @@ def _build_diagram(directory: str, parser, iac_format: str, exclude_patterns: li
         return None
 
 
-def _exit_with_code(findings: list, threshold: str) -> None:
+def _exit_with_code(findings: list, threshold: str, incomplete: bool = False) -> None:
     """Determine and apply exit code based on findings and threshold.
 
     Exit codes:
       0 = no findings at or above threshold
       1 = findings at or above threshold
-      3 = execution error (set directly at call sites)
+      3 = execution error, or a file could not be analyzed and nothing else failed
     """
     threshold_val = SEVERITY_LEVELS.get(threshold, SEVERITY_LEVELS["critical"])
     max_sev = max((SEVERITY_LEVELS.get(f.severity.lower(), -1) for f in findings), default=-1)
 
     if max_sev < threshold_val:
-        sys.exit(0)
+        sys.exit(3 if incomplete else 0)
     # Any finding at or above threshold → exit 1
     sys.exit(1)
 
-
-if __name__ == "__main__":
-    cli()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1719,3 +1731,7 @@ def update_rules(force: bool, clear: bool, status: bool) -> None:
         click.echo(f"✓  Remote rules downloaded and cached in: {rules_dir}")
     else:
         click.echo("✓  Local rules are already up-to-date (or remote rules are unavailable).")
+
+
+if __name__ == "__main__":
+    cli()
