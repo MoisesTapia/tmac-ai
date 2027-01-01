@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- The remote rules endpoint served the rules on `main` to clients older than the latest release; it is now built from the latest release published on PyPI.
 - A symlink in a scanned repository could make `tmac scan` or the MCP server read, and quote in error messages, a file outside the project.
 - MCP: blocked paths could be bypassed (`/etc` on macOS, different letter case); more credential directories are blocked.
 

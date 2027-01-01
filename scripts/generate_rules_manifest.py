@@ -2,6 +2,8 @@
 """Generate the TMAC rules manifest and remote rules YAML for GitHub Pages.
 
 This script reads all built-in YAML rule files, produces:
+Run by pages.yml on the latest release tag; outputs are not committed.
+
   - ``docs/rules/manifest.json``  — lightweight metadata used by the CLI to
     determine whether the remote rules are newer than the installed version.
   - ``docs/rules/threats_remote.yaml``  — the full consolidated rules file that
