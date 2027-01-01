@@ -1,8 +1,8 @@
 version: '1.0'
 metadata:
   description: TMAC consolidated remote rules v2.6.1
-  generated_at: '2026-12-31T22:18:20.199510+00:00'
-  rules_count: 1489
+  generated_at: '2027-01-01T00:41:11.739972+00:00'
+  rules_count: 1493
   source: https://github.com/MoisesTapia/tmac-ai
 rules:
 - id: TMAC-AWS-S3-001
@@ -1430,33 +1430,6 @@ rules:
   - config
   - audit
   - compliance
-- id: TMAC-AWS-SSM-001
-  name: SSM Parameter Stored as Plaintext (not SecureString)
-  resource_type: aws_ssm_parameter
-  check:
-    attribute: type
-    condition: not_equals
-    values:
-    - SecureString
-  severity: High
-  stride: Information Disclosure
-  description: 'The SSM parameter uses type ''String'' or ''StringList'' instead of
-    ''SecureString''. Any IAM principal with ssm:GetParameter can read the value in
-    plaintext — including other workloads, EC2 instances, and operators. Secrets and
-    credentials should always be SecureString.
-
-    '
-  mitigation: "resource \"aws_ssm_parameter\" \"example\" {\n  type   = \"SecureString\"\
-    \n  key_id = aws_kms_key.ssm.arn  # optional: use CMK instead of alias/aws/ssm\n\
-    \  value  = var.secret_value\n}\n"
-  references:
-  - https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-securestring.html
-  tags:
-  - ssm
-  - parameter-store
-  - secrets
-  - encryption
-  - information-disclosure
 - id: TMAC-AWS-ORG-001
   name: AWS Organizations without SCPs Enabled
   resource_type: aws_organizations_organization
@@ -1774,57 +1747,6 @@ rules:
   - keyspaces
   - cassandra
   - encryption
-- id: TMAC-AWS-ECR-001
-  name: ECR Repository without Image Scanning on Push
-  resource_type: aws_ecr_repository
-  check:
-    attribute: image_scanning_configuration.scan_on_push
-    condition: not_equals
-    values:
-    - true
-  severity: High
-  stride: Tampering
-  description: 'The ECR repository does not have automatic vulnerability scanning
-    on push enabled. Container images may contain OS packages or libraries with known
-    CVEs that go undetected until runtime.
-
-    '
-  mitigation: "Enable scan_on_push:\n  resource \"aws_ecr_repository\" \"example\"\
-    \ {\n    image_scanning_configuration { scan_on_push = true }\n  }\n"
-  references:
-  - https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html
-  tags:
-  - ecr
-  - container
-  - image-scanning
-  - vulnerability
-- id: TMAC-AWS-ECR-002
-  name: ECR Repository without Immutable Image Tags
-  resource_type: aws_ecr_repository
-  check:
-    attribute: image_tag_mutability
-    condition: not_equals
-    values:
-    - IMMUTABLE
-  severity: High
-  stride: Tampering
-  description: 'The ECR repository allows mutable image tags (MUTABLE or absent).
-    An attacker who gains push access to the registry can overwrite the ''latest''
-    or any tag with a malicious image — a supply chain attack that affects all deployments
-    pulling that tag.
-
-    '
-  mitigation: 'Set image_tag_mutability = "IMMUTABLE" and use SHA digests in deployments.
-
-    '
-  references:
-  - https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html
-  tags:
-  - ecr
-  - container
-  - image-tags
-  - supply-chain
-  - tampering
 - id: TMAC-AWS-EKS-001
   name: EKS Cluster with a Publicly Open Endpoint
   resource_type: aws_eks_cluster
@@ -2143,55 +2065,6 @@ rules:
   - tls
   - https
   - transit
-- id: TMAC-AWS-CF-001
-  name: CloudFront Distribution without HTTPS Enforcement
-  resource_type: aws_cloudfront_distribution
-  check:
-    attribute: default_cache_behavior.viewer_protocol_policy
-    condition: equals
-    values:
-    - allow-all
-  severity: High
-  stride: Information Disclosure
-  description: 'The CloudFront distribution allows plain HTTP traffic from viewers
-    (''viewer_protocol_policy = allow-all''). Requests and responses including session
-    tokens, credentials, and PII can be intercepted in transit.
-
-    '
-  mitigation: 'Set viewer_protocol_policy = "redirect-to-https" or "https-only".
-
-    '
-  references:
-  - https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https.html
-  tags:
-  - cloudfront
-  - cdn
-  - https
-  - tls
-  - information-disclosure
-- id: TMAC-AWS-CF-002
-  name: CloudFront Distribution without WAF Web ACL
-  resource_type: aws_cloudfront_distribution
-  check:
-    attribute: web_acl_id
-    condition: not_exists
-  severity: Medium
-  stride: Tampering
-  description: 'The CloudFront distribution has no WAF Web ACL associated. Without
-    WAF, the distribution has no layer-7 protection against SQL injection, XSS, rate
-    limiting, or bot attacks.
-
-    '
-  mitigation: "Associate an aws_wafv2_web_acl with the distribution:\n  resource \"\
-    aws_cloudfront_distribution\" \"example\" {\n    web_acl_id = aws_wafv2_web_acl.main.arn\n\
-    \  }\n"
-  references:
-  - https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-web-awswaf.html
-  tags:
-  - cloudfront
-  - waf
-  - web-acl
-  - tampering
 - id: TMAC-AWS-COGNITO-001
   name: Cognito User Pool without Mandatory MFA
   resource_type: aws_cognito_user_pool
@@ -2744,35 +2617,6 @@ rules:
   - proxy
   - tls
   - encryption-in-transit
-- id: TMAC-AWS-CB-001
-  name: CodeBuild Project with Privileged Mode Enabled
-  resource_type: aws_codebuild_project
-  check:
-    attribute: environment.privileged_mode
-    condition: equals
-    values:
-    - true
-  severity: High
-  stride: Elevation of Privilege
-  description: 'The CodeBuild project runs in privileged mode, which mounts the Docker
-    socket and allows the build container to control the host Docker daemon. A malicious
-    dependency or compromised build script can escape to the host and pivot to other
-    build environments, ECR registries, or IAM roles.
-
-    '
-  mitigation: 'Disable privileged_mode unless specifically building Docker images.
-    Use BuildKit alternatives or separate privileged build accounts with tight permission
-    scoping.
-
-    '
-  references:
-  - https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-available.html
-  tags:
-  - codebuild
-  - ci-cd
-  - docker
-  - privileged
-  - elevation-of-privilege
 - id: TMAC-AWS-LB-003
   name: Internet-Facing Load Balancer
   resource_type: aws_lb
@@ -7000,31 +6844,6 @@ rules:
   tags:
   - cognito
   - domain
-- id: TMAC-AWS-ECR-003
-  name: ECR Repository without Encryption at Rest (KMS)
-  resource_type: aws_ecr_repository
-  check:
-    attribute: encryption_configuration.encryption_type
-    condition: not_equals
-    values:
-    - KMS
-  severity: Medium
-  stride: Information Disclosure
-  description: 'The ECR repository uses AES-256 default encryption instead of a customer-managed
-    KMS key. Without a CMK, you cannot control key rotation, enforce key deletion
-    policies, or audit key usage via CloudTrail.
-
-    '
-  mitigation: "resource \"aws_ecr_repository\" \"example\" {\n  encryption_configuration\
-    \ { encryption_type = \"KMS\"\n                             kms_key = aws_kms_key.ecr.arn\
-    \ }\n}\n"
-  references:
-  - https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html
-  tags:
-  - ecr
-  - encryption
-  - kms
-  - information-disclosure
 - id: TMAC-AWS-ECR-004
   name: ECR with mutable tags
   resource_type: aws_ecr_repository
@@ -7741,31 +7560,6 @@ rules:
   tags:
   - config
   - compliance
-- id: TMAC-AWS-CB-002
-  name: CodeBuild Project without Artifact Encryption
-  resource_type: aws_codebuild_project
-  check:
-    attribute: artifacts.encryption_disabled
-    condition: equals
-    values:
-    - true
-  severity: Medium
-  stride: Information Disclosure
-  description: 'Build artifacts are stored without encryption. If the S3 bucket storing
-    artifacts is misconfigured or accessed by unauthorized principals, the compiled
-    binaries or sensitive build outputs are exposed in plaintext.
-
-    '
-  mitigation: 'Set encryption_disabled = false (default) in the artifacts block.
-
-    '
-  references:
-  - https://docs.aws.amazon.com/codebuild/latest/APIReference/API_Artifacts.html
-  tags:
-  - codebuild
-  - artifacts
-  - encryption
-  - information-disclosure
 - id: TMAC-AWS-CB-003
   name: CodeBuild with sensitive variables in plaintext
   resource_type: aws_codebuild_project
@@ -22214,6 +22008,131 @@ rules:
   - secrets
   - credentials
   - information-disclosure
+- id: TMAC-AWS-ECR-001
+  name: ECR Repository without Image Scanning on Push
+  resource_type: aws_ecr_repository
+  check:
+    attribute: image_scanning_configuration.scan_on_push
+    condition: not_equals
+    values:
+    - true
+  severity: High
+  stride: Tampering
+  description: 'The ECR repository does not have automatic vulnerability scanning
+    on push enabled. Container images may contain OS packages or libraries with known
+    CVEs that go undetected until runtime.
+
+    '
+  mitigation: "Enable scan_on_push:\n  resource \"aws_ecr_repository\" \"example\"\
+    \ {\n    image_scanning_configuration { scan_on_push = true }\n  }\n"
+  references:
+  - https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html
+  tags:
+  - ecr
+  - container
+  - image-scanning
+  - vulnerability
+- id: TMAC-AWS-ECR-002
+  name: ECR Repository without Immutable Image Tags
+  resource_type: aws_ecr_repository
+  check:
+    attribute: image_tag_mutability
+    condition: not_equals
+    values:
+    - IMMUTABLE
+  severity: High
+  stride: Tampering
+  description: 'The ECR repository allows mutable image tags (MUTABLE or absent).
+    An attacker who gains push access to the registry can overwrite the ''latest''
+    or any tag with a malicious image — a supply chain attack that affects all deployments
+    pulling that tag.
+
+    '
+  mitigation: 'Set image_tag_mutability = "IMMUTABLE" and use SHA digests in deployments.
+
+    '
+  references:
+  - https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html
+  tags:
+  - ecr
+  - container
+  - image-tags
+  - supply-chain
+  - tampering
+- id: TMAC-AWS-ECR-003
+  name: ECR Repository without Encryption at Rest (KMS)
+  resource_type: aws_ecr_repository
+  check:
+    attribute: encryption_configuration.encryption_type
+    condition: not_equals
+    values:
+    - KMS
+  severity: Medium
+  stride: Information Disclosure
+  description: 'The ECR repository uses AES-256 default encryption instead of a customer-managed
+    KMS key. Without a CMK, you cannot control key rotation, enforce key deletion
+    policies, or audit key usage via CloudTrail.
+
+    '
+  mitigation: "resource \"aws_ecr_repository\" \"example\" {\n  encryption_configuration\
+    \ { encryption_type = \"KMS\"\n                             kms_key = aws_kms_key.ecr.arn\
+    \ }\n}\n"
+  references:
+  - https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html
+  tags:
+  - ecr
+  - encryption
+  - kms
+  - information-disclosure
+- id: TMAC-AWS-CF-001
+  name: CloudFront Distribution without HTTPS Enforcement
+  resource_type: aws_cloudfront_distribution
+  check:
+    attribute: default_cache_behavior.viewer_protocol_policy
+    condition: equals
+    values:
+    - allow-all
+  severity: High
+  stride: Information Disclosure
+  description: 'The CloudFront distribution allows plain HTTP traffic from viewers
+    (''viewer_protocol_policy = allow-all''). Requests and responses including session
+    tokens, credentials, and PII can be intercepted in transit.
+
+    '
+  mitigation: 'Set viewer_protocol_policy = "redirect-to-https" or "https-only".
+
+    '
+  references:
+  - https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https.html
+  tags:
+  - cloudfront
+  - cdn
+  - https
+  - tls
+  - information-disclosure
+- id: TMAC-AWS-CF-002
+  name: CloudFront Distribution without WAF Web ACL
+  resource_type: aws_cloudfront_distribution
+  check:
+    attribute: web_acl_id
+    condition: not_exists
+  severity: Medium
+  stride: Tampering
+  description: 'The CloudFront distribution has no WAF Web ACL associated. Without
+    WAF, the distribution has no layer-7 protection against SQL injection, XSS, rate
+    limiting, or bot attacks.
+
+    '
+  mitigation: "Associate an aws_wafv2_web_acl with the distribution:\n  resource \"\
+    aws_cloudfront_distribution\" \"example\" {\n    web_acl_id = aws_wafv2_web_acl.main.arn\n\
+    \  }\n"
+  references:
+  - https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-web-awswaf.html
+  tags:
+  - cloudfront
+  - waf
+  - web-acl
+  - tampering
 - id: TMAC-AWS-CF-003
   name: CloudFront Distribution without Access Logging
   resource_type: aws_cloudfront_distribution
@@ -22237,6 +22156,87 @@ rules:
   - logging
   - audit
   - repudiation
+- id: TMAC-AWS-SSM-001
+  name: SSM Parameter Stored as Plaintext (not SecureString)
+  resource_type: aws_ssm_parameter
+  check:
+    attribute: type
+    condition: not_equals
+    values:
+    - SecureString
+  severity: High
+  stride: Information Disclosure
+  description: 'The SSM parameter uses type ''String'' or ''StringList'' instead of
+    ''SecureString''. Any IAM principal with ssm:GetParameter can read the value in
+    plaintext — including other workloads, EC2 instances, and operators. Secrets and
+    credentials should always be SecureString.
+
+    '
+  mitigation: "resource \"aws_ssm_parameter\" \"example\" {\n  type   = \"SecureString\"\
+    \n  key_id = aws_kms_key.ssm.arn  # optional: use CMK instead of alias/aws/ssm\n\
+    \  value  = var.secret_value\n}\n"
+  references:
+  - https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-securestring.html
+  tags:
+  - ssm
+  - parameter-store
+  - secrets
+  - encryption
+  - information-disclosure
+- id: TMAC-AWS-CB-001
+  name: CodeBuild Project with Privileged Mode Enabled
+  resource_type: aws_codebuild_project
+  check:
+    attribute: environment.privileged_mode
+    condition: equals
+    values:
+    - true
+  severity: High
+  stride: Elevation of Privilege
+  description: 'The CodeBuild project runs in privileged mode, which mounts the Docker
+    socket and allows the build container to control the host Docker daemon. A malicious
+    dependency or compromised build script can escape to the host and pivot to other
+    build environments, ECR registries, or IAM roles.
+
+    '
+  mitigation: 'Disable privileged_mode unless specifically building Docker images.
+    Use BuildKit alternatives or separate privileged build accounts with tight permission
+    scoping.
+
+    '
+  references:
+  - https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-available.html
+  tags:
+  - codebuild
+  - ci-cd
+  - docker
+  - privileged
+  - elevation-of-privilege
+- id: TMAC-AWS-CB-002
+  name: CodeBuild Project without Artifact Encryption
+  resource_type: aws_codebuild_project
+  check:
+    attribute: artifacts.encryption_disabled
+    condition: equals
+    values:
+    - true
+  severity: Medium
+  stride: Information Disclosure
+  description: 'Build artifacts are stored without encryption. If the S3 bucket storing
+    artifacts is misconfigured or accessed by unauthorized principals, the compiled
+    binaries or sensitive build outputs are exposed in plaintext.
+
+    '
+  mitigation: 'Set encryption_disabled = false (default) in the artifacts block.
+
+    '
+  references:
+  - https://docs.aws.amazon.com/codebuild/latest/APIReference/API_Artifacts.html
+  tags:
+  - codebuild
+  - artifacts
+  - encryption
+  - information-disclosure
 - id: TMAC-AWS-CWL-002
   name: CloudWatch Log Group without Retention Policy
   resource_type: aws_cloudwatch_log_group
@@ -25834,6 +25834,86 @@ rules:
   stride: Elevation of Privilege
   description: 'Deployment pod spec does not set securityContext.runAsNonRoot: true.'
   mitigation: 'Set securityContext.runAsNonRoot: true in the pod template spec.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+- id: TMAC-K8S-POD-024
+  name: runAsNonRoot explicitly disabled at pod level
+  resource_type: k8s_pod
+  check:
+    attribute: securityContext.runAsNonRoot
+    condition: equals
+    values:
+    - false
+  severity: Medium
+  stride: Elevation of Privilege
+  description: 'The pod-level securityContext sets runAsNonRoot: false, which explicitly
+    allows running as root (UID 0) and increases the blast radius of a container escape.
+
+    '
+  mitigation: 'Set securityContext.runAsNonRoot: true and run the image as a non-root
+    user.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+- id: TMAC-K8S-POD-025
+  name: runAsNonRoot explicitly disabled at pod level (Deployment)
+  resource_type: k8s_deployment
+  check:
+    attribute: securityContext.runAsNonRoot
+    condition: equals
+    values:
+    - false
+  severity: Medium
+  stride: Elevation of Privilege
+  description: 'The pod-level securityContext sets runAsNonRoot: false, which explicitly
+    allows running as root (UID 0) and increases the blast radius of a container escape.
+
+    '
+  mitigation: 'Set securityContext.runAsNonRoot: true and run the image as a non-root
+    user.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+- id: TMAC-K8S-POD-026
+  name: runAsNonRoot explicitly disabled at container level
+  resource_type: k8s_pod
+  check:
+    attribute: containers.securityContext.runAsNonRoot
+    condition: equals
+    values:
+    - false
+  severity: Medium
+  stride: Elevation of Privilege
+  description: 'A container securityContext sets runAsNonRoot: false, which explicitly
+    allows running as root (UID 0) and increases the blast radius of a container escape.
+
+    '
+  mitigation: 'Set securityContext.runAsNonRoot: true and run the image as a non-root
+    user.'
+  references:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  tags:
+  - pod-security
+- id: TMAC-K8S-POD-027
+  name: runAsNonRoot explicitly disabled at container level (Deployment)
+  resource_type: k8s_deployment
+  check:
+    attribute: containers.securityContext.runAsNonRoot
+    condition: equals
+    values:
+    - false
+  severity: Medium
+  stride: Elevation of Privilege
+  description: 'A container securityContext sets runAsNonRoot: false, which explicitly
+    allows running as root (UID 0) and increases the blast radius of a container escape.
+
+    '
+  mitigation: 'Set securityContext.runAsNonRoot: true and run the image as a non-root
+    user.'
   references:
   - https://kubernetes.io/docs/concepts/security/pod-security-standards/
   tags:

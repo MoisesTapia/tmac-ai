@@ -23,10 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed 8 shadowed duplicate rule definitions (effective rules unchanged).
 - VS Code extension: keeps findings when the CLI reports an incomplete scan.
 - `tmac helm`: templates that cannot be rendered are reported instead of silently dropped.
+- `tmac helm` without the helm CLI now evaluates `if`/`else`/`with`/`range`, variables and `include` of named templates (including `_helpers.tpl` and unpacked library charts). Content disabled by the values is no longer analyzed: pass production values with `--values`.
 - `tmac helm` without the helm CLI: `toYaml` blocks (`securityContext`, `resources`, `volumes`, ...) are rendered, including inside `with` and `range`; empty `with` blocks are omitted.
 - SARIF file URIs are percent-encoded; the VS Code extension decodes them.
 
 ### Added
+- Kubernetes rules `TMAC-K8S-POD-024` to `027`: `runAsNonRoot: false` on pods, deployments and containers.
 - `tmac ci` flags pull requests that change `.tmac.yaml`, `.tmac-suppressions.yaml` or custom rules.
 
 ---

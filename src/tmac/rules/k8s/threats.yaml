@@ -254,6 +254,74 @@ rules:
       - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
     tags: ["pod-security"]
 
+  - id: TMAC-K8S-POD-024
+    name: "runAsNonRoot explicitly disabled at pod level"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "securityContext.runAsNonRoot"
+      condition: "equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      The pod-level securityContext sets runAsNonRoot: false, which explicitly allows
+      running as root (UID 0) and increases the blast radius of a container escape.
+    mitigation: "Set securityContext.runAsNonRoot: true and run the image as a non-root user."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  - id: TMAC-K8S-POD-025
+    name: "runAsNonRoot explicitly disabled at pod level (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "securityContext.runAsNonRoot"
+      condition: "equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      The pod-level securityContext sets runAsNonRoot: false, which explicitly allows
+      running as root (UID 0) and increases the blast radius of a container escape.
+    mitigation: "Set securityContext.runAsNonRoot: true and run the image as a non-root user."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  - id: TMAC-K8S-POD-026
+    name: "runAsNonRoot explicitly disabled at container level"
+    resource_type: "k8s_pod"
+    check:
+      attribute: "containers.securityContext.runAsNonRoot"
+      condition: "equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      A container securityContext sets runAsNonRoot: false, which explicitly allows
+      running as root (UID 0) and increases the blast radius of a container escape.
+    mitigation: "Set securityContext.runAsNonRoot: true and run the image as a non-root user."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
+  - id: TMAC-K8S-POD-027
+    name: "runAsNonRoot explicitly disabled at container level (Deployment)"
+    resource_type: "k8s_deployment"
+    check:
+      attribute: "containers.securityContext.runAsNonRoot"
+      condition: "equals"
+      values: [false]
+    severity: "Medium"
+    stride: "Elevation of Privilege"
+    description: >
+      A container securityContext sets runAsNonRoot: false, which explicitly allows
+      running as root (UID 0) and increases the blast radius of a container escape.
+    mitigation: "Set securityContext.runAsNonRoot: true and run the image as a non-root user."
+    references:
+      - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+    tags: ["pod-security"]
+
   - id: TMAC-K8S-POD-030
     name: "readOnlyRootFilesystem not enforced"
     resource_type: "k8s_pod"
