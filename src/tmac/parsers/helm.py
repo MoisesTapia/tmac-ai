@@ -58,6 +58,81 @@ _MAX_TEMPLATE_BYTES = 10 * 1024 * 1024
 _MAX_YAML_ANCHORS = 200
 
 
+# A template action, with its optional whitespace-trim markers.
+# String literals may contain braces; a body never runs into the next "{{", which
+# keeps matching fast on malformed input.
+_ACTION_RE = re.compile(
+    r"""\{\{(-?)((?:"(?:\\.|[^"\\\n])*"|`[^`]*`|(?!\{\{)[^"`])*?)(-?)\}\}"""
+)
+_BLOCK_KEYWORDS = ("if", "with", "range", "define", "block")
+_TOYAML_RE = re.compile(r"(?:^|\|)\s*toYaml\b")
+_MAX_RANGE_ITEMS = 100
+
+# Values of the template cursor (".") that are not a plain value.
+_ROOT = object()  # top level: the whole Helm context
+_UNKNOWN = object()  # set by an expression the renderer cannot evaluate
+
+
+class _Action:
+    def __init__(self, raw: str, ltrim: bool, body: str) -> None:
+        self.raw = raw
+        self.ltrim = ltrim
+        self.body = body
+        words = body.split(None, 1)
+        self.keyword = words[0] if words else ""
+        self.argument = words[1].strip() if len(words) > 1 else ""
+
+
+class _Block:
+    """``if``/``with``/``range``/``define`` ... ``end``; one branch per ``else``."""
+
+    def __init__(self, header: _Action) -> None:
+        self.header = header
+        self.branches: List[list] = [[]]
+
+
+def _parse_blocks(template: str) -> list:
+    """Turn a template into a tree of text, actions and blocks."""
+    root: list = []
+    stack: List[_Block] = []
+
+    def current() -> list:
+        return stack[-1].branches[-1] if stack else root
+
+    position = 0
+    for match in _ACTION_RE.finditer(template):
+        if match.start() > position:
+            current().append(template[position:match.start()])
+        position = match.end()
+        action = _Action(match.group(0), match.group(1) == "-", match.group(2).strip())
+        if action.keyword in _BLOCK_KEYWORDS:
+            block = _Block(action)
+            current().append(block)
+            stack.append(block)
+        elif action.keyword == "else" and stack:
+            stack[-1].branches.append([])
+        elif action.keyword == "end":
+            if stack:
+                stack.pop()
+        else:
+            current().append(action)
+    if position < len(template):
+        current().append(template[position:])
+    return root
+
+
+def _uses_cursor_toyaml(nodes: list) -> bool:
+    """True if these nodes serialize "." or a field of it with toYaml."""
+    for node in nodes:
+        if isinstance(node, _Block):
+            if any(_uses_cursor_toyaml(branch) for branch in node.branches):
+                return True
+        elif isinstance(node, _Action) and _TOYAML_RE.search(node.body):
+            if re.search(r"(?:^|[\s(])\.(?!Values\b)\w*(?=$|[\s|)])", node.body):
+                return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Simplified Go template renderer
 # ---------------------------------------------------------------------------
@@ -74,7 +149,7 @@ class _GoTemplateRenderer:
     - Control flow stripping: ``{{ if }}``, ``{{ else }}``, ``{{ end }}``,
       ``{{ range }}``, ``{{ with }}``
     - Include/template stripping: ``{{ include "..." . }}``, ``{{ template }}``
-    - toYaml / nindent stripping
+    - ``toYaml`` with ``indent``/``nindent``, including ``.`` inside ``with``/``range``
     - Comment removal: ``{{/* ... */}}``
     - Remaining ``{{ ... }}`` → empty string
     """
@@ -86,6 +161,8 @@ class _GoTemplateRenderer:
         release_name: str = "my-release",
     ) -> None:
         self._values = values
+        # toYaml expressions the last render() could not evaluate.
+        self.unresolved: List[str] = []
         self._chart_ctx = {
             "Name": chart.get("name", "chart"),
             "Version": chart.get("version", "1.0.0"),
@@ -106,16 +183,18 @@ class _GoTemplateRenderer:
 
     def render(self, template_content: str) -> str:
         """Render a Go template string to plain YAML."""
-        s = template_content
+        s = template_content.replace("\x00", "")
+        self.unresolved = []
 
         # 0. Remove Go comments {{/* ... */}}
         s = re.sub(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", "", s, flags=re.DOTALL)
 
-        # 1. Remove define/block helper sections (they don't produce output)
-        s = re.sub(
-            r"\{\{-?\s*define\s+[^}]*\}\}.*?\{\{-?\s*end\s*-?\}\}",
-            "", s, flags=re.DOTALL,
-        )
+        # 1. Evaluate block structure and toYaml. The YAML produced is held aside so
+        #    the substitutions below cannot alter text coming from values.
+        emitted: List[str] = []
+        out: List[str] = []
+        self._walk(_parse_blocks(s), _ROOT, out, emitted)
+        s = "".join(out)
 
         # 2. {{ default "fallback" .Values.path }} → resolved or fallback
         s = re.sub(
@@ -138,9 +217,6 @@ class _GoTemplateRenderer:
 
         # 4. {{ include "name" . }} / {{ template "name" . }} → remove
         s = re.sub(r"\{\{-?\s*(?:include|template)\s+[^}]*-?\}\}", "", s)
-
-        # 5. {{ toYaml ... | nindent N }} / {{ toYaml ... | indent N }} → remove
-        s = re.sub(r"\{\{-?\s*toYaml\s+[^|}]*\|[^}]*-?\}\}", "", s)
 
         # 6. {{ quote .Values.xxx }} or {{ .Values.xxx | quote }} → "value"
         s = re.sub(
@@ -198,11 +274,115 @@ class _GoTemplateRenderer:
             # Drop lines that are only dashes (artifact of stripping)
             if stripped == "---" or stripped:
                 cleaned.append(line)
-        return "\n".join(cleaned)
+        result = "\n".join(cleaned)
+        return re.sub("\x00(\\d+)\x00", lambda m: emitted[int(m.group(1))], result)
 
     # ------------------------------------------------------------------ #
     #  Private helpers                                                     #
     # ------------------------------------------------------------------ #
+
+    def _walk(self, nodes: list, cursor: Any, out: List[str], emitted: List[str]) -> None:
+        for node in nodes:
+            if isinstance(node, str):
+                out.append(node)
+            elif isinstance(node, _Block):
+                self._walk_block(node, cursor, out, emitted)
+            elif _TOYAML_RE.search(node.body):
+                self._emit_yaml(node, cursor, out, emitted)
+            else:
+                out.append(self._cursor_value(node, cursor))
+
+    def _walk_block(self, block: _Block, cursor: Any, out: List[str], emitted: List[str]) -> None:
+        keyword, argument = block.header.keyword, block.header.argument
+        body, others = block.branches[0], block.branches[1:]
+        if keyword == "define":
+            return
+        if keyword in ("with", "range"):
+            known, value = self._evaluate(argument, cursor)
+            if known and not value:  # Helm renders only the "else" branch
+                for branch in others:
+                    self._walk(branch, cursor, out, emitted)
+                return
+            if keyword == "with":
+                self._walk(body, value if known else _UNKNOWN, out, emitted)
+                if not known:
+                    for branch in others:
+                        self._walk(branch, cursor, out, emitted)
+                return
+            # range: repeat the body only when it serializes the items; otherwise
+            # keep it once, as its other expressions cannot be evaluated per item.
+            if known and isinstance(value, (list, dict)) and _uses_cursor_toyaml(body):
+                items = list(value.values()) if isinstance(value, dict) else value
+                for item in items[:_MAX_RANGE_ITEMS]:
+                    out.append("\n")
+                    self._walk(body, item, out, emitted)
+            else:
+                self._walk(body, _UNKNOWN, out, emitted)
+            return
+        # if / block: which branch is taken is not evaluated, so all are kept.
+        for branch in block.branches:
+            self._walk(branch, cursor, out, emitted)
+
+    def _evaluate(self, expression: str, cursor: Any) -> Tuple[bool, Any]:
+        """(True, value) for a values or cursor path, (False, None) otherwise."""
+        match = re.fullmatch(r"\$?\.Values((?:\.[\w-]+)*)", expression)
+        if match:
+            value: Any = self._values
+            path = match.group(1)
+        elif cursor not in (_ROOT, _UNKNOWN) and re.fullmatch(r"\.|(?:\.[\w-]+)+", expression):
+            value = cursor
+            path = "" if expression == "." else expression
+        else:
+            return False, None
+        for part in filter(None, path.split(".")):
+            value = value.get(part) if isinstance(value, dict) else None
+        return True, value
+
+    def _emit_yaml(self, action: _Action, cursor: Any, out: List[str], emitted: List[str]) -> None:
+        stages = [stage.strip() for stage in action.body.split("|")]
+        expression, filters = stages[0], stages[1:]
+        if expression.startswith("toYaml "):
+            expression = expression[len("toYaml "):].strip()
+        elif filters and filters[0] == "toYaml":
+            filters = filters[1:]
+        known, value = self._evaluate(expression, cursor)
+        indent, newline = 0, False
+        for name in filters:
+            match = re.fullmatch(r"(n?)indent\s+(\d{1,3})", name)
+            if match:
+                newline, indent = bool(match.group(1)), int(match.group(2))
+            elif name != "trim":
+                known = False
+        if not known:
+            self.unresolved.append(action.body)
+            return
+        if value is None:
+            return
+        text = yaml.safe_dump(value, default_flow_style=False, allow_unicode=True, width=2**30)
+        text = text.removesuffix("\n...\n").rstrip("\n")
+        pad = " " * indent
+        text = "\n".join(pad + line for line in text.split("\n"))
+        if action.ltrim:  # "{{-" eats the whitespace before the action
+            before = "".join(out).rstrip()
+            out[:] = [before]
+            newline = newline or bool(before)
+        out.append(("\n" if newline else "") + f"\x00{len(emitted)}\x00")
+        emitted.append(text)
+
+    def _cursor_value(self, action: _Action, cursor: Any) -> str:
+        """Substitute ``{{ . }}`` / ``{{ .field }}`` when "." is a known value."""
+        expression, _, rest = action.body.partition("|")
+        expression = expression.strip()
+        if expression.startswith((".Values", ".Release", ".Chart")):
+            return action.raw
+        known, value = self._evaluate(expression, cursor)
+        if not known or value is None or isinstance(value, dict):
+            return action.raw
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        if isinstance(value, list) or rest.strip() == "quote":
+            return json.dumps(value, ensure_ascii=False, default=str)
+        return str(value)
 
     def _resolve_values_path(self, dotted_path: str) -> str:
         """Resolve a dotted values path (e.g. 'image.tag') to a string value."""
@@ -428,6 +608,13 @@ class HelmParser(BaseParser):
                     self._report(str(tmpl_file), f"Template is too large: {tmpl_file}")
                     continue
                 rendered = renderer.render(raw)
+                if renderer.unresolved:
+                    # The rest of the manifest is still analyzed.
+                    self._report(
+                        str(tmpl_file),
+                        f"{len(renderer.unresolved)} toYaml block(s) not rendered, analysis is "
+                        f"incomplete: {tmpl_file} (install the helm CLI for an exact render)",
+                    )
                 if _MANIFEST_SOURCE_RE.search(raw) and not _RENDERED_KIND_RE.search(rendered):
                     # e.g. a manifest produced entirely by "include" from a library chart
                     self._report(

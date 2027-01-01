@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed 8 shadowed duplicate rule definitions (effective rules unchanged).
 - VS Code extension: keeps findings when the CLI reports an incomplete scan.
 - `tmac helm`: templates that cannot be rendered are reported instead of silently dropped.
+- `tmac helm` without the helm CLI: `toYaml` blocks (`securityContext`, `resources`, `volumes`, ...) are rendered, including inside `with` and `range`; empty `with` blocks are omitted.
 - SARIF file URIs are percent-encoded; the VS Code extension decodes them.
 
 ### Added
