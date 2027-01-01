@@ -1,0 +1,4 @@
+# Files that control which findings TMAC reports: changes need an explicit review.
+# Enforced only with branch protection "Require review from Code Owners".
+.tmac.yaml                  @MoisesTapia
+.tmac-suppressions.yaml     @MoisesTapia

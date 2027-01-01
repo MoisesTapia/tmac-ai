@@ -216,6 +216,9 @@ class Scanner:
                 issues.append(ScanIssue(kind="parse", file_path=str(file), message=str(e)))
                 continue
             all_resources.extend(resources)
+            # Parsers that analyze several sources per file (Helm) report partial failures.
+            for source, message in list(getattr(self.parser, "issues", ())):
+                issues.append(ScanIssue(kind="parse", file_path=source, message=message))
             # Optimization: if the parser embeds _tmac_ignore in resource attributes
             # (CFN, K8s, Bicep, Compose, Helm parsers), extract ignore info directly
             # from the already-parsed resources to avoid a second full parse.

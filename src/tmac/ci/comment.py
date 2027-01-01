@@ -11,7 +11,7 @@ Validates: Requirements 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9,
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 from urllib.parse import quote
 
@@ -63,6 +63,7 @@ class CommentContext:
     repo_url: str = ""  # Base GitHub repo URL for generating file links (optional)
     ref: str = "HEAD"  # Git ref the file links point at (the PR head, not the default branch)
     source_root: str = ""  # Scanned directory; finding paths are made relative to it
+    policy_changes: tuple = ()  # Changed files that control which findings are reported
 
 
 def _md_cell(text: str) -> str:
@@ -115,13 +116,16 @@ class CommentFormatter:
         badge_emoji = _STATUS_EMOJI[badge]
         breakdown = self._severity_breakdown(findings)
         ordered = self._ordered_rows(findings)
-        ordered, omitted = self._truncate(ordered, ctx)
+        notice = self._policy_notice(ctx.policy_changes)
+        budget = ctx.max_length - sum(len(line) + 1 for line in notice)
+        ordered, omitted = self._truncate(ordered, replace(ctx, max_length=budget))
 
         lines: list[str] = [MARKER, ""]
         lines.append("## 🛡️ TMAC Threat Model Analysis")
         lines.append("")
         lines.append(f"**Status:** {badge_emoji} {badge}")
         lines.append("")
+        lines.extend(notice)
         lines.append(
             f"**Summary:** {ctx.introduced} threat{'s' if ctx.introduced != 1 else ''} introduced, "
             f"{ctx.resolved} resolved"
@@ -162,6 +166,18 @@ class CommentFormatter:
             lines.extend(self._render_suggestions(suggestions))
 
         return "\n".join(lines)
+
+    @staticmethod
+    def _policy_notice(paths: tuple) -> list[str]:
+        if not paths:
+            return []
+        shown = ", ".join(f"`{_md_cell(p)}`" for p in paths[:10])
+        more = f" and {len(paths) - 10} more" if len(paths) > 10 else ""
+        return [
+            f"> ⚠ **Review required:** this change modifies {shown}{more}. "
+            "These files control which findings TMAC reports.",
+            "",
+        ]
 
     def _render_suggestions(self, suggestions: list) -> list[str]:
         """Render AI-generated fix suggestions as GitHub PR suggestion blocks."""

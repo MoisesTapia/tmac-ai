@@ -448,6 +448,24 @@ Add only the hooks relevant to your stack. Each hook accepts `args: [--fail-on, 
 
 ---
 
+## Protecting suppressions and configuration
+
+A pull request can hide its own findings by editing `.tmac.yaml`, `.tmac-suppressions.yaml`
+or a custom `rules_dir`. `tmac ci` adds a **Review required** notice to the PR comment and
+a warning to the log when it does, without changing the exit code.
+
+To require approval, add a `CODEOWNERS` file and enable the branch protection rule
+**Require review from Code Owners** (GitLab: Code Owner approval on a protected branch):
+
+```
+.tmac.yaml                  @your-org/security
+.tmac-suppressions.yaml     @your-org/security
+```
+
+Inline `tmac:ignore` comments also suppress findings; review them in the IaC diff.
+
+---
+
 ## Exit codes
 
 | Code | Meaning |

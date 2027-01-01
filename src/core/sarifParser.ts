@@ -27,13 +27,23 @@ import { sarifLevelToFindingSeverity } from './severityMapper';
  * - Relative URIs are resolved against `workspaceRoot`.
  */
 function resolveUri(uri: string, workspaceRoot: string): string {
-  if (path.isAbsolute(uri)) {
-    return uri;
-  }
   if (uri.startsWith('file://')) {
     return fileURLToPath(uri);
   }
-  return path.resolve(workspaceRoot, uri);
+  const filePath = decodeUriPath(uri);
+  if (path.isAbsolute(filePath)) {
+    return filePath;
+  }
+  return path.resolve(workspaceRoot, filePath);
+}
+
+/** SARIF URIs are percent-encoded; older CLI versions emitted raw paths. */
+function decodeUriPath(uri: string): string {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri; // a raw path containing a literal "%"
+  }
 }
 
 // ---------------------------------------------------------------------------

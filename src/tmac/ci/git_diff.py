@@ -161,6 +161,38 @@ def _validate_ref(ref_label: str, ref_value: str, repo_path: str) -> None:
         raise GitRefError(ref_label=ref_label, ref_value=ref_value)
 
 
+def changed_policy_files(
+    base_ref: str,
+    head_ref: str,
+    repo_dir: str = ".",
+    names: "Sequence[str]" = (),
+    directories: "Sequence[str]" = (),
+) -> list[str]:
+    """Files in a git range that change what TMAC reports.
+
+    Looks at the whole repository, including deletions and both sides of renames.
+    *names* are file basenames; *directories* match any file below them.
+    Paths are returned relative to the repository root.
+    """
+    repo_path = fspath(Path(repo_dir))
+    base_ref = _resolve_base_ref(base_ref, repo_path)
+    _validate_ref("head_ref", head_ref, repo_path)
+    result = subprocess.run(
+        [
+            "git", "-C", repo_path, "-c", "core.quotepath=false",
+            "diff", "--no-renames", "--name-only", f"{base_ref}...{head_ref}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    prefixes = tuple(Path(d).as_posix().rstrip("/") + "/" for d in directories)
+    return sorted(
+        path for path in result.stdout.splitlines()
+        if Path(path).name in names or any(f"/{prefix}" in f"/{path}" for prefix in prefixes)
+    )
+
+
 def _resolve_base_ref(ref_value: str, repo_path: str) -> str:
     """Return *ref_value*, or its ``origin/`` counterpart if only that exists.
 

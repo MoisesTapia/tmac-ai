@@ -634,7 +634,7 @@ def helm_scan(
         sys.exit(3)
 
     if result.issues:
-        click.echo(f"Warning: {len(result.issues)} chart(s) could not be analyzed:", err=True)
+        click.echo(f"Warning: {len(result.issues)} part(s) of the chart could not be analyzed:", err=True)
         for issue in result.issues:
             click.echo(f"  {issue.message.splitlines()[0]}", err=True)
     elif result.files_scanned == 0 and not quiet:

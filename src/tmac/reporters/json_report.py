@@ -1,5 +1,6 @@
 import json
 import os
+from urllib.parse import quote
 from tmac.reporters.base import BaseReporter
 from tmac.models.finding import ScanResult
 from tmac.delta.models import DeltaFinding
@@ -22,10 +23,12 @@ def _sarif_uri(file_path: str) -> str:
     try:
         rel = os.path.relpath(file_path)
         # Replace backslashes on Windows and ensure forward slashes
-        return rel.replace("\\", "/")
+        rel = rel.replace("\\", "/")
     except ValueError:
         # On Windows, relpath can fail across drives — fall back to basename
-        return os.path.basename(file_path)
+        rel = os.path.basename(file_path)
+    # A URI, not a path: "#", "?", "%" and spaces would change its meaning.
+    return quote(rel, safe="/!$&'()*+,;=@")
 
 
 class JSONReporter(BaseReporter):

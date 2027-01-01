@@ -345,3 +345,32 @@ describe('Property 6: Valid JSON without runs always produces schema_error', () 
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// SARIF URIs are percent-encoded
+// ---------------------------------------------------------------------------
+
+describe('artifact URI decoding', () => {
+  const parseUri = (uri: string): string => {
+    const json = JSON.stringify({
+      version: '2.1.0',
+      runs: [{ results: [{
+        ruleId: 'R',
+        level: 'error',
+        message: { text: 'm' },
+        locations: [{ physicalLocation: { artifactLocation: { uri } } }],
+      }] }],
+    });
+    const parsed = parseSarif(json, '/ws');
+    if (!parsed.ok) { throw new Error('parse failed'); }
+    return parsed.result.findings[0].location.fileUri;
+  };
+
+  it('decodes spaces and reserved characters', () => {
+    expect(parseUri('my%20dir/a%23b%3F.tf')).toBe(path.resolve('/ws', 'my dir/a#b?.tf'));
+  });
+
+  it('keeps raw paths from older CLI versions', () => {
+    expect(parseUri('my dir/100%.tf')).toBe(path.resolve('/ws', 'my dir/100%.tf'));
+  });
+});

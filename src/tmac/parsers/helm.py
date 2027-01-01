@@ -32,7 +32,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml  # type: ignore
 
@@ -45,6 +45,11 @@ logger = logging.getLogger(__name__)
 _NON_MANIFEST_PATTERNS = re.compile(
     r"^(_.*\.tpl|_.*\.yaml|_.*\.yml|NOTES\.txt)$", re.IGNORECASE
 )
+
+# A template whose source declares a manifest, and evidence that one was rendered.
+_MANIFEST_SOURCE_RE = re.compile(r"(?m)^(?:kind\s*:|\{\{-?\s*(?:include|template)\b)")
+_RENDERED_KIND_RE = re.compile(r"(?m)^kind\s*:\s*\S")
+_SOURCE_RE = re.compile(r"(?m)^# Source: (.+)$")
 
 # Maximum rendered template size (10 MB)
 _MAX_TEMPLATE_BYTES = 10 * 1024 * 1024
@@ -301,6 +306,10 @@ class HelmParser(BaseParser):
         extra_values: Optional[List[str]] = None,
     ) -> List[ResourceModel]:
         """Core chart processing logic."""
+        # (file, message) for everything that could not be analyzed; the Scanner
+        # reports them so that a dropped template never looks like a clean one.
+        self.issues: List[Tuple[str, str]] = []
+
         # 1. Load Chart.yaml
         chart_meta = self._load_yaml_file(chart_yaml_path) or {}
         chart_name = chart_meta.get("name", Path(chart_dir).name)
@@ -310,12 +319,14 @@ class HelmParser(BaseParser):
         values_path = Path(chart_dir) / "values.yaml"
         if values_path.exists():
             loaded = self._load_yaml_file(str(values_path))
+            self._check_values_file(values_path, loaded)
             if isinstance(loaded, dict):
                 values = loaded
 
         # Merge extra values files (--values flag)
         for vf in (extra_values or []):
             override = self._load_yaml_file(vf)
+            self._check_values_file(Path(vf), override)
             if isinstance(override, dict):
                 values = self._deep_merge(values, override)
 
@@ -338,6 +349,21 @@ class HelmParser(BaseParser):
         )
         return resources
 
+    def _report(self, source: str, message: str) -> None:
+        logger.warning("%s", message)
+        self.issues.append((source, message))
+
+    def _check_values_file(self, path: Path, loaded: Any) -> None:
+        """Report a values file that is missing or has content but was not loaded."""
+        if isinstance(loaded, dict):
+            return
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            lines = ["unreadable"]
+        if any(line.strip() and not line.lstrip().startswith(("#", "---", "{}")) for line in lines):
+            self._report(str(path), f"Values file could not be loaded: {path}")
+
     def _render_with_helm(self, chart_dir: str) -> Optional[List[str]]:
         """Attempt to render the chart using the ``helm template`` CLI.
 
@@ -354,7 +380,9 @@ class HelmParser(BaseParser):
                 timeout=30,
             )
             if result.returncode != 0:
-                logger.debug("helm template failed: %s", result.stderr[:500])
+                logger.warning(
+                    "helm template failed, using the built-in renderer: %s", result.stderr[:500]
+                )
                 return None
             # Split into individual YAML documents
             docs = [d for d in result.stdout.split("\n---\n") if d.strip()]
@@ -388,9 +416,7 @@ class HelmParser(BaseParser):
             try:
                 tmpl_resolved = tmpl_file.resolve()
                 if not tmpl_resolved.is_relative_to(resolved_templates_dir):
-                    logger.warning(
-                        "Skipping template outside chart: %s → %s", tmpl_file, tmpl_resolved
-                    )
+                    self._report(str(tmpl_file), f"Template links outside the chart: {tmpl_file}")
                     continue
             except (OSError, ValueError):
                 continue
@@ -399,19 +425,27 @@ class HelmParser(BaseParser):
             try:
                 raw = tmpl_file.read_text(encoding="utf-8")
                 if len(raw) > _MAX_TEMPLATE_BYTES:
-                    logger.warning("Skipping large template: %s", tmpl_file)
+                    self._report(str(tmpl_file), f"Template is too large: {tmpl_file}")
                     continue
                 rendered = renderer.render(raw)
+                if _MANIFEST_SOURCE_RE.search(raw) and not _RENDERED_KIND_RE.search(rendered):
+                    # e.g. a manifest produced entirely by "include" from a library chart
+                    self._report(
+                        str(tmpl_file),
+                        f"Template produced no resource with the built-in renderer: {tmpl_file} "
+                        "(install the helm CLI for an exact render)",
+                    )
+                    continue
                 # Split on YAML document separator
                 for doc in rendered.split("\n---\n"):
                     if doc.strip():
-                        docs.append(doc)
+                        # Same header "helm template" emits, used to name the file.
+                        docs.append(f"# Source: {tmpl_file}\n{doc}")
             except (OSError, UnicodeDecodeError) as e:
                 # HELM-BUG-008 fix: I/O errors are always worth logging at WARNING.
-                logger.warning("Failed to read template %s: %s", tmpl_file, e)
+                self._report(str(tmpl_file), f"Failed to read template {tmpl_file}: {type(e).__name__}")
             except Exception as e:
-                # Rendering errors (regex failures, encoding) at WARNING for visibility.
-                logger.warning("Failed to render template %s: %s", tmpl_file, e)
+                self._report(str(tmpl_file), f"Failed to render template {tmpl_file}: {type(e).__name__}")
 
         return docs
 
@@ -428,28 +462,31 @@ class HelmParser(BaseParser):
         resources: List[ResourceModel] = []
 
         for doc_str in yaml_docs:
+            source_match = _SOURCE_RE.search(doc_str)
+            source = source_match.group(1).strip() if source_match else chart_dir
             try:
                 doc = yaml.safe_load(doc_str)
-            except yaml.YAMLError as e:
-                logger.debug("YAML parse error in rendered template: %s", e)
+                if doc is None:  # only comments: a disabled template
+                    continue
+                if not isinstance(doc, dict) or not doc.get("kind"):
+                    self._report(source, f"Rendered template is not a Kubernetes manifest: {source}")
+                    continue
+                # Comment suppressions are located by resource name, so they need a line
+                # map of this document; findings still report no line number.
+                ignores = k8s_parser._comment_ignores(doc_str, k8s_parser._build_line_map(doc_str))
+                resource = k8s_parser._doc_to_resource(
+                    doc,
+                    file_path=f"<helm:{chart_name}>",
+                    line_map={},
+                    content=doc_str,
+                    comment_ignores=ignores,
+                )
+            except yaml.YAMLError:
+                self._report(source, f"Template did not render to valid YAML: {source}")
                 continue
-
-            if not isinstance(doc, dict) or not doc.get("kind"):
+            except Exception as e:
+                self._report(source, f"Could not analyze template {source}: {type(e).__name__}")
                 continue
-
-            # Build a minimal line map (we don't have exact lines for rendered output)
-            line_map: Dict[str, int] = {}
-            # Comment suppressions are located by resource name, so they need a line
-            # map of this document; findings still report no line number.
-            ignores = k8s_parser._comment_ignores(doc_str, k8s_parser._build_line_map(doc_str))
-
-            resource = k8s_parser._doc_to_resource(
-                doc,
-                file_path=f"<helm:{chart_name}>",
-                line_map=line_map,
-                content=doc_str,
-                comment_ignores=ignores,
-            )
             if resource is not None:
                 # Tag with Helm chart metadata
                 resource.attributes["_helm_chart"] = chart_name

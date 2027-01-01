@@ -360,6 +360,33 @@ def _diff_head(head_ref: str) -> str:
     return "HEAD" if head_ref in pr_branches else head_ref
 
 
+def _policy_changes(directory: str, base_ref: str | None, head_ref: str | None) -> list[str]:
+    """Changed files that control which findings are reported (config, suppressions, rules)."""
+    if not base_ref or not head_ref:
+        return []
+    from tmac.ci.git_diff import GitRefError, changed_policy_files
+    from tmac.config import ConfigError, load_config
+
+    try:
+        cfg = load_config()
+    except ConfigError:
+        cfg = {}
+    sections = [v for v in cfg.values() if isinstance(v, dict)]
+    names = {".tmac.yaml", ".tmac-suppressions.yaml"}
+    override = os.environ.get("TMAC_SUPPRESSIONS_FILE", "").strip()
+    if override:
+        names.add(os.path.basename(override))
+    rule_dirs = [os.path.normpath(s["rules_dir"]) for s in sections if s.get("rules_dir")]
+    try:
+        return changed_policy_files(
+            base_ref, _diff_head(head_ref), directory,
+            names=tuple(names), directories=tuple(d for d in rule_dirs if d != "."),
+        )
+    except (GitRefError, subprocess.CalledProcessError, OSError) as exc:
+        logger.debug("Could not check for policy file changes: %s", exc)
+        return []
+
+
 def _parser_for_format(iac_format: str) -> "BaseParser":
     """Return the appropriate BaseParser instance for the given IaC format name."""
     from tmac.parsers.terraform import TerraformParser
@@ -484,6 +511,15 @@ class CIRunner:
         result: ScanResult
         include_paths: list[str] | None = None
 
+        # A change can silence its own findings: make that visible to reviewers.
+        policy_changes = _policy_changes(directory, ctx.base_ref, ctx.head_ref)
+        if policy_changes:
+            print(
+                "Warning: this change modifies files that control which findings TMAC "
+                f"reports; review them: {', '.join(policy_changes)}",
+                file=sys.stderr,
+            )
+
         if plan_file:
             # Plan-file mode → DeltaScanner (Terraform only, R1.5)
             logger.debug("CIRunner: plan_file mode → DeltaScanner('%s')", plan_file)
@@ -507,7 +543,8 @@ class CIRunner:
             )
             if result is None:
                 return 3
-            if delta_only and not result.findings and not result.issues and result.files_scanned == 0:
+            if (delta_only and not policy_changes and not result.findings and not result.issues
+                    and result.files_scanned == 0):
                 # No changed IaC files at all
                 logger.debug("CIRunner: no changed IaC files found → exit 0")
                 return 0
@@ -542,7 +579,7 @@ class CIRunner:
                     print(msg, file=sys.stderr)
                     return 3
 
-                if not changed:
+                if not changed and not policy_changes:
                     logger.debug("CIRunner: no changed %s files → exit 0", iac_format)
                     return 0
 
@@ -632,6 +669,7 @@ class CIRunner:
             # Link to the PR head (files may not exist / differ on the default branch).
             ref=(ctx.head_ref if ctx.head_ref != "HEAD" else "") or os.environ.get("GITHUB_SHA", "") or "HEAD",
             source_root=directory,
+            policy_changes=tuple(policy_changes),
         )
         # --- AI remediation (v1.9.0) ---
         ai_suggestions: list = []

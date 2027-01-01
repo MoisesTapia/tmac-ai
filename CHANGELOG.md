@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Markdown reports: resource names can no longer break out of code spans.
 - Removed 8 shadowed duplicate rule definitions (effective rules unchanged).
 - VS Code extension: keeps findings when the CLI reports an incomplete scan.
+- `tmac helm`: templates that cannot be rendered are reported instead of silently dropped.
+- SARIF file URIs are percent-encoded; the VS Code extension decodes them.
+
+### Added
+- `tmac ci` flags pull requests that change `.tmac.yaml`, `.tmac-suppressions.yaml` or custom rules.
 
 ---
 
