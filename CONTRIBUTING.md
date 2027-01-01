@@ -274,3 +274,7 @@ RULE_FIXTURES = [
 - [ ] Negative fixture produces no `Finding`
 - [ ] Tests pass with `pytest` without errors
 - [ ] Code coverage does not drop below 90%
+
+## Releases
+
+Releases follow [RELEASING.md](RELEASING.md): fixes and features land on `main`, and a version is published only when the release criteria are met. Do not bump the version in a pull request.
